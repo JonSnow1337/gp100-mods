@@ -1,4 +1,5 @@
-"""GP-100 Firmware Builder: OpenGP100 (bundled new firmware) or the original Valeton firmware with a few mods."""
+"""GP-100 Firmware Builder: OpenGP100 (bundled new firmware) or the original Valeton firmware with a few mods,
+plus updating the pedal over USB."""
 from __future__ import annotations
 
 import os
@@ -10,11 +11,12 @@ from PySide6.QtCore import QSettings, QThreadPool, QTimer, Qt
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QHBoxLayout, QMainWindow, QMessageBox, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
-from gp100mods import __version__, valeton
+from gp100mods import __version__, pedal, valeton
 from gp100mods.bundle import load_manifest
 
 from . import theme
 from .pages import OpenGP100Page, StockPage
+from .update_page import UpdatePage
 from .widgets import Card, label
 
 _ARGV: list = []
@@ -51,7 +53,7 @@ class MainWindow(QMainWindow):
         self.nav = QButtonGroup(self)
         self.nav.setExclusive(True)
         self.nav_buttons = []
-        for text in ("OpenGP100", "Original firmware + mods"):
+        for text in ("OpenGP100", "Original firmware + mods", "Update pedal"):
             b = QPushButton(text)
             b.setCheckable(True)
             b.setProperty("nav", True)
@@ -85,8 +87,12 @@ class MainWindow(QMainWindow):
         self.stack = QStackedWidget()
         self.og = OpenGP100Page(self.settings, lambda: self.valeton_parts, self.firmwares)
         self.stock = StockPage(self.settings, lambda: self.valeton_parts)
+        self.update_page = UpdatePage(self.settings, lambda: self.valeton_parts,
+                                      lambda: valeton.cache_file(self.valeton_dir, self.profile))
+        self.update_page.busyChanged.connect(lambda busy: self.change.setEnabled(not busy))
         self.stack.addWidget(self.og)
         self.stack.addWidget(self.stock)
+        self.stack.addWidget(self.update_page)
         cv.addWidget(self.stack, 1)
         outer.addWidget(content, 1)
 
@@ -98,7 +104,7 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1040, 680)
 
     def show_page(self, i):
-        i = 0 if i not in (0, 1) else i
+        i = i if 0 <= i < self.stack.count() else 0
         self.stack.setCurrentIndex(i)
         self.nav_buttons[i].setChecked(True)
         self.settings.setValue("page", i)
@@ -119,6 +125,7 @@ class MainWindow(QMainWindow):
                 "on this computer.")
         self.og.refresh()
         self.stock.refresh()
+        self.update_page.refresh()
 
     def pick_valeton(self):
         p, _ = QFileDialog.getOpenFileName(self, f"Official {self.profile.name}", self.settings.value("valeton_dir", ""),
@@ -148,10 +155,26 @@ class MainWindow(QMainWindow):
         if not urls:
             return
         p = urls[0].toLocalFile()
-        if p.lower().endswith(".bin"):
+        if self.update_page.busy:
+            return
+        page = self.stack.currentWidget()
+        if page is self.update_page:                          # a .bin here is the official file or the one to install
+            if p.lower().endswith(".bin"):
+                if Path(p).stat().st_size == self.profile.size and self.valeton_parts is None:
+                    self.set_valeton(p)
+                else:
+                    page.set_package(p)
+        elif p.lower().endswith(".bin"):
             self.set_valeton(p)
         else:
-            self.stack.currentWidget().media.set_media(p)
+            page.media.set_media(p)
+
+    def closeEvent(self, e):
+        if self.update_page.busy:                             # closing now would interrupt writing to the pedal
+            QMessageBox.warning(self, "The pedal is being updated", "Wait until the operation is finished before closing.")
+            e.ignore()
+            return
+        super().closeEvent(e)
 
 
 def run(argv=None):
@@ -166,6 +189,9 @@ def run(argv=None):
     if selftest:                                       # used by the packaging CI: window builds, encoder imports, exit 0
         import imageio_ffmpeg
         imageio_ffmpeg.get_ffmpeg_exe()
+        pedal.updater()                                # the USB updater (and its MIDI library) must be packaged
+        if sys.platform in ("win32", "darwin"):
+            import rtmidi                              # noqa: F401
         for fw in w.firmwares:                         # every bundled firmware must be present and match its checksum
             fw.load()
         print(f"selftest ok: {len(w.firmwares)} bundled firmware(s): " + ", ".join(f.id for f in w.firmwares))

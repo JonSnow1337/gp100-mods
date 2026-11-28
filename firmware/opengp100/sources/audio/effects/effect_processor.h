@@ -31,7 +31,7 @@
 #include "audio/effects/reverb/n_star_reverb.h"
 #include "audio/effects/dynamics/noise_gate.h"
 #include "audio/effects/pitch/octaver.h"
-#include "audio/effects/pitch/octaver2.h"
+#include "audio/effects/pitch/octb.h"
 #include "audio/effects/modulation/opto_trem.h"
 #include "audio/effects/modulation/phaser.h"
 #include "audio/effects/reverb/plate_reverb.h"
@@ -172,7 +172,7 @@ typedef union gp100_pre_fx_processor_state {
     gp100_vintage_wah_t vintage_wah;
     gp100_classic_wah_t classic_wah;
     gp100_octaver_t octaver;
-    gp100_octaver2_t octaver2;
+    gp100_octb_t octb;
     gp100_pitch_shifter_t pitch_shifter;
     gp100_pitch_bender_t pitch_bender;
     gp100_hammy_t hammy;

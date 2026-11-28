@@ -17,6 +17,7 @@ enum {
     kMiddleY = 58,
     kMiddleWidth = 156,
     kMiddleHeight = 36,
+    kStompSideWidth = kMiddleWidth / 2,
     kBottomY = 95,
     kBottomHeight = 33,
     kControlY = 112,
@@ -721,30 +722,48 @@ static bool draw_patch_mode(gp100_display_canvas_t *canvas,
                      theme->middle_rgb565);
 }
 
+static void draw_stomp_frame(gp100_display_canvas_t *canvas, int32_t x,
+                             int width, bool enabled,
+                             const gp100_play_screen_theme_t *theme)
+{
+    enum { y = kMiddleY + 1, height = kMiddleHeight - 2 };
+    const int thickness = enabled ? 3 : 1;
+    const uint16_t color = enabled ? theme->accent_rgb565 : theme->track_rgb565;
+    const int32_t right = x + width - thickness;
+    const int bottom = y + height - thickness;
+    (void)gp100_display_fill_rect(canvas, x, y, width, thickness, color);
+    (void)gp100_display_fill_rect(canvas, x, bottom, width, thickness, color);
+    (void)gp100_display_fill_rect(canvas, x, y, thickness, height, color);
+    (void)gp100_display_fill_rect(canvas, right, y, thickness, height, color);
+}
+
 static bool draw_stomp_effects(
     gp100_display_canvas_t *canvas,
     const gp100_play_screen_snapshot_t *snapshot,
     const gp100_play_screen_theme_t *theme)
 {
-    enum { kSwitchWidth = kMiddleWidth / 2, kLabelWidth = 10, kMaxColumns = 4 };
+    enum { kLabelWidth = 10, kFrameWidth = kStompSideWidth - kLabelWidth - 2,
+           kMaxColumns = 4 };
     static const char *const labels[] = {"-", "+"};
 
-    (void)gp100_display_draw_line(canvas, kMiddleX + kSwitchWidth - 1,
-                                  kMiddleY + 2, kMiddleX + kSwitchWidth - 1,
+    (void)gp100_display_draw_line(canvas, kMiddleX + kStompSideWidth - 1,
+                                  kMiddleY + 2, kMiddleX + kStompSideWidth - 1,
                                   kMiddleY + kMiddleHeight - 3, theme->track_rgb565);
     for (size_t sw = 0u; sw < GP100_PLAY_STOMP_SWITCH_COUNT; ++sw) {
-        const int32_t side_x = kMiddleX + (int32_t)sw * kSwitchWidth;
+        const int32_t side_x = kMiddleX + (int32_t)sw * kStompSideWidth;
         if (!draw_text(canvas, theme->small_font, side_x + 4, kMiddleY + 14,
                        labels[sw], GP100_TEXT_ALIGN_CENTER,
                        theme->accent_rgb565, theme->middle_rgb565)) {
             return false;
         }
 
+        const int32_t frame_x = side_x + kLabelWidth;
         const int count = snapshot->stomp_count[sw];
+        const gp100_play_effect_t *first_available = NULL;
         const int columns = count < kMaxColumns ? count : kMaxColumns;
         const int rows = count > kMaxColumns ? 2 : 1;
         const int width = columns < 3 ? (int)GP100_EFFECT_ART_WIDTH
-                                      : (columns == 3 ? 20 : 16);
+                                      : (columns == 3 ? 19 : 14);
         const int height = (width * (int)GP100_EFFECT_ART_HEIGHT +
                             (int)GP100_EFFECT_ART_WIDTH / 2) /
                            (int)GP100_EFFECT_ART_WIDTH;
@@ -753,17 +772,22 @@ static bool draw_stomp_effects(
             const int remaining = count - first;
             const int in_row = remaining < kMaxColumns ? remaining : kMaxColumns;
             const int row_width = in_row * width + in_row - 1;
-            const int32_t x = side_x + kLabelWidth +
-                (kSwitchWidth - kLabelWidth - 1 - row_width) / 2;
+            const int32_t x = frame_x + (kFrameWidth - row_width) / 2;
             for (int column = 0; column < in_row; ++column) {
                 const gp100_play_effect_t *pedal =
                     &snapshot->stomp_effects[sw][first + column];
+                const bool available = pedal->algorithm != GP100_PATCH_UNKNOWN_ALGORITHM;
                 const int32_t pedal_x = x + column * (width + 1);
                 const int32_t pedal_y = y + (first / kMaxColumns) * (height + 2);
+                /* Mixed groups stay mixed when the switch inverts every pedal.
+                 * Use the first available pedal as the frame's reference. */
+                if (available && first_available == NULL) {
+                    first_available = pedal;
+                }
                 gp100_effect_art_draw(canvas, pedal_x, pedal_y, (uint16_t)width,
                                        (uint16_t)height, pedal->family, pedal->algorithm,
-                                       pedal->algorithm == GP100_PATCH_UNKNOWN_ALGORITHM
-                                           ? theme->disabled_rgb565 : theme->effect_rgb565[pedal->family],
+                                       available ? theme->effect_rgb565[pedal->family]
+                                                 : theme->disabled_rgb565,
                                        theme->middle_rgb565, pedal->enabled);
                 if (pedal->enabled) {
                     (void)gp100_display_fill_rect(
@@ -771,6 +795,10 @@ static bool draw_stomp_effects(
                         2u, 2u, theme->accent_rgb565);
                 }
             }
+        }
+        if (count != 0) {
+            draw_stomp_frame(canvas, frame_x, kFrameWidth,
+                             first_available != NULL && first_available->enabled, theme);
         }
     }
     return true;
@@ -793,6 +821,8 @@ static bool draw_stomp_mode(
     for (switch_index = 0u;
          switch_index < GP100_PLAY_STOMP_SWITCH_COUNT;
          ++switch_index) {
+        bool assigned = false;
+        bool frame_enabled = false;
         for (assignment = 0u;
              assignment < GP100_PLAY_STOMP_ASSIGNMENTS_PER_SWITCH;
              ++assignment) {
@@ -803,6 +833,10 @@ static bool draw_stomp_mode(
 
             if (family == GP100_PLAY_UNASSIGNED_FAMILY) {
                 continue;
+            }
+            if (!assigned) {
+                frame_enabled = snapshot->effect_enabled[family];
+                assigned = true;
             }
             color = snapshot->effect_enabled[family]
                         ? theme->effect_rgb565[family]
@@ -815,6 +849,10 @@ static bool draw_stomp_mode(
                     theme->middle_rgb565)) {
                 return false;
             }
+        }
+        if (assigned) {
+            const int32_t frame_x = kMiddleX + (int32_t)switch_index * kStompSideWidth + 1;
+            draw_stomp_frame(canvas, frame_x, kStompSideWidth - 2, frame_enabled, theme);
         }
     }
     return true;

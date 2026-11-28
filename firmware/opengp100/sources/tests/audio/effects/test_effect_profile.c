@@ -11,6 +11,7 @@
 #undef NDEBUG
 #endif
 #include <assert.h>
+#include <ctype.h>
 #include <string.h>
 
 static void verify_picker(void)
@@ -18,12 +19,25 @@ static void verify_picker(void)
     bool listed[GP100_EFFECT_FAMILY_COUNT][64] = {{false}};
     for (gp100_effect_group_t group = 0; group < GP100_EFFECT_GROUP_COUNT; ++group) {
         const size_t count = gp100_effect_picker_count(group);
+        char previous_label[32] = "";
         for (size_t i = 0u; i < count; ++i) {
             gp100_picker_effect_t effect;
             assert(gp100_effect_picker_at(group, i, &effect));
             assert(gp100_effect_available(effect.family, effect.algorithm));
             assert(!listed[effect.family][effect.algorithm]);
             listed[effect.family][effect.algorithm] = true;
+
+            char user_name[8];
+            const char *name = gp100_edit_screen_model_name(
+                effect.family, effect.algorithm, user_name);
+            char label[sizeof(previous_label)];
+            assert(strlen(name) < sizeof(label));
+            strcpy(label, name);
+            for (char *ch = label; *ch != '\0'; ++ch) {
+                *ch = (char)tolower((unsigned char)*ch);
+            }
+            assert(strcmp(previous_label, label) <= 0);
+            strcpy(previous_label, label);
         }
         gp100_picker_effect_t effect;
         assert(!gp100_effect_picker_at(group, count, &effect));

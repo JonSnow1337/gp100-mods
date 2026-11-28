@@ -90,6 +90,8 @@ QSlider:disabled::sub-page:horizontal {{ background: #4a4d55; }}
 QProgressBar {{ background: {C['input']}; border: none; border-radius: 3px; max-height: 6px; min-height: 6px; text-align: center; }}
 QProgressBar::chunk {{ background: {C['accent']}; border-radius: 3px; }}
 
+QPlainTextEdit {{ background: {C['input']}; border: none; border-radius: 6px; padding: 6px; font-size: 12px; }}
+
 QScrollArea {{ background: transparent; border: none; }}
 QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 0; }}

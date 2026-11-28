@@ -2,6 +2,7 @@
 """Build the GP-100 stock application slot and an optional v2.1 update package."""
 
 import argparse
+import re
 import struct
 from pathlib import Path
 
@@ -17,6 +18,9 @@ FLASH_BASE = 0x60000000
 XIP_VECTOR_OFFSET = 0x083000
 TRAMPOLINE_FLASH_OFFSET = 24
 CABINET_BANK = "factory_cabinets.bin"
+SCHEMA_HEADER = Path(__file__).resolve().parents[1] / "storage" / "user_data_schema.h"
+SCHEMA_MAGIC = b"OGPSCHM1"
+SCHEMA_METADATA = struct.Struct("<8sI")
 SLOT_HEADER = struct.pack(
     "<7I4s", 0x080020, 0x34951, 0x0B4971, 0x26B179,
     0x55555555, 0xAAAAAAAA, 0xA5A5A5A5, b"V210",
@@ -50,7 +54,7 @@ def sections(package):
     return ranges
 
 
-def build_slot(payload, assets):
+def validate_trampoline(payload):
     vector_index = XIP_VECTOR_OFFSET - SLOT_OFFSET - SLOT_HEADER_SIZE
     require(len(payload) >= vector_index + 8, "slot payload is missing XIP vectors")
     stack, entry = struct.unpack_from("<2I", payload)
@@ -65,6 +69,16 @@ def build_slot(payload, assets):
             FLASH_BASE + SLOT_OFFSET + SLOT_HEADER_SIZE + len(payload),
             "invalid flash startup or relocated SDK reset handler address")
 
+
+def read_slot_schema(slot):
+    magic, schema = SCHEMA_METADATA.unpack_from(slot, len(slot) - SCHEMA_METADATA.size)
+    require(magic == SCHEMA_MAGIC and 1 <= schema < 128,
+            "OpenGP100 package is missing valid user-data schema metadata. Rebuild the package.")
+    return schema
+
+
+def build_slot(payload, assets):
+    validate_trampoline(payload)
     slot = bytearray(b"\xff" * SECTION_SIZES[0])
     payload_end = SLOT_HEADER_SIZE + len(payload)
     require(payload_end <= ASSET_BANKS[0][1] - SLOT_OFFSET, "payload overlaps rhythm assets")
@@ -78,6 +92,12 @@ def build_slot(payload, assets):
         require(payload_end <= start and start + size <= len(slot),
                 f"{name} falls outside the asset area in the stock application slot")
         slot[start:start + size] = read_bank(assets, name, size)
+    metadata_start = len(slot) - SCHEMA_METADATA.size
+    require(slot[metadata_start:] == b"\xff" * SCHEMA_METADATA.size,
+            "Firmware data overlaps OpenGP100 package metadata")
+    version = re.search(r"^#define GP100_USER_DATA_SCHEMA\s+(\d+)u$", SCHEMA_HEADER.read_text(), re.M)
+    require(version is not None and 1 <= int(version[1]) < 128, "Invalid OpenGP100 user-data schema")
+    SCHEMA_METADATA.pack_into(slot, metadata_start, SCHEMA_MAGIC, int(version[1]))
     return slot
 
 

@@ -115,7 +115,7 @@ int gp100_effect_format_parameter_value(
         "STD", "Jumbo", "ENH", "Piezo"
     };
     static const char *const instrument_modes[] = {"Guitar", "Bass"};
-    static const char *const octaver_ranges[] = {"Low", "Mid", "High"};
+    static const char *const octb_ranges[] = {"Low", "Mid", "High"};
     static const char *const pitch_ranges[] = {
         "-2 Oct", "-1 Oct", "+1 Oct", "+2 Oct", "+/-1 Oct", "+/-2 Oct"
     };
@@ -176,9 +176,9 @@ int gp100_effect_format_parameter_value(
                               sizeof(pitch_ranges) / sizeof(pitch_ranges[0]),
                               value);
     } else if (family == GP100_EFFECT_PRE_FX &&
-               algorithm_index == GP100_PRE_FX_OCTAVER2 && parameter_index == 3u) {
-        label = indexed_label(octaver_ranges,
-                              sizeof(octaver_ranges) / sizeof(octaver_ranges[0]),
+               algorithm_index == GP100_PRE_FX_OCTB && parameter_index == 3u) {
+        label = indexed_label(octb_ranges,
+                              sizeof(octb_ranges) / sizeof(octb_ranges[0]),
                               (float)round_half_away_from_zero(value));
     } else if (family == GP100_EFFECT_DISTORTION &&
                algorithm_index == 13u && parameter_index == 3u) {

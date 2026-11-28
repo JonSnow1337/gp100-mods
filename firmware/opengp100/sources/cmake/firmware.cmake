@@ -5,7 +5,16 @@ option(GP100_AUTOSTART_AUDIO
 option(GP100_AUTOSTART_TUNER_CAPTURE
     "Start the recovered continuous GPIO/QTMR tuner capture during boot" ON)
 set(GP100_STOCK_UPDATE_TEMPLATE "" CACHE FILEPATH
-    "Optional Valeton GP-100 v2.1 BIN for wrapping the stock slot as a USB update")
+    "Override the Valeton GP-100 v2.1 BIN used to build the USB update")
+if(NOT GP100_STOCK_UPDATE_TEMPLATE)
+    set(GP100_STOCK_UPDATE_TEMPLATE
+        "${CMAKE_CURRENT_SOURCE_DIR}/../firmware/GP-100_Firmware_V2.1.bin")
+endif()
+if(NOT EXISTS "${GP100_STOCK_UPDATE_TEMPLATE}" OR IS_DIRECTORY "${GP100_STOCK_UPDATE_TEMPLATE}")
+    message(FATAL_ERROR
+        "Valeton v2.1 update template not found at ${GP100_STOCK_UPDATE_TEMPLATE}. "
+        "Set STOCK_UPDATE_TEMPLATE in Make or GP100_STOCK_UPDATE_TEMPLATE in CMake.")
+endif()
 
 set(MCUX_SDK_ROOT "" CACHE PATH "Path to MCUXpresso SDK 2.11.0")
 set(MCUX_USB_ROOT "" CACHE PATH
@@ -89,6 +98,7 @@ function(gp100_add_firmware name boot_dcd)
         app/feature_flags.c
         app/starter_preset.c
         app/factory_presets.c
+        app/user_data_transfer.c
         assets/ui/iq_boot_logo.c
         audio/engine/audio_binding.c
         board/input/control_input.c
@@ -187,6 +197,7 @@ target_compile_definitions(gp100_base.elf PRIVATE
 
 gp100_add_firmware(gp100_stock_slot "")
 target_sources(gp100_stock_slot.elf PRIVATE board/stock_slot_entry.S)
+target_compile_definitions(gp100_stock_slot.elf PRIVATE GP100_STOCK_SLOT_BUILD=1)
 target_link_options(gp100_stock_slot.elf PRIVATE -Wl,--defsym=__stock_slot_build=1)
 
 include(cmake/factory_assets.cmake)
@@ -214,22 +225,22 @@ endif()
 set(raw_slot "${CMAKE_CURRENT_BINARY_DIR}/gp100_stock_slot.bin")
 set(payload "${CMAKE_CURRENT_BINARY_DIR}/gp100_stock_slot_payload.bin")
 set(packer "${CMAKE_CURRENT_SOURCE_DIR}/tools/pack_stock_update.py")
-if(GP100_STOCK_UPDATE_TEMPLATE)
-    set(update "${CMAKE_CURRENT_BINARY_DIR}/OpenGP100-stock-update.bin")
-    set(update_arguments --template "${GP100_STOCK_UPDATE_TEMPLATE}" --update "${update}")
-endif()
-add_custom_command(OUTPUT "${raw_slot}" ${update}
+set(update_name "OpenGP100-v${PROJECT_VERSION}-stock-update.bin")
+set(update "${CMAKE_CURRENT_BINARY_DIR}/${update_name}")
+add_custom_command(OUTPUT "${raw_slot}" "${update}"
     BYPRODUCTS "${payload}"
     COMMAND "${CMAKE_OBJCOPY}" -O binary --gap-fill=0xff
             $<TARGET_FILE:gp100_stock_slot.elf> "${payload}"
     COMMAND python3 -B "${packer}" "${payload}" "${GP100_ASSET_DIR}" "${raw_slot}"
-            ${update_arguments}
+            --template "${GP100_STOCK_UPDATE_TEMPLATE}" --update "${update}"
     DEPENDS gp100_stock_slot.elf "${packer}" "${GP100_IMAGE_COMPOSER}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/storage/user_data_schema.h"
             ${GP100_FACTORY_BANKS} ${GP100_STOCK_UPDATE_TEMPLATE}
-    COMMENT "Create stock application slot image gp100_stock_slot.bin"
+    COMMENT "Create gp100_stock_slot.bin and ${update_name}"
     VERBATIM)
-add_custom_target(gp100_stock_slot ALL DEPENDS "${raw_slot}" ${update})
+add_custom_target(gp100_stock_slot ALL DEPENDS "${raw_slot}" "${update}")
 add_dependencies(gp100_stock_slot gp100_factory_banks)
+add_dependencies(gp100_base gp100_stock_slot)
 
 if(BUILD_TESTING)
     add_test(NAME image_layout

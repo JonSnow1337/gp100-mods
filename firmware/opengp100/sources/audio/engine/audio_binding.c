@@ -55,6 +55,8 @@ static gp100_audio_master_level_t s_masterLevel;
 static volatile char s_markerTouch;
 static gp100_audio_master_fine_t s_masterFine;
 static bool s_masterFineEnabled;     /* feature flag, read once at start-up (the flag block lives in flash) */
+static gp100_output_source_t s_outputLeft;
+static gp100_output_source_t s_outputRight;
 static gp100_output_limiter_t s_outputLimiter;
 static gp100_output_limiter_config_t s_outputLimiterConfig;
 static gp100_audio_input_level_t s_inputLevel;
@@ -260,36 +262,12 @@ static bool GP100_AudioBindingReadAsset(
     return true;
 }
 
-static void GP100_AudioBindingProcessPostEffects(
-    float *interleavedStereo,
-    size_t frameCount)
-{
-    if (!gp100_global_equalizer_process(
-            &s_globalEqualizer, interleavedStereo, frameCount))
-    {
-        ++s_status.global_eq_errors;
-    }
-    else
-    {
-        ++s_status.global_eq_blocks;
-    }
-    if (s_volumePedalPosition == GP100_VOLUME_PEDAL_POST &&
-        !gp100_audio_volume_pedal_apply_pcm(
-            &s_volumePedalLevel, interleavedStereo, frameCount))
-    {
-        ++s_status.volume_pedal_errors;
-    }
-}
-
-static void GP100_AudioBindingMixRhythm(
+static void GP100_AudioBindingMixOutputs(
     float *interleavedStereo,
     size_t frameCount,
     float gain)
 {
-    bool rhythmReady;
-    size_t frame;
-
-    rhythmReady = frameCount == GP100_RHYTHM_BLOCK_SAMPLES &&
+    const bool rhythmReady = frameCount == GP100_RHYTHM_BLOCK_SAMPLES &&
         gp100_rhythm_process_block(
             &s_rhythmState, &s_rhythmSettings, &s_rhythmHooks,
             s_rhythmMono, GP100_RHYTHM_BLOCK_SAMPLES);
@@ -299,17 +277,15 @@ static void GP100_AudioBindingMixRhythm(
     }
     else
     {
-        for (frame = 0u; gain != 0.0f && frame < frameCount; ++frame)
-        {
-            const float rhythm =
-                (float)s_rhythmMono[frame] * (gain / GP100_PCM24_SCALE);
-
-            interleavedStereo[frame * 2u] += rhythm;
-            interleavedStereo[frame * 2u + 1u] += rhythm;
-        }
         ++s_status.rhythm_blocks;
         s_status.rhythm_dropped_triggers =
             gp100_rhythm_player_dropped_triggers(&s_rhythmPlayer);
+    }
+    if (gain != 0.0f)
+    {
+        gp100_audio_mix_output(interleavedStereo, rhythmReady ? s_rhythmMono : NULL,
+                               frameCount, gain / GP100_PCM24_SCALE,
+                               s_outputLeft, s_outputRight);
     }
 }
 
@@ -533,8 +509,12 @@ static void GP100_AudioBindingProcess(
                 s_interleaved[frame] *= GP100_DSP_PCM_SCALE / GP100_PCM24_SCALE;
             }
         }
-        GP100_AudioBindingProcessPostEffects(
-            s_interleaved, GP100_AUDIO_BLOCK_FRAMES);
+        if (s_volumePedalPosition == GP100_VOLUME_PEDAL_POST &&
+            !gp100_audio_volume_pedal_apply_pcm(
+                &s_volumePedalLevel, s_interleaved, GP100_AUDIO_BLOCK_FRAMES))
+        {
+            ++s_status.volume_pedal_errors;
+        }
         if (s_looper != NULL && !preLooper)
         {
             looperWetReady = GP100_AudioBindingProcessLooper(s_interleaved);
@@ -559,7 +539,7 @@ static void GP100_AudioBindingProcess(
         {
             GP100_AudioBindingAddPcm(s_interleaved, s_looperWetPcm);
         }
-        GP100_AudioBindingMixRhythm(
+        GP100_AudioBindingMixOutputs(
             s_interleaved, GP100_AUDIO_BLOCK_FRAMES,
             monitorMuted ? 0.0f : (monitorEffects ? 4.0f : 2.0f));
         if (monitorMuted)
@@ -592,6 +572,16 @@ static void GP100_AudioBindingProcess(
                 GP100_AUDIO_BLOCK_FRAMES));
     if (masterApplied)
     {
+        /* Calibrate the entire DAC mix after routing, USB playback and Master. */
+        if (gp100_global_equalizer_process(
+                &s_globalEqualizer, s_interleaved, GP100_AUDIO_BLOCK_FRAMES))
+        {
+            ++s_status.global_eq_blocks;
+        }
+        else
+        {
+            ++s_status.global_eq_errors;
+        }
         gp100_output_limiter_process(&s_outputLimiter, &s_outputLimiterConfig,
                                      s_interleaved, GP100_AUDIO_BLOCK_FRAMES);
     }
@@ -624,6 +614,8 @@ static bool GP100_AudioBindingSyncRuntime(
     gp100_audio_mode_t desiredMode;
     int16_t masterVolume;
     int16_t inputLevel;
+    int16_t outputLeft;
+    int16_t outputRight;
     int16_t limiterEnabled;
     int16_t limiterThreshold;
     int16_t limiterCeiling;
@@ -646,6 +638,10 @@ static bool GP100_AudioBindingSyncRuntime(
         !gp100_settings_get_i16(
             &runtime->settings, GP100_SETTINGS_INPUT_LEVEL_DB,
             &inputLevel) ||
+        !gp100_settings_get_i16(&runtime->settings, GP100_SETTINGS_OUTPUT_LEFT,
+                               &outputLeft) ||
+        !gp100_settings_get_i16(&runtime->settings, GP100_SETTINGS_OUTPUT_RIGHT,
+                               &outputRight) ||
         !gp100_settings_get_i16(&runtime->settings, GP100_SETTINGS_LIMITER_ENABLED,
                                &limiterEnabled) ||
         !gp100_settings_get_i16(&runtime->settings, GP100_SETTINGS_LIMITER_THRESHOLD_DB,
@@ -668,6 +664,8 @@ static bool GP100_AudioBindingSyncRuntime(
             &usbRecordLevel) ||
         masterVolume < 0 || masterVolume > 100 ||
         inputLevel < -20 || inputLevel > 20 ||
+        outputLeft < GP100_OUTPUT_CHAIN_AND_DRUMS || outputLeft > GP100_OUTPUT_DRUMS ||
+        outputRight < GP100_OUTPUT_CHAIN_AND_DRUMS || outputRight > GP100_OUTPUT_DRUMS ||
         usbRecordLeft < GP100_USB_RECORD_SOURCE_DRY ||
         usbRecordLeft > GP100_USB_RECORD_SOURCE_EFFECT ||
         usbRecordRight < GP100_USB_RECORD_SOURCE_DRY ||
@@ -736,6 +734,8 @@ static bool GP100_AudioBindingSyncRuntime(
            sizeof(s_globalEqualizer.filter_active));
     s_globalEqualizer.enabled = equalizerConfiguration.enabled;
     s_globalEqualizer.configured = true;
+    s_outputLeft = (gp100_output_source_t)outputLeft;
+    s_outputRight = (gp100_output_source_t)outputRight;
     s_outputLimiterConfig = limiterConfiguration;
     s_masterLevel.target_percent = (uint8_t)masterVolume;
     s_masterFine.target_percent = (uint8_t)masterVolume;

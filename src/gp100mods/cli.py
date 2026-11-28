@@ -8,6 +8,7 @@ COMMANDS = {
     "opengp100-build": ("gp100mods.opengp100.build",         "build OpenGP100 as an update file for the GP-100 app"),
     "opengp100-finish":("gp100mods.opengp100.finish",         "add the app's reserved areas to OpenGP100's own update file"),
     "bootloader-sim":  ("gp100mods.opengp100.bootloader_sim", "simulate the vendor bootloader on an update file"),
+    "pedal":           ("gp100mods.pedal",                    "update, back up or restore a connected pedal over USB"),
 }
 
 

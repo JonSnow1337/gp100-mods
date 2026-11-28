@@ -68,22 +68,31 @@ int main(void)
         return 1;
     }
     if (state.destination != 0u || state.cursor != 0u ||
-        state.letter_index != 0u || strcmp(state.name, "It's GP-100") != 0 ||
+        strcmp(state.name, "It's GP-100") != 0 ||
         strlen(gp100_save_alphabet) != GP100_SAVE_ALPHABET_SIZE) {
         return 2;
     }
     if (!gp100_save_screen_adjust_letter(&state, 1) ||
-        state.name[0] != 'B' || state.letter_index != 1u ||
+        state.name[0] != 'J' ||
+        !gp100_save_screen_move_cursor(&state, 1) ||
+        !gp100_save_screen_adjust_letter(&state, 1) ||
+        strcmp(state.name, "Ju's GP-100") != 0 ||
+        !gp100_save_screen_move_cursor(&state, -1) ||
         !gp100_save_screen_adjust_letter(&state, -2) ||
-        state.name[0] != '\\' ||
-        state.letter_index != GP100_SAVE_ALPHABET_SIZE - 1u) {
+        strcmp(state.name, "Hu's GP-100") != 0 ||
+        !gp100_save_screen_adjust_letter(&state, -9) ||
+        state.name[0] != '\\') {
         return 3;
     }
     if (!gp100_save_screen_move_cursor(&state, 50) ||
         state.cursor != GP100_SAVE_NAME_CHARACTERS - 1u ||
         !gp100_save_screen_delete(&state, -1) ||
         state.cursor != GP100_SAVE_NAME_CHARACTERS - 2u ||
-        state.name[state.cursor] != ' ') {
+        state.name[state.cursor] != ' ' ||
+        !gp100_save_screen_adjust_letter(&state, 1) ||
+        state.name[state.cursor] != 'A' ||
+        !gp100_save_screen_adjust_letter(&state, -1) ||
+        state.name[state.cursor] != ' ' || state.name[10] != '0') {
         return 4;
     }
     if (!gp100_save_screen_select_destination(&state, -1) ||
@@ -127,7 +136,8 @@ int main(void)
         GP100_ENCODER_QUICK_1, true, 1u);
     if (gp100_save_screen_handle_event(
             &state, &drum_enabled, &event, &next_mode) !=
-            GP100_SAVE_EVENT_STATE_CHANGED) {
+            GP100_SAVE_EVENT_STATE_CHANGED ||
+        strcmp(state.name, "Saved Namf ") != 0) {
         return 10;
     }
     event.code = gp100_encoder_event_code(
@@ -179,6 +189,15 @@ int main(void)
     }
     if (!test_save_return_modes(&current)) {
         return 17;
+    }
+    if (!gp100_preset_set_name(&current, "") ||
+        !gp100_save_screen_init(&state, 0u, &current) ||
+        !gp100_save_screen_adjust_letter(&state, 1) ||
+        strcmp(state.name, "A") != 0 ||
+        !gp100_save_screen_move_cursor(&state, 2) ||
+        !gp100_save_screen_adjust_letter(&state, -1) ||
+        strcmp(state.name, "A \\") != 0) {
+        return 18;
     }
     return 0;
 }

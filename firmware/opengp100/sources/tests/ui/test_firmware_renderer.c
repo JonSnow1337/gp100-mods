@@ -3,6 +3,19 @@
 
 #include <string.h>
 
+static uint16_t loaded_positions[5];
+static size_t loaded_count;
+
+static void test_preset_name_loader(uint16_t position,
+                                   char name[GP100_PRESET_NAME_SIZE + 1u])
+{
+    if (loaded_count < sizeof(loaded_positions) / sizeof(loaded_positions[0])) {
+        loaded_positions[loaded_count] = position;
+    }
+    ++loaded_count;
+    memcpy(name, "Preset", sizeof("Preset"));
+}
+
 static bool render_mode(gp100_firmware_renderer_t *renderer,
                         gp100_display_canvas_t *canvas,
                         gp100_firmware_runtime_t *runtime,
@@ -37,6 +50,7 @@ int main(void)
         440,
         2048,
         0u,
+        NULL,
     };
     const gp100_bitmap_font_t *font =
         gp100_development_font_5x7();
@@ -95,6 +109,17 @@ int main(void)
     if (!gp100_firmware_renderer_render(
             &renderer, &canvas, &runtime, &context)) {
         return 15;
+    }
+    runtime.ui.global.view = GP100_GLOBAL_VIEW_PRESET_REORDER;
+    runtime.ui.global.reorder = (gp100_preset_reorder_t){
+        .cursor = 1u, .from = 6u, .moving = true
+    };
+    context.load_preset_name = test_preset_name_loader;
+    const uint16_t preview[] = {0u, 6u, 1u, 2u, 3u};
+    if (!gp100_firmware_renderer_render(&renderer, &canvas, &runtime, &context) ||
+        loaded_count != sizeof(preview) / sizeof(preview[0]) ||
+        memcmp(loaded_positions, preview, sizeof(preview)) != 0) {
+        return 16;
     }
     if (gp100_firmware_renderer_init(NULL, font) ||
         gp100_firmware_renderer_init(&renderer, NULL) ||

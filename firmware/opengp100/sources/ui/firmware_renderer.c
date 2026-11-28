@@ -4,6 +4,7 @@
 #include "ui/screens/guide_screen.h"
 
 #include "ui_palette.h"
+#include "gp100_version.h"
 
 #include <string.h>
 
@@ -146,10 +147,7 @@ static bool render_global(
     switch (global->view) {
     case GP100_GLOBAL_VIEW_MENU: {
         gp100_global_screen_snapshot_t snapshot;
-        const char *version = context == NULL
-                                  ? "development"
-                                  : text_or(context->firmware_version,
-                                            "development");
+        const char *version = context == NULL ? NULL : context->firmware_version;
 
         return gp100_global_controller_snapshot(
                    global, &snapshot, &runtime->settings, version) &&
@@ -198,6 +196,10 @@ static bool render_global(
         return gp100_expression_calibration_render(
             canvas, &global->expression_calibration,
             &renderer->expression);
+    case GP100_GLOBAL_VIEW_PRESET_REORDER:
+        return gp100_preset_reorder_render(canvas, &global->reorder,
+            context == NULL ? NULL : context->load_preset_name,
+            renderer->global.regular_font);
     default:
         return false;
     }
@@ -214,8 +216,8 @@ static bool render_hardware_test(
             text_or(context->hardware_info, "GP-100"),
         context == NULL ? "development" :
             text_or(context->hardware_variant, "development"),
-        context == NULL ? "development" :
-            text_or(context->firmware_version, "development"),
+        context == NULL ? GP100_FIRMWARE_VERSION :
+            text_or(context->firmware_version, GP100_FIRMWARE_VERSION),
         context == NULL ? 0 : context->tuner_value,
         context == NULL ? 0 : context->pedal_value,
         context == NULL ? 0u : context->encoder_id,

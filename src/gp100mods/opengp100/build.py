@@ -112,8 +112,12 @@ def main():
         a.sources = default_sources()
 
     known.require_v21(a.stock_fw)
-    if not (a.sources / "CMakeLists.txt").is_file():
-        sys.exit(f"{a.sources}: expected an OpenGP100 sources directory containing CMakeLists.txt")
+    if not (a.sources / "CMakeLists.txt").is_file() or not (a.sources / "VERSION").is_file():
+        sys.exit(f"{a.sources}: expected an OpenGP100 sources directory containing CMakeLists.txt and VERSION")
+    version = (a.sources / "VERSION").read_text().strip()
+    if a.register_version and a.register_version != version:
+        sys.exit(f"--register-version {a.register_version} differs from {a.sources / 'VERSION'} ({version}), "
+                 "which is what the pedal shows under Global > About")
     for tool in ("git", "cmake"):
         if shutil.which(tool) is None:
             sys.exit(f"'{tool}' not found in PATH")
@@ -150,7 +154,7 @@ def main():
     run(["cmake", "--build", build, "--target", "gp100_stock_slot", "--parallel"])
 
     from gp100mods.opengp100 import finish
-    a.out.write_bytes(finish.finish((build / "OpenGP100-stock-update.bin").read_bytes()))
+    a.out.write_bytes(finish.finish((build / f"OpenGP100-v{version}-stock-update.bin").read_bytes()))
     if a.register_version:
         import json
         from gp100mods import bundle
@@ -158,9 +162,8 @@ def main():
         fw = bundle.add_firmware(a.out, label=a.register_label, version=a.register_version, notes=a.register_notes,
                                  directory=a.register_dir, fills_spec=json.loads(recipe.read_text())["fills"])
         print(f"registered {fw.id} in {fw.path.parent} ({len(fw.fills)} Valeton region(s) blanked)")
-    print(f"\nDone: {a.out}\nInstall it with the GP-100 app (firmware update). Presets are erased by every update.\n"
-          "Already running OpenGP100? Use recovery mode for the update, no need for the stock firmware first.\n"
-          "Recovery if anything looks wrong: unplug power, hold both footswitches + PARA, open the app, plug power in.")
+    print(f"\nDone: {a.out}  (silent placeholder audio: generate the file to install with the app)\n"
+          "Recovery if anything looks wrong: unplug power, hold both footswitches + PARA, open the GP-100 app, plug power in.")
 
 
 if __name__ == "__main__":

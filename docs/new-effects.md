@@ -8,7 +8,7 @@ under the group shown in the table. Descriptions follow the OpenGP100 author's d
 | [Studio Comp](#studio-comp) | Dynamics | Parallel compressor with separate Wet and Dry levels |
 | [Limitter](#limitter) | Dynamics | A limiter you can place anywhere in the chain |
 | [Muff](#muff) | Drive | 1974 "White Can" Big Muff fuzz |
-| [Octaver2](#octaver2) | Pitch | Analog-style single-note octaver |
+| [OCTB](#octb) | Pitch | Analog-style single-note octaver (was Octaver2) |
 | [Balls](#balls) | Wah | Clean twin envelope filter |
 | [Envelope](#envelope) | Wah | M82-inspired envelope filter |
 
@@ -40,10 +40,12 @@ Limitter adds about 2 ms of lookahead.
 The 1974 White Can (74 #3) Big Muff. **Sustain** drives two silicon-diode feedback stages, **Tone** blends the bass and treble
 branches, **Volume** sets the output level. Circuit traced by Kit Rae.
 
-## Octaver2
+## OCTB
 
 Analog-style octave division of a single note. **Direct**, **Oct 1** and **Oct 2** mix the input with voices one and two octaves below
 it. Press PARA for **Range**: start with Low for bass. Range changes the detector and the tone of the first octave.
+
+OCTB is the new name of Octaver2, with levels up to 150 instead of 99. Presets that used Octaver2 load as OCTB and sound the same.
 
 ## Balls
 

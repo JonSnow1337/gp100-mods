@@ -1,9 +1,11 @@
 #include "application.h"
+#include "user_data_transfer.h"
 
 #include "board/board.h"
 #include "board/flash_storage.h"
 #include "board/peripherals.h"
 #include "board/pin_mux.h"
+#include "board/stock_recovery.h"
 #include "protocol/usb/usb_device_adapter.h"
 
 #include "protocol/midi/sysex/vendor_sysex.h"
@@ -16,6 +18,21 @@
 static bool s_factoryResetActive;
 static bool s_factoryResetRebootPending;
 static uint32_t s_factoryResetRebootStartedMs;
+
+static bool GP100_BeginFactoryReset(bool fullUserReset)
+{
+    const size_t steps = fullUserReset ?
+        GP100_FULL_USER_RESET_SECTOR_STEPS : GP100_FLASH_FACTORY_RESET_STEPS;
+
+    if (!GP100_ApplicationFactoryResetBegin(steps) ||
+        !GP100_FlashStorageFactoryResetBegin(fullUserReset))
+    {
+        g_gp100_board_state.peripheral_errors |= kGP100_ErrorFactoryReset;
+        return false;
+    }
+    s_factoryResetActive = true;
+    return true;
+}
 
 static bool GP100_ServiceFactoryReset(void)
 {
@@ -32,18 +49,10 @@ static bool GP100_ServiceFactoryReset(void)
         }
         return false;
     }
-    if (!s_factoryResetActive &&
-        GP100_ApplicationTakeFactoryResetRequest())
+    if (!s_factoryResetActive && GP100_ApplicationTakeFactoryResetRequest() &&
+        !GP100_BeginFactoryReset(false))
     {
-        if (!GP100_ApplicationFactoryResetBegin(
-                GP100_FLASH_FACTORY_RESET_STEPS) ||
-            !GP100_FlashStorageFactoryResetBegin())
-        {
-            g_gp100_board_state.peripheral_errors |=
-                kGP100_ErrorFactoryReset;
-            return true;
-        }
-        s_factoryResetActive = true;
+        return true;
     }
     if (!s_factoryResetActive)
     {
@@ -220,6 +229,38 @@ int main(void)
             serviced = GP100_ApplicationService() || serviced;
         }
         serviced = GP100_ServiceUsbMidiResponse() || serviced;
+        if (GP100_UserDataTransferTakeReboot(
+                s_usbMidiResponseSize == 0u && GP100_USB_MidiCanWrite()))
+        {
+            GP100_USB_DeviceStop();
+            GP100_ResetAfterUserRestore();
+        }
+        if (!s_factoryResetActive && !s_factoryResetRebootPending)
+        {
+            gp100_maintenance_request_t maintenance = GP100_ApplicationTakeMaintenanceRequest(
+                s_usbMidiResponseSize == 0u && GP100_USB_MidiCanWrite());
+            if (maintenance == kGP100_MaintenanceRecovery)
+            {
+                GP100_ApplicationStopAudio();
+                GP100_ApplicationStopAnalog();
+                GP100_ApplicationStopControls();
+                GP100_ApplicationStopMidi();
+                GP100_ApplicationStopTunerCapture();
+                GP100_USB_DeviceStop();
+                if (GP100_StockRecoveryAvailable())
+                {
+                    GP100_StockRecoveryEnter();
+                }
+                /* A bootloader or recovery image we do not know: use Valeton's own way. Without a device record
+                 * the bootloader starts recovery. If the erase fails, the restart just starts OpenGP100 again. */
+                (void)GP100_FlashStorageEraseDeviceRecord();
+                GP100_ResetAfterUserRestore();
+            }
+            else if (maintenance == kGP100_MaintenanceEraseUserData)
+            {
+                serviced = GP100_BeginFactoryReset(true) || serviced;
+            }
+        }
         if (serviced)
         {
             continue;

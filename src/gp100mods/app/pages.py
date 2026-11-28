@@ -20,13 +20,20 @@ from .workers import Job
 
 MEDIA_FILTER = ("Animations, videos and images (*.gif *.apng *.webp *.png *.jpg *.jpeg *.bmp "
                 "*.mp4 *.mov *.mkv *.webm *.avi *.m4v);;All files (*)")
+RECOVERY_HELP = ("If something goes wrong: unplug the power (keep USB), hold BOTH footswitches and the PARA knob, open the GP-100 "
+                 "app, then plug the power back in while holding. It will let you install a firmware file again.")
 INSTALL_HELP = ("1. Click Generate and save the file.\n"
                 "2. Connect the GP-100 by USB and open the official GP-100 app.\n"
                 "3. Use its firmware update and pick the saved file. Every firmware update erases your presets - back them up first.\n\n"
-                "Already running OpenGP100 and updating to a newer version? You do NOT need the stock firmware: generate the new file, "
-                "put the pedal in recovery mode (below) and install the new file from there.\n\n"
-                "If something goes wrong: unplug the power (keep USB), hold BOTH footswitches and the PARA knob, open the GP-100 app, "
-                "then plug the power back in while holding. It will let you install a firmware file again.")
+                + RECOVERY_HELP)
+OPENGP100_HELP = ("1. Click Generate and save the file.\n"
+                  "2. Connect the GP-100 by USB and open the Update pedal tab.\n"
+                  "3. Click Install on pedal. Presets and settings on an OpenGP100 pedal are kept.\n\n"
+                  "Coming from Valeton's firmware? Export your presets in the official GP-100 app first.\n"
+                  "Running OpenGP100 0.3.2 or older? It cannot enter recovery by itself: do it by hand (below) before you click "
+                  "Install on pedal.\n"
+                  "The official GP-100 app can also install the file, but it can erase your presets.\n\n"
+                  + RECOVERY_HELP)
 
 
 # --------------------------------------------------------------------------------------------- preview column
@@ -342,6 +349,9 @@ class MediaCard(Card):
 
 # --------------------------------------------------------------------------------------------- page base
 class BasePage(QWidget):
+    install_help = INSTALL_HELP
+    erase_note = "Presets on the pedal are erased by every firmware update."
+
     def __init__(self, title, subtitle, settings: QSettings, get_parts):
         super().__init__()
         self.settings, self.get_parts = settings, get_parts
@@ -374,7 +384,7 @@ class BasePage(QWidget):
         self.generate.setProperty("primary", True)
         self.generate.clicked.connect(self.generate_file)
         rv.addWidget(self.generate)
-        rv.addWidget(label("Presets on the pedal are erased by every firmware update.", role="small"))
+        rv.addWidget(label(self.erase_note, role="small"))
         rv.addStretch(1)
         outer.addWidget(right, 0)
 
@@ -390,7 +400,7 @@ class BasePage(QWidget):
     def finish(self):
         """Last step of a page: the install instructions, then push everything up."""
         help_card = Card("How to install")
-        help_card.body.addWidget(label(INSTALL_HELP, role="small"))
+        help_card.body.addWidget(label(self.install_help, role="small"))
         self.left.addWidget(help_card)
         self.left.addStretch(1)
 
@@ -424,8 +434,11 @@ class BasePage(QWidget):
 
 # --------------------------------------------------------------------------------------------- mode 1: OpenGP100
 class OpenGP100Page(BasePage):
+    install_help = OPENGP100_HELP
+    erase_note = "The official GP-100 app can erase presets when it installs firmware; the Update pedal tab keeps them."
+
     def __init__(self, settings, get_parts, firmwares):
-        super().__init__("OpenGP100", "The new community firmware, installed with the official GP-100 app.", settings, get_parts)
+        super().__init__("OpenGP100", "The new community firmware.", settings, get_parts)
         self.firmwares = firmwares
         self.feature_boxes = {}
         self.presets = []                 # converted presets (presets.Preset), slot P01 first
@@ -621,7 +634,12 @@ class OpenGP100Page(BasePage):
         except Exception as e:                            # noqa: BLE001
             QMessageBox.critical(self, "Could not generate the firmware", str(e))
             return
+        self.settings.setValue("last_package", dst)       # preselected on the Update pedal tab
         self.done_message(dst)
+
+    def done_message(self, dst):
+        QMessageBox.information(self, "Firmware ready", f"Saved {Path(dst).name}.\n\nInstall it from the Update pedal tab, or "
+                                "with the official GP-100 app (see the notes below the options).")
 
 
 # --------------------------------------------------------------------------------------------- mode 2: original firmware + mods

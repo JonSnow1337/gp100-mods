@@ -30,7 +30,11 @@ jobs:
         run: |
           sep=":"; [ "$RUNNER_OS" = "Windows" ] && sep=";"
           pyinstaller --noconfirm --windowed --name GP100FirmwareBuilder --collect-all imageio_ffmpeg \
-            --add-data "src/gp100mods/data${sep}gp100mods/data" --paths src packaging/entry.py
+            --add-data "src/gp100mods/data${sep}gp100mods/data" --paths src \
+            --paths firmware/opengp100/sources/tools --hidden-import stock_usb_update --exclude-module tkinter \
+            --add-data "firmware/opengp100/sources/tools/*.py${sep}opengp100/tools" \
+            --add-data "firmware/opengp100/sources/storage/flash_layout.h${sep}opengp100/storage" \
+            packaging/entry.py
       - name: Smoke test the packaged app
         shell: bash
         run: |
@@ -63,10 +67,11 @@ jobs:
             Standalone GP-100 Firmware Builder. Unzip and run. You need your own copy of Valeton's official GP-100 Firmware V2.1.
 
             **Tested with:** official firmware V2.1 as the base and GP-100 app 1.5.0, on Windows and WSL (Linux).
-            **Not tested:** other GP-100 app versions (e.g. 1.5.1), macOS, native Linux.
+            **Not tested:** other GP-100 app versions (e.g. 1.5.1), macOS, native Linux. The Update pedal tab (USB install,
+            backup and restore) is new: see the release notes for what has been tested.
 
             **Disclaimer:** unofficial, not affiliated with Valeton, provided as is without warranty. Flashing can leave
-            the pedal unusable, and every firmware update erases the presets on it.
+            the pedal unusable, and a firmware update with the official GP-100 app can erase the presets on it.
             **OpenGP100 mode:** it replaces Valeton's firmware, and the official GP-100 app stops working with the pedal. It will
             only show "Device Connected" and you can't edit your effect patches. The app works again only when the pedal is
             in recovery mode, and then only to install a firmware update (for example to go back to Valeton's firmware).

@@ -7,12 +7,14 @@
 #define MAX_CENTER_HZ 3200.0f
 #define MAX_STOP_HZ 1300.0f
 
-/* Behavioral fit to the published M82 limits. The attack/release times and
- * conversion from GP-100 sample level to detector drive are model choices. */
-#define DETECTOR_ATTACK 0.01127477f  /* 2 ms at 44.1 kHz */
-#define DETECTOR_RELEASE 0.00028341f /* 80 ms at 44.1 kHz */
+/* Behavioral fit to the published M82 limits. The peak reservoir takes its
+ * release time from C9 (50 nF) and R17 (1 MOhm) in JD Sleep's schematic of
+ * the earlier two-knob MXR. The hold and sweep smoothing are model choices. */
+#define DETECTOR_SMOOTHING 0.01127477f /* 2 ms at 44.1 kHz */
+#define PEAK_RELEASE 0.99954659f       /* 50 ms at 44.1 kHz */
+#define PEAK_HOLD_SAMPLES 794u         /* 18 ms, a little longer than a low B half-cycle */
 #define KNOB_SMOOTHING 0.00452488f   /* 5 ms at 44.1 kHz */
-#define FULL_SWEEP_PEAK 0.09f       /* Approximate DSP input at maximum Sens */
+#define FULL_SWEEP_PEAK 0.095f      /* Preserve the previous full-sweep sine level */
 #define SWEEP_ONSET 0.078f
 
 static float unit(float value)
@@ -47,8 +49,19 @@ static float update_detector(gp100_envelope_t *effect, float left, float right)
     /* A linked detector keeps both channels on the same sweep. Their
      * filter histories and dry paths are independent. */
     const float peak = fmaxf(fabsf(left), fabsf(right));
-    const float delta = peak - effect->detector;
-    effect->detector += (delta > 0.0f ? DETECTOR_ATTACK : DETECTOR_RELEASE) * delta;
+    if (peak > effect->detector_peak) {
+        effect->detector_peak = peak;
+        effect->detector_hold = PEAK_HOLD_SAMPLES;
+    } else if (peak > 0.99f * effect->detector_peak) {
+        /* Adjacent waveform crests may be sampled at slightly different
+         * points. Refresh the hold without raising the stored peak. */
+        effect->detector_hold = PEAK_HOLD_SAMPLES;
+    } else if (effect->detector_hold != 0u) {
+        --effect->detector_hold;
+    } else {
+        effect->detector_peak *= PEAK_RELEASE;
+    }
+    effect->detector += DETECTOR_SMOOTHING * (effect->detector_peak - effect->detector);
     return effect->detector;
 }
 

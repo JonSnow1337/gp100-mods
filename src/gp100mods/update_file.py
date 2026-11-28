@@ -12,6 +12,15 @@ from .bootanim import format as F
 SLOT_BASE = 0x80000
 AREA_REL = F.FLASH_OFFSET - SLOT_BASE            # offset of the animation area inside section 0
 SEC0_SIZE = 0x29FAEC                             # section 0 of Valeton's V2.1 file; OpenGP100's own update files keep this size
+SCHEMA_MAGIC = b"OGPSCHM1"                       # OpenGP100's user-data schema tag: the last 12 bytes of section 0
+SCHEMA_BYTES = 12                                # (see sources/tools/pack_stock_update.py); its USB updater requires it
+
+
+def split_schema(section0: bytes) -> tuple:
+    """-> (section 0 without the schema tag, the tag), the tag being b"" if the build has none."""
+    if section0[-SCHEMA_BYTES:-4] == SCHEMA_MAGIC:
+        return section0[:-SCHEMA_BYTES], section0[-SCHEMA_BYTES:]
+    return section0, b""
 
 
 @dataclass
@@ -98,7 +107,8 @@ def compose(section0: bytes, valeton, anim: F.Animation | None = None, patches=(
     drum samples too.
     patches: iterable of {"offset", "old", "new"} relative to section 0. Each patch is refused unless the bytes there are
     exactly `old` (or already `new`), so a patch can only ever be applied to the build it was written for."""
-    sec0 = bytearray(section0)
+    body, schema = split_schema(bytes(section0))                      # the tag goes back at the very end
+    sec0 = bytearray(body)
     if len(sec0) < AREA_REL + F.HEADER_BYTES or bytes(sec0[AREA_REL:AREA_REL + 4]) != F.MAGIC:
         raise ValueError("this firmware has no boot-animation area")
     area = F.build_area(anim) if anim and anim.frames else F.empty_area()
@@ -143,7 +153,7 @@ def compose(section0: bytes, valeton, anim: F.Animation | None = None, patches=(
     if len(area) > F.AREA_BYTES:
         raise ValueError("the boot animation and the presets do not fit together; use a shorter animation or fewer presets")
     sec0 = bytes(sec0[:AREA_REL]) + area
-    sec0 += b"\xff" * (SEC0_SIZE - len(sec0))                         # erased flash, as in OpenGP100's own update file
+    sec0 += b"\xff" * (SEC0_SIZE - len(schema) - len(sec0)) + schema   # erased flash, as in OpenGP100's own update file
     return _seal(valeton.header, [sec0, *valeton.sections])
 
 

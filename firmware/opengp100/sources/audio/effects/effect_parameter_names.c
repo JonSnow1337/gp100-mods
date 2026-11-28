@@ -39,7 +39,7 @@ static const uint8_t pre_fx_parameter_name_codes[] = {
     30, 31, 32, 33, 15, 18, /* algorithm 14 */
     13, 34, 35, 36, /* algorithm 15 */
     100, 101, 102, /* Limitter */
-    103, 104, 105, 11, /* Octaver2 */
+    103, 104, 105, 11, /* OCTB */
     107, /* Balls */
     21, 108, 96, 12, 109, /* Envelope */
     26, 21, 100, 2, 102, 110, 111 /* Studio Comp */

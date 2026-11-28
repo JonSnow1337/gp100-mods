@@ -3,6 +3,27 @@
 #include <math.h>
 #include <stdio.h>
 
+static bool test_output_routing(void)
+{
+    const int32_t drums[] = {8, -4};
+    const float left_expected[][2] = {{5.0f, 1.0f}, {3.0f, 2.0f}, {2.0f, -1.0f}};
+    const float right_expected[][2] = {{-1.0f, -3.0f}, {-3.0f, -2.0f}, {2.0f, -1.0f}};
+
+    for (int left = GP100_OUTPUT_CHAIN_AND_DRUMS; left <= GP100_OUTPUT_DRUMS; ++left) {
+        for (int right = GP100_OUTPUT_CHAIN_AND_DRUMS; right <= GP100_OUTPUT_DRUMS; ++right) {
+            float samples[] = {3.0f, -3.0f, 2.0f, -2.0f};
+            gp100_audio_mix_output(samples, drums, 2u, 0.25f, left, right);
+            if (samples[0] != left_expected[left][0] || samples[1] != right_expected[right][0] ||
+                samples[2] != left_expected[left][1] || samples[3] != right_expected[right][1]) {
+                return false;
+            }
+        }
+    }
+    float samples[] = {3.0f, -3.0f};
+    gp100_audio_mix_output(samples, NULL, 1u, 0.25f, GP100_OUTPUT_CHAIN, GP100_OUTPUT_DRUMS);
+    return samples[0] == 3.0f && samples[1] == 0.0f;
+}
+
 static int test_ramp_and_scale(void)
 {
     gp100_audio_output_level_t level;
@@ -136,6 +157,10 @@ static bool test_volume_pedal_pcm(void)
 
 int main(void)
 {
+    if (!test_output_routing()) {
+        fprintf(stderr, "chain and drum output routing did not match the selected channels\n");
+        return 1;
+    }
     int result = test_ramp_and_scale();
     if (result != 0) {
         fprintf(stderr, "ramp/scale test failed: %d\n", result);

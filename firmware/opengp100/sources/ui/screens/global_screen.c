@@ -1,6 +1,8 @@
 #include "global_screen.h"
 
 #include "audio/effects/dynamics/output_limiter.h"
+#include "audio/engine/audio_output.h"
+#include "gp100_version.h"
 #include "guide_screen.h"
 #include "ui/render/knob_ui.h"
 #include "ui/ui_palette.h"
@@ -16,6 +18,7 @@ static const char *const menu_names[GP100_GLOBAL_MENU_ITEMS] = {
     "Global EQ",
     "Output Limiter",
     "Language",
+    "Presets",
     "Factory Reset",
     "Editing",
     "Guide",
@@ -86,6 +89,7 @@ unsigned gp100_global_controller_factory_page(
             return 0u;
         }
         if (controller->menu_item == GP100_GLOBAL_OUTPUT_LIMITER ||
+            controller->menu_item == GP100_GLOBAL_PRESETS ||
             controller->menu_item == GP100_GLOBAL_EDITING ||
             controller->menu_item == GP100_GLOBAL_GUIDE) {
             return 0u;
@@ -94,7 +98,8 @@ unsigned gp100_global_controller_factory_page(
             return 9u;
         }
         return (unsigned)controller->menu_item +
-               (controller->menu_item < GP100_GLOBAL_OUTPUT_LIMITER ? 1u : 0u);
+               (controller->menu_item < GP100_GLOBAL_OUTPUT_LIMITER ? 1u : 0u) -
+               (controller->menu_item > GP100_GLOBAL_PRESETS ? 1u : 0u);
     case GP100_GLOBAL_VIEW_EXPRESSION:
         if ((unsigned)controller->expression_item >=
             GP100_EXPRESSION_MENU_ITEMS) {
@@ -190,6 +195,7 @@ gp100_global_navigation_result_t gp100_global_controller_activate(
             controller->expression_item = GP100_EXPRESSION_VOLUME_RANGE;
             return GP100_GLOBAL_NAVIGATION_UPDATED;
         case GP100_GLOBAL_USB_AUDIO:
+        case GP100_GLOBAL_IO:
             controller->page_index = (controller->page_index + 1u) % 2u;
             return GP100_GLOBAL_NAVIGATION_UPDATED;
         case GP100_GLOBAL_EQ:
@@ -198,6 +204,10 @@ gp100_global_navigation_result_t gp100_global_controller_activate(
         case GP100_GLOBAL_LANGUAGE:
             controller->view = GP100_GLOBAL_VIEW_LANGUAGE;
             memset(&controller->language, 0, sizeof(controller->language));
+            return GP100_GLOBAL_NAVIGATION_UPDATED;
+        case GP100_GLOBAL_PRESETS:
+            controller->view = GP100_GLOBAL_VIEW_PRESET_REORDER;
+            controller->reorder = (gp100_preset_reorder_t){0};
             return GP100_GLOBAL_NAVIGATION_UPDATED;
         case GP100_GLOBAL_FACTORY_RESET:
             controller->view = GP100_GLOBAL_VIEW_FACTORY_RESET;
@@ -252,6 +262,15 @@ gp100_global_navigation_result_t gp100_global_controller_exit(
     case GP100_GLOBAL_VIEW_LANGUAGE:
         controller->view = GP100_GLOBAL_VIEW_MENU;
         controller->menu_item = GP100_GLOBAL_LANGUAGE;
+        return GP100_GLOBAL_NAVIGATION_UPDATED;
+    case GP100_GLOBAL_VIEW_PRESET_REORDER:
+        if (controller->reorder.moving) {
+            controller->reorder.cursor = controller->reorder.from;
+            controller->reorder.moving = false;
+            controller->reorder.save_failed = false;
+        } else {
+            controller->view = GP100_GLOBAL_VIEW_MENU;
+        }
         return GP100_GLOBAL_NAVIGATION_UPDATED;
     case GP100_GLOBAL_VIEW_FACTORY_RESET:
         controller->view = GP100_GLOBAL_VIEW_MENU;
@@ -332,10 +351,14 @@ bool gp100_global_adjust_panel_setting(
     }
     switch (item) {
     case GP100_GLOBAL_IO:
-        if (page_index != 0u) {
+        if (page_index == 1u && (control == 0u || control == 2u)) {
+            adjusted = adjust_integer_setting(
+                settings, control == 0u ? GP100_SETTINGS_OUTPUT_LEFT
+                                        : GP100_SETTINGS_OUTPUT_RIGHT,
+                GP100_OUTPUT_CHAIN_AND_DRUMS, GP100_OUTPUT_DRUMS, increase);
+        } else if (page_index != 0u) {
             return false;
-        }
-        if (control == 0u) {
+        } else if (control == 0u) {
             adjusted = adjust_integer_setting(
                 settings, GP100_SETTINGS_INPUT_LEVEL_DB,
                 -20, 20, increase);
@@ -710,6 +733,48 @@ gp100_global_controller_handle_expression_event(
     return GP100_GLOBAL_EVENT_PRESET_CHANGED;
 }
 
+static gp100_global_event_result_t handle_preset_reorder_event(
+    gp100_global_controller_t *controller,
+    const gp100_ui_control_event_t *event)
+{
+    gp100_preset_reorder_t *state = &controller->reorder;
+    if (event->kind == GP100_UI_CONTROL_ENCODER && event->control == GP100_ENCODER_PARA) {
+        const int step = event->amount == 0u ? 1 : (int)event->amount;
+        int destination = state->cursor + (event->action == GP100_BUTTON_PRESS ? step : -step);
+        if (destination < 0) {
+            destination = 0;
+        } else if (destination >= (int)GP100_PRESETS_PER_BANK) {
+            destination = (int)GP100_PRESETS_PER_BANK - 1;
+        }
+        if ((uint16_t)destination == state->cursor) {
+            return GP100_GLOBAL_EVENT_UNHANDLED;
+        }
+        state->cursor = (uint16_t)destination;
+        state->save_failed = false;
+        return GP100_GLOBAL_EVENT_NAVIGATED;
+    }
+    if (event->kind != GP100_UI_CONTROL_BUTTON || event->action != GP100_BUTTON_RELEASE) {
+        return GP100_GLOBAL_EVENT_UNHANDLED;
+    }
+    if (event->control == GP100_BUTTON_EXIT) {
+        (void)gp100_global_controller_exit(controller);
+        return GP100_GLOBAL_EVENT_NAVIGATED;
+    }
+    if (event->control != GP100_BUTTON_PARA) {
+        return GP100_GLOBAL_EVENT_UNHANDLED;
+    }
+    state->save_failed = false;
+    if (!state->moving) {
+        state->from = state->cursor;
+        state->moving = true;
+    } else if (state->cursor != state->from) {
+        return GP100_GLOBAL_EVENT_PRESET_ORDER_COMMIT;
+    } else {
+        state->moving = false;
+    }
+    return GP100_GLOBAL_EVENT_NAVIGATED;
+}
+
 gp100_global_event_result_t gp100_global_controller_handle_event(
     gp100_global_controller_t *controller,
     gp100_settings_record_t *settings,
@@ -725,6 +790,9 @@ gp100_global_event_result_t gp100_global_controller_handle_event(
         next_mode == NULL ||
         !gp100_decode_ui_control_event(event, &decoded)) {
         return GP100_GLOBAL_EVENT_INVALID;
+    }
+    if (controller->view == GP100_GLOBAL_VIEW_PRESET_REORDER) {
+        return handle_preset_reorder_event(controller, &decoded);
     }
     if (controller->view == GP100_GLOBAL_VIEW_FACTORY_RESET &&
         (controller->factory_reset.phase ==
@@ -1008,6 +1076,29 @@ static bool fill_io(gp100_global_screen_snapshot_t *snapshot,
                        0.0f, 1.0f);
 }
 
+static bool fill_output_routing(gp100_global_screen_snapshot_t *snapshot,
+                                const gp100_settings_record_t *settings)
+{
+    static const char *const sources[] = {
+        [GP100_OUTPUT_CHAIN_AND_DRUMS] = "Chain\n+ Drums",
+        [GP100_OUTPUT_CHAIN] = "Chain",
+        [GP100_OUTPUT_DRUMS] = "Drums"
+    };
+    int16_t left;
+    int16_t right;
+
+    if (!read_setting(settings, GP100_SETTINGS_OUTPUT_LEFT, &left) ||
+        !read_setting(settings, GP100_SETTINGS_OUTPUT_RIGHT, &right) ||
+        left < GP100_OUTPUT_CHAIN_AND_DRUMS || left > GP100_OUTPUT_DRUMS ||
+        right < GP100_OUTPUT_CHAIN_AND_DRUMS || right > GP100_OUTPUT_DRUMS) {
+        return false;
+    }
+    return set_control(&snapshot->controls[0], "Left Out", sources[left],
+                       (float)left, GP100_OUTPUT_CHAIN_AND_DRUMS, GP100_OUTPUT_DRUMS) &&
+           set_control(&snapshot->controls[2], "Right Out", sources[right],
+                       (float)right, GP100_OUTPUT_CHAIN_AND_DRUMS, GP100_OUTPUT_DRUMS);
+}
+
 static bool fill_tap(gp100_global_screen_snapshot_t *snapshot,
                      const gp100_settings_record_t *settings)
 {
@@ -1168,7 +1259,8 @@ bool gp100_global_screen_snapshot_from_settings(
     }
     memset(&next, 0, sizeof(next));
     next.selected_item = selected_item;
-    next.page_count = selected_item == GP100_GLOBAL_USB_AUDIO
+    next.page_count = (selected_item == GP100_GLOBAL_IO ||
+                       selected_item == GP100_GLOBAL_USB_AUDIO)
                           ? 2u
                           : selected_item == GP100_GLOBAL_EQ ? 5u : 1u;
     if (page_index >= next.page_count) {
@@ -1186,7 +1278,8 @@ bool gp100_global_screen_snapshot_from_settings(
 
     switch (selected_item) {
     case GP100_GLOBAL_IO:
-        if (!fill_io(&next, settings)) return false;
+        if (page_index == 0u ? !fill_io(&next, settings)
+                             : !fill_output_routing(&next, settings)) return false;
         break;
     case GP100_GLOBAL_TAP_TEMPO_MODE:
         if (!fill_tap(&next, settings)) return false;
@@ -1214,6 +1307,9 @@ bool gp100_global_screen_snapshot_from_settings(
     case GP100_GLOBAL_LANGUAGE:
         (void)copy_text(next.detail, sizeof(next.detail), "Enter Setting");
         break;
+    case GP100_GLOBAL_PRESETS:
+        (void)copy_text(next.detail, sizeof(next.detail), "Reorder");
+        break;
     case GP100_GLOBAL_FACTORY_RESET:
         (void)copy_text(next.detail, sizeof(next.detail), "Enter Setting");
         break;
@@ -1232,7 +1328,8 @@ bool gp100_global_screen_snapshot_from_settings(
         break;
     case GP100_GLOBAL_ABOUT:
         (void)copy_text(next.detail, sizeof(next.detail),
-                        firmware_version != NULL ? firmware_version : "2.1.0");
+                        firmware_version != NULL ? firmware_version :
+                            GP100_FIRMWARE_VERSION);
         break;
     }
     *snapshot = next;
@@ -1317,6 +1414,14 @@ bool gp100_global_screen_render(
                    theme->background_rgb565)) {
         return false;
     }
+    if (snapshot->page_count > 1u) {
+        format_page(page, snapshot->page_index, snapshot->page_count);
+        if (!draw_text(canvas, theme->small_font, 157, 8, page,
+                       GP100_TEXT_ALIGN_RIGHT,
+                       theme->foreground_rgb565, theme->background_rgb565)) {
+            return false;
+        }
+    }
     for (row = 0u; row < GP100_GLOBAL_VISIBLE_ITEMS; ++row) {
         size_t item = snapshot->first_visible_item + row;
         int32_t y = 22 + (int32_t)row * 18;
@@ -1353,14 +1458,6 @@ bool gp100_global_screen_render(
                               GP100_TEXT_ALIGN_RIGHT, theme->foreground_rgb565,
                               theme->panel_rgb565)) {
         return false;
-    }
-    if (snapshot->page_count > 1u) {
-        format_page(page, snapshot->page_index, snapshot->page_count);
-        if (!draw_text(canvas, theme->small_font, 157, 83, page,
-                       GP100_TEXT_ALIGN_RIGHT,
-                       theme->foreground_rgb565, theme->panel_rgb565)) {
-            return false;
-        }
     }
     if (snapshot->detail[0] != '\0' &&
         !draw_text(canvas, theme->regular_font, 80, 103, snapshot->detail,

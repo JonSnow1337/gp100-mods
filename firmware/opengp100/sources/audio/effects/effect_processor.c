@@ -479,8 +479,8 @@ static bool reset_pre_fx(gp100_effect_processor_t *processor,
     GP100_EFFECT_CASE(PRE_FX, GP100_PRE_FX_LIMITTER)
         configure_limitter(processor->pre_fx, slot->enabled, parameter);
         return true;
-    GP100_EFFECT_CASE(PRE_FX, GP100_PRE_FX_OCTAVER2)
-        gp100_octaver2_reset(&processor->pre_fx->octaver2, parameter);
+    GP100_EFFECT_CASE(PRE_FX, GP100_PRE_FX_OCTB)
+        gp100_octb_reset(&processor->pre_fx->octb, parameter);
         return true;
     GP100_EFFECT_CASE(PRE_FX, GP100_PRE_FX_BALLS)
         gp100_balls_reset(&processor->pre_fx->balls, parameter[0]);
@@ -594,8 +594,8 @@ static bool process_pre_fx(gp100_effect_processor_t *processor,
                                      &processor->pre_fx->limitter.config,
                                      samples, frame_count);
         return true;
-    GP100_EFFECT_CASE(PRE_FX, GP100_PRE_FX_OCTAVER2)
-        gp100_octaver2_process(&processor->pre_fx->octaver2, parameter,
+    GP100_EFFECT_CASE(PRE_FX, GP100_PRE_FX_OCTB)
+        gp100_octb_process(&processor->pre_fx->octb, parameter,
                             samples, frame_count, enabled);
         return true;
     GP100_EFFECT_CASE(PRE_FX, GP100_PRE_FX_BALLS)

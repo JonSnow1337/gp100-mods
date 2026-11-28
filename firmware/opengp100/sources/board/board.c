@@ -2,10 +2,91 @@
 
 #include "fsl_clock.h"
 #include "peripherals.h"
+#include "stock_recovery.h"
+#include "storage/flash_update.h"
+#include "storage/preset_record.h"
 
 #include <string.h>
 
 volatile gp100_board_state_t g_gp100_board_state;
+
+bool GP100_StockRecoveryAvailable(void)
+{
+#if defined(GP100_STOCK_SLOT_BUILD)
+    const uint8_t *loader = (const uint8_t *)(GP100_STOCK_BOOT_IMAGE & ~1u);
+    const uint8_t *recovery = (const uint8_t *)GP100_STOCK_RECOVERY_HEADER;
+
+    /* The entry point is specific to the stock loader in the GP-100 dump. */
+    return gp100_crc32(loader, 0xacu) == UINT32_C(0xccc799ed) &&
+           gp100_crc32(recovery, 0x195a2u) == UINT32_C(0xd3e19b6f);
+#else
+    return false;
+#endif
+}
+
+bool GP100_StockRecoveryReadDeviceRecord(uint8_t record[GP100_DEVICE_RECORD_SIZE])
+{
+#if defined(GP100_STOCK_SLOT_BUILD)
+    const uint8_t *source =
+        (const uint8_t *)(uintptr_t)(0x60000000u + GP100_DEVICE_RECORD_FLASH_OFFSET);
+
+    for (size_t i = GP100_DEVICE_ID_SIZE; i < GP100_DEVICE_RECORD_SIZE; ++i)
+    {
+        /* The recovery writer carries the substitution table as MIDI data bytes. */
+        if (source[i] > 0x7fu)
+        {
+            return false;
+        }
+    }
+    for (size_t i = GP100_DEVICE_RECORD_SIZE; i < GP100_FLASH_SECTOR_SIZE; ++i)
+    {
+        /* The recovery loader erases the whole sector before programming the app. */
+        if (source[i] != 0xffu)
+        {
+            return false;
+        }
+    }
+    memcpy(record, source, GP100_DEVICE_RECORD_SIZE);
+    return true;
+#else
+    (void)record;
+    return false;
+#endif
+}
+
+void GP100_StockRecoveryEnter(void)
+{
+#if defined(GP100_STOCK_SLOT_BUILD)
+    extern void GP100_StockRecoveryJump(void) __attribute__((noreturn));
+
+    __disable_irq();
+    SysTick->CTRL = 0u;
+    SCB->ICSR = SCB_ICSR_PENDSTCLR_Msk | SCB_ICSR_PENDSVCLR_Msk;
+    for (size_t word = 0u; word < sizeof(NVIC->ICER) / sizeof(NVIC->ICER[0]); ++word)
+    {
+        NVIC->ICER[word] = UINT32_MAX;
+        NVIC->ICPR[word] = UINT32_MAX;
+    }
+    SCB_DisableDCache();
+    SCB_DisableICache();
+    ARM_MPU_Disable();
+    GP100_StockRecoveryJump();
+#endif
+}
+
+void GP100_ResetAfterUserRestore(void)
+{
+#if defined(GP100_STOCK_SLOT_BUILD)
+    extern void GP100_StockSlotSystemReset(void) __attribute__((noreturn));
+
+    __disable_irq();
+    SCB_DisableDCache();
+    SCB_DisableICache();
+    GP100_StockSlotSystemReset();
+#else
+    NVIC_SystemReset();
+#endif
+}
 
 extern uint8_t __sdram_code_start__[];
 extern uint8_t __sdram_code_end__[];

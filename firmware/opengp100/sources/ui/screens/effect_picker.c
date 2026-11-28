@@ -1,5 +1,9 @@
 #include "effect_picker.h"
 
+#include "edit_screen.h"
+
+#include <ctype.h>
+
 typedef struct effect_span {
     gp100_effect_family_t family;
     uint8_t first;
@@ -32,7 +36,7 @@ static const effect_span_t wah[] = {
 };
 static const effect_span_t pitch[] = {
     {GP100_EFFECT_PRE_FX, 9, 4},                    /* OCTA through Hammy */
-    {GP100_EFFECT_PRE_FX, GP100_PRE_FX_OCTAVER2, 1},
+    {GP100_EFFECT_PRE_FX, GP100_PRE_FX_OCTB, 1},
     {GP100_EFFECT_MODULATION, 3, 1}                /* Detune */
 };
 static const effect_span_t tone[] = {
@@ -64,9 +68,67 @@ static const effect_group_t groups[GP100_EFFECT_GROUP_COUNT] = {
 };
 #undef GROUP
 
+static gp100_picker_effect_t choices[GP100_TOTAL_EFFECT_ALGORITHMS];
+static size_t group_offsets[GP100_EFFECT_GROUP_COUNT + 1u];
+static bool choices_ready;
+
 static size_t span_count(const effect_span_t *span)
 {
     return span->count != 0u ? span->count : gp100_effect_algorithm_count(span->family);
+}
+
+static bool name_precedes(const char *name, const char *other)
+{
+    while (*name != '\0' && *other != '\0') {
+        const int first = tolower((unsigned char)*name++);
+        const int second = tolower((unsigned char)*other++);
+        if (first != second) {
+            return first < second;
+        }
+    }
+    return *name == '\0' && *other != '\0';
+}
+
+static void insert_choice(size_t first, size_t end, gp100_picker_effect_t effect)
+{
+    char user_name[8];
+    const char *name = gp100_edit_screen_model_name(effect.family, effect.algorithm, user_name);
+    size_t position = end;
+    while (position > first) {
+        const gp100_picker_effect_t previous = choices[position - 1u];
+        char previous_user_name[8];
+        const char *previous_name = gp100_edit_screen_model_name(
+            previous.family, previous.algorithm, previous_user_name);
+        if (!name_precedes(name, previous_name)) {
+            break;
+        }
+        choices[position--] = previous;
+    }
+    choices[position] = effect;
+}
+
+static void prepare_choices(void)
+{
+    if (choices_ready) {
+        return;
+    }
+    /* Build the index once. The enabled models are fixed for this firmware build. */
+    size_t next = 0u;
+    for (size_t group = 0u; group < GP100_EFFECT_GROUP_COUNT; ++group) {
+        const size_t first = next;
+        for (size_t i = 0u; i < groups[group].span_count; ++i) {
+            const effect_span_t *span = &groups[group].spans[i];
+            const size_t end = span->first + span_count(span);
+            for (size_t model = span->first; model < end; ++model) {
+                if (gp100_effect_available(span->family, model)) {
+                    insert_choice(first, next, (gp100_picker_effect_t){span->family, (uint16_t)model});
+                    ++next;
+                }
+            }
+        }
+        group_offsets[group + 1u] = next;
+    }
+    choices_ready = true;
 }
 
 const char *gp100_effect_picker_group_name(gp100_effect_group_t group)
@@ -79,37 +141,18 @@ size_t gp100_effect_picker_count(gp100_effect_group_t group)
     if ((unsigned)group >= GP100_EFFECT_GROUP_COUNT) {
         return 0u;
     }
-    size_t count = 0u;
-    for (size_t i = 0; i < groups[group].span_count; ++i) {
-        const effect_span_t *span = &groups[group].spans[i];
-        const size_t end = span->first + span_count(span);
-        for (size_t model = span->first; model < end; ++model) {
-            count += gp100_effect_available(span->family, model);
-        }
-    }
-    return count;
+    prepare_choices();
+    return group_offsets[group + 1u] - group_offsets[group];
 }
 
 bool gp100_effect_picker_at(gp100_effect_group_t group, size_t index,
                             gp100_picker_effect_t *effect)
 {
-    if ((unsigned)group >= GP100_EFFECT_GROUP_COUNT || effect == NULL) {
+    if (effect == NULL || index >= gp100_effect_picker_count(group)) {
         return false;
     }
-    for (size_t i = 0; i < groups[group].span_count; ++i) {
-        const effect_span_t *span = &groups[group].spans[i];
-        const size_t end = span->first + span_count(span);
-        for (size_t model = span->first; model < end; ++model) {
-            if (gp100_effect_available(span->family, model)) {
-                if (index == 0u) {
-                    *effect = (gp100_picker_effect_t){span->family, (uint16_t)model};
-                    return true;
-                }
-                --index;
-            }
-        }
-    }
-    return false;
+    *effect = choices[group_offsets[group] + index];
+    return true;
 }
 
 bool gp100_effect_picker_find(gp100_picker_effect_t effect,
@@ -123,20 +166,14 @@ bool gp100_effect_picker_find(gp100_picker_effect_t effect,
         (effect.algorithm == 17u || effect.algorithm == 18u)) {
         effect = (gp100_picker_effect_t){GP100_EFFECT_PRE_FX, (uint16_t)(effect.algorithm - 15u)};
     }
-    for (size_t g = 0; g < GP100_EFFECT_GROUP_COUNT; ++g) {
-        size_t offset = 0u;
-        for (size_t i = 0; i < groups[g].span_count; ++i) {
-            const effect_span_t *span = &groups[g].spans[i];
-            const size_t end = span->first + span_count(span);
-            for (size_t model = span->first; model < end; ++model) {
-                if (gp100_effect_available(span->family, model)) {
-                    if (effect.family == span->family && effect.algorithm == model) {
-                        *group = (gp100_effect_group_t)g;
-                        *index = (uint16_t)offset;
-                        return true;
-                    }
-                    ++offset;
-                }
+    prepare_choices();
+    for (size_t g = 0u; g < GP100_EFFECT_GROUP_COUNT; ++g) {
+        const size_t first = group_offsets[g];
+        for (size_t i = first; i < group_offsets[g + 1u]; ++i) {
+            if (effect.family == choices[i].family && effect.algorithm == choices[i].algorithm) {
+                *group = (gp100_effect_group_t)g;
+                *index = (uint16_t)(i - first);
+                return true;
             }
         }
     }

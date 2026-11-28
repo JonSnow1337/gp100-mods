@@ -11,6 +11,8 @@ app can install it and the bootloader (and the footswitch + PARA recovery mode) 
   executes in place from flash, 4 KiB above the slot header.
 * Rhythm banks stay at their fixed flash offsets (`0x133DDC`, `0x1C7414`), the cabinet bank is update section 2. Section 0 keeps
   Valeton's size (`0x29FAEC`), erased flash (0xFF) behind the data.
+* The last 12 bytes of section 0 are OpenGP100's user-data schema tag (`OGPSCHM1` and a number). Its USB updater refuses a file
+  without it, so the app keeps it when it composes an update file.
 * The app's build step (`gp100mods.opengp100.finish`) adds two reserved areas of that erased space: the feature-flag block
   (`0x1CBF00`) and the boot-animation / factory-preset area (`0x1CC000`).
 

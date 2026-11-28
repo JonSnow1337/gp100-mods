@@ -152,7 +152,7 @@ static void pre_fx(const effect_art_t *art, unsigned model)
     }
 
     stompbox(art, model, model != 1u && model != 13u && model != GP100_PRE_FX_LIMITTER);
-    if (model == GP100_PRE_FX_OCTAVER2) {
+    if (model == GP100_PRE_FX_OCTB) {
         rect(art, 6, 9, 15, 9, art->ink);
         for (int x = 10; x <= 16; x += 6) {
             line(art, x, 11, x, 16, art->highlight);
@@ -342,7 +342,7 @@ void gp100_effect_art_draw(gp100_display_canvas_t *canvas, int32_t x, int32_t y,
     } else if (family == GP100_EFFECT_PRE_FX && model == GP100_PRE_FX_STUDIO_COMP) {
         accent = GP100_UI_RGB565(116, 202, 216);
 #endif
-    } else if (family == GP100_EFFECT_PRE_FX && model == GP100_PRE_FX_OCTAVER2) {
+    } else if (family == GP100_EFFECT_PRE_FX && model == GP100_PRE_FX_OCTB) {
         accent = GP100_UI_RGB565(108, 211, 177);
     } else if (family == GP100_EFFECT_PRE_FX && model == GP100_PRE_FX_BALLS) {
         accent = GP100_UI_RGB565(126, 176, 226);

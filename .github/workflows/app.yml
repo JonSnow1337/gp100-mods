@@ -24,7 +24,11 @@ jobs:
         run: |
           sep=":"; [ "$RUNNER_OS" = "Windows" ] && sep=";"
           pyinstaller --noconfirm --windowed --name GP100FirmwareBuilder --collect-all imageio_ffmpeg \
-            --add-data "src/gp100mods/data${sep}gp100mods/data" --paths src packaging/entry.py
+            --add-data "src/gp100mods/data${sep}gp100mods/data" --paths src \
+            --paths firmware/opengp100/sources/tools --hidden-import stock_usb_update --exclude-module tkinter \
+            --add-data "firmware/opengp100/sources/tools/*.py${sep}opengp100/tools" \
+            --add-data "firmware/opengp100/sources/storage/flash_layout.h${sep}opengp100/storage" \
+            packaging/entry.py
       - name: Smoke test the packaged app
         shell: bash
         run: |

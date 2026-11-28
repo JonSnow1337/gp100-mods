@@ -1,11 +1,8 @@
 # OpenGP100 in this repo
 
-`sources/` is the OpenGP100 source (see [UPSTREAM.md](UPSTREAM.md)) with our changes committed directly on top. There are no
-patch files; edit the code like any other. Commit `b915f23` is his tree as received, so this shows what we changed:
-
-```sh
-git diff b915f23 -- firmware/opengp100/sources
-```
+`sources/` is the OpenGP100 source (see [UPSTREAM.md](UPSTREAM.md)) with our changes applied directly on top. There are no
+patch files; edit the code like any other. Our changes are the differences from his 0.1.1 tree. (His previous tree is commit
+`b915f23`.)
 
 ## What we changed
 
@@ -18,6 +15,9 @@ git diff b915f23 -- firmware/opengp100/sources
 | fine master volume | `audio/engine/audio_output.[ch]`, `audio/engine/audio_binding.c` | optional finer MASTER curve (flag bit 1): `gain = p*p*(p+60)/32`, so MASTER 20 is about as loud as the stock 2 and 100 is unchanged. Runs before his output limiter |
 | pedal UI rework | `ui/screens/patch_editor.[ch]`, `effect_picker.c`, `guide_screen.[ch]`, `global_screen.c`, `edit_screen.c`, `ui/render/mode_chip.[ch]`, `ui/ui_runtime.c`, `app/application.c` | one-list effect picker with live preview (debounced by a synthetic tick event, flag bit 2 turns it off), EDIT opens the picker in Edit mode, PARA adds/changes in Signal Chain, EXIT always goes back, mode chips with colors, `PAGE n/m`, quick remove + undo (setting at settings word 0x16, Global > Editing), on-pedal guide (Global > Guide, hold GLOBAL). See [docs/pedal-ui.md](../../docs/pedal-ui.md) |
 | build wiring | `cmake/firmware.cmake` | the four new `.c` files are part of both of his targets |
+| version | `VERSION` | our release number (shown under Global > About); the app's bundle uses the same one |
+| recovery over USB | `app/main.c`, `app/application.c`, `board/flash_storage.[ch]` | on a bootloader or recovery image he does not recognise, enter recovery like Valeton's V2.1 does (erase the device record, reset) instead of refusing; the record is readable whenever it has the expected form |
+| presets and reorder | `app/application.c` | an imported preset (or the starter) belongs to its stored slot, so it moves with a reorder, and the reorder and Save screens show its name |
 
 Slot placement is his: the `gp100_stock_slot` target links into Valeton's bootloader slot and builds the Valeton update package
 (see [docs/opengp100-port.md](../../docs/opengp100-port.md)).
@@ -30,10 +30,18 @@ silent placeholder audio, then `gp100mods.opengp100.finish` adds the app's reser
 To work on the firmware alone, use the Makefile in `sources/` (needs NXP SDK 2.11.0, the NXP USB middleware and Arm GCC 10.3;
 paths must not contain spaces). `make host-check REFERENCE_FLASH=<flash dump>` runs the host tests; the dump is in his archive, not here.
 
+## The USB updater
+
+`sources/tools/stock_usb_update.py` and its modules are his, unchanged. The app imports them (`src/gp100mods/pedal/`) and replaces
+the Linux-specific parts on Windows and macOS (`pedal/portable.py`: finding the pedal, MIDI, safe file writes), and on every
+system the data transfer to recovery, which is done like the official GP-100 app (`pedal/official_transfer.py`; his way is
+refused by some pedals' recovery). After taking
+a new version from him, run `pytest tests/test_pedal.py` and the packaged app's `--selftest`.
+
 ## Taking a new version from the author
 
 1. Replace `sources/` with his new tree, minus what [UPSTREAM.md](UPSTREAM.md) lists as not included. Commit it on its own.
-2. Re-apply our commits on top (`git log b915f23..` lists them), rebuild, run the tests.
+2. Re-apply our changes on top, set `sources/VERSION` to our release number, rebuild, run the tests.
 
 `valeton_fills.json` is the recipe for restoring Valeton's drum samples and patterns (offsets, lengths, hashes) from the user's
 official firmware.

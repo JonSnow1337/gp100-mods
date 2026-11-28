@@ -14,7 +14,8 @@ USER_FAMILIES = {"amplifier": "AMP", "cabinet": "Cab"}
 LEGACY_EFFECT_NAMES = {
     "rams head": "muff",
     "bigmuffpi": "muff",
-    "uo300": "octaver2",
+    "uo300": "octb",
+    "octaver2": "octb",
     "bassbals": "balls",
 }
 

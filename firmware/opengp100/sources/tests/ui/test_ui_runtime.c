@@ -27,6 +27,58 @@ static bool initialize_settings(gp100_settings_record_t *settings)
                settings, GP100_SETTINGS_DRUM_VOLUME, 80);
 }
 
+static bool test_preset_reorder(gp100_preset_record_t *preset,
+                                gp100_settings_record_t *settings,
+                                gp100_looper_engine_t *looper)
+{
+    gp100_ui_runtime_t runtime;
+    const gp100_preset_record_t before = *preset;
+    const gp100_settings_record_t settings_before = *settings;
+    if (!gp100_ui_runtime_init(&runtime, GP100_UI_MODE_GLOBAL, 6u, false, true,
+                               preset, settings)) {
+        return false;
+    }
+    runtime.global.menu_item = GP100_GLOBAL_PRESETS;
+    const uint32_t para = gp100_button_event_code(GP100_BUTTON_PARA, GP100_BUTTON_RELEASE);
+    const uint32_t exit = gp100_button_event_code(GP100_BUTTON_EXIT, GP100_BUTTON_RELEASE);
+    const uint32_t backward = gp100_encoder_event_code(GP100_ENCODER_PARA, false, 5u);
+    const struct {
+        uint32_t code;
+        uint16_t position;
+        bool moving;
+        bool save;
+        gp100_global_view_t view;
+    } steps[] = {
+        {para, 6u, false, false, GP100_GLOBAL_VIEW_PRESET_REORDER},
+        {para, 6u, true, false, GP100_GLOBAL_VIEW_PRESET_REORDER},
+        {backward, 1u, true, false, GP100_GLOBAL_VIEW_PRESET_REORDER},
+        {exit, 6u, false, false, GP100_GLOBAL_VIEW_PRESET_REORDER},
+        {para, 6u, true, false, GP100_GLOBAL_VIEW_PRESET_REORDER},
+        {para, 6u, false, false, GP100_GLOBAL_VIEW_PRESET_REORDER},
+        {para, 6u, true, false, GP100_GLOBAL_VIEW_PRESET_REORDER},
+        {backward, 1u, true, false, GP100_GLOBAL_VIEW_PRESET_REORDER},
+        {para, 1u, true, true, GP100_GLOBAL_VIEW_PRESET_REORDER},
+        {exit, 6u, false, false, GP100_GLOBAL_VIEW_PRESET_REORDER},
+        {exit, 6u, false, false, GP100_GLOBAL_VIEW_MENU},
+    };
+    for (size_t i = 0u; i < sizeof(steps) / sizeof(steps[0]); ++i) {
+        const gp100_event_t event = {.code = steps[i].code};
+        uint32_t updates;
+        if (!gp100_ui_runtime_handle_event(&runtime, preset, settings, looper,
+                                           &event, &updates) ||
+            updates != (GP100_UI_UPDATE_REDRAW |
+                (steps[i].save ? GP100_UI_UPDATE_PRESET_ORDER_COMMIT : 0u)) ||
+            runtime.global.view != steps[i].view ||
+            runtime.global.reorder.cursor != steps[i].position ||
+            runtime.global.reorder.moving != steps[i].moving ||
+            runtime.logical_preset != 6u) {
+            return false;
+        }
+    }
+    return memcmp(preset, &before, sizeof(before)) == 0 &&
+           memcmp(settings, &settings_before, sizeof(settings_before)) == 0;
+}
+
 int main(void)
 {
     static int32_t looper_storage[1024];
@@ -332,6 +384,9 @@ int main(void)
         runtime.mode != GP100_UI_MODE_PLAY ||
         (updates & GP100_UI_UPDATE_MODE) == 0u) {
         return 18;
+    }
+    if (!test_preset_reorder(&preset, &settings, &looper)) {
+        return 33;
     }
     return 0;
 }

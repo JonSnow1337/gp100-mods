@@ -39,9 +39,10 @@ def make_opengp_update(path: Path, *, zero_word=False, entry=9, marker=True, use
     sec0[:0x20] = hdr
     struct.pack_into("<2I", sec0, 0x20, 0x20020000, entry)       # ITCM trampoline vectors: stack, Thumb entry
     if marker:
-        sec0[0x1000:0x1018] = b"GP100-FACTORY-PRESETS-1"          # capability marker (features.supports_presets)
+        sec0[0x1000:0x1017] = b"GP100-FACTORY-PRESETS-1"          # capability marker (features.supports_presets)
     sec0[0xB3DDC:0xB3DDC + 0x935E4] = bytes(0x935E4)              # rhythm samples at flash 0x133DDC
     sec0[0x147414:0x147414 + 0x447E] = bytes(0x447E)              # rhythm patterns at flash 0x1C7414
+    sec0[-12:] = b"OGPSCHM1" + struct.pack("<I", 1)             # user-data schema tag at the very end of section 0
     if used is not None:
         sec0[used] = 0x12
     secs[0] = bytes(sec0); secs[2] = bytes(40 * 0x1020)

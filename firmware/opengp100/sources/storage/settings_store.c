@@ -3,8 +3,6 @@
 
 #include <string.h>
 
-#define SETTINGS_STORE_LEGACY_TAG UINT32_C(0x3153474f) /* OGS1 */
-#define SETTINGS_STORE_TAG UINT32_C(0x3253474f) /* OGS2 */
 #define SETTINGS_STORE_SLOT_COUNT \
     (GP100_SETTINGS_STORE_BYTES / GP100_SETTINGS_STORE_SLOT_BYTES)
 #define SETTINGS_WRITE_DELAY_TICKS 10u
@@ -14,6 +12,17 @@ _Static_assert(GP100_SETTINGS_EXTENDED_RECORD_SIZE <= GP100_FLASH_PAGE_SIZE,
 _Static_assert(GP100_SETTINGS_SECTOR_COUNT >= 2u,
     "Settings rollover needs a sector outside the current copy");
 
+static const struct {
+    size_t size;
+    uint32_t tag;
+} settings_formats[] = {
+    {GP100_SETTINGS_RECORD_SIZE,          UINT32_C(0x3153474f)}, /* OGS1 */
+    {GP100_SETTINGS_LIMITER_RECORD_SIZE,  UINT32_C(0x3253474f)}, /* OGS2 */
+    {GP100_SETTINGS_EXTENDED_RECORD_SIZE, UINT32_C(0x3353474f)}  /* OGS3 */
+};
+
+#define SETTINGS_FORMAT_COUNT (sizeof(settings_formats) / sizeof(settings_formats[0]))
+
 static size_t find_latest(const uint8_t *region, uint32_t *generation,
                           size_t *record_size)
 {
@@ -22,21 +31,23 @@ static size_t find_latest(const uint8_t *region, uint32_t *generation,
     for (size_t slot = 0u; slot < SETTINGS_STORE_SLOT_COUNT; ++slot) {
         const uint8_t *candidate = region + slot * GP100_SETTINGS_STORE_SLOT_BYTES;
         uint32_t sequence;
-        size_t size = GP100_SETTINGS_EXTENDED_RECORD_SIZE;
+        size_t format = 0u;
 
-        if (!gp100_flash_commit_read(candidate, size, SETTINGS_STORE_TAG, &sequence)) {
-            size = GP100_SETTINGS_RECORD_SIZE;
-            if (!gp100_flash_commit_read(candidate, size, SETTINGS_STORE_LEGACY_TAG,
-                                         &sequence)) {
-                continue;
+        for (; format < SETTINGS_FORMAT_COUNT; ++format) {
+            if (gp100_flash_commit_read(candidate, settings_formats[format].size,
+                                        settings_formats[format].tag, &sequence)) {
+                break;
             }
+        }
+        if (format == SETTINGS_FORMAT_COUNT) {
+            continue;
         }
         if (latest == SETTINGS_STORE_SLOT_COUNT ||
             gp100_flash_generation_newer(sequence, *generation)) {
             latest = slot;
             *generation = sequence;
             if (record_size != NULL) {
-                *record_size = size;
+                *record_size = settings_formats[format].size;
             }
         }
     }
@@ -67,8 +78,8 @@ static bool append_settings(const uint8_t *region,
                             const gp100_flash_update_hooks_t *hooks,
                             const gp100_settings_record_t *record)
 {
-    static const uint8_t default_limiter[GP100_SETTINGS_EXTENDED_RECORD_SIZE -
-                                         GP100_SETTINGS_RECORD_SIZE] = {0};
+    static const uint8_t default_extension[GP100_SETTINGS_EXTENDED_RECORD_SIZE -
+                                           GP100_SETTINGS_RECORD_SIZE] = {0};
     uint32_t generation = 0u;
     const size_t latest = find_latest(region, &generation, NULL);
     const bool has_current = latest != SETTINGS_STORE_SLOT_COUNT;
@@ -96,13 +107,19 @@ static bool append_settings(const uint8_t *region,
             return false;
         }
     }
-    /* Keep the original journal format when the limiter is at factory defaults. */
-    const bool extended = memcmp(record->bytes + GP100_SETTINGS_RECORD_SIZE,
-                                 default_limiter, sizeof(default_limiter)) != 0;
+    /* Write the oldest format that can hold all non-default settings. */
+    size_t format = SETTINGS_FORMAT_COUNT - 1u;
+    while (format != 0u) {
+        const size_t previous_size = settings_formats[format - 1u].size;
+        if (memcmp(record->bytes + previous_size, default_extension,
+                   settings_formats[format].size - previous_size) != 0) {
+            break;
+        }
+        --format;
+    }
     return gp100_flash_commit_write(hooks, GP100_SETTINGS_STORE_BASE +
         (uint32_t)(slot * GP100_SETTINGS_STORE_SLOT_BYTES), record->bytes,
-        extended ? GP100_SETTINGS_EXTENDED_RECORD_SIZE : GP100_SETTINGS_RECORD_SIZE,
-        extended ? SETTINGS_STORE_TAG : SETTINGS_STORE_LEGACY_TAG, generation + 1u);
+        settings_formats[format].size, settings_formats[format].tag, generation + 1u);
 }
 
 void gp100_settings_writer_mark_dirty(gp100_settings_writer_t *writer)

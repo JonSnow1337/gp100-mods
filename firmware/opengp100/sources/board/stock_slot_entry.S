@@ -1,3 +1,5 @@
+#include "stock_recovery.h"
+
 .syntax unified
 .thumb
 
@@ -33,3 +35,48 @@ stock_slot_flash_start:
     isb
     bx r1
     .ltorg
+
+/* The loader replaces both the ITCM code and SDRAM contents of OpenGP100.
+ * Execute from flash, with the original loader stack above both images. */
+.section .text.GP100_StockRecoveryJump, "ax", %progbits
+.balign 4
+.global GP100_StockRecoveryJump
+.type GP100_StockRecoveryJump, %function
+.thumb_func
+GP100_StockRecoveryJump:
+    ldr r0, =0x81f80800
+    mov sp, r0
+    ldr r0, =0x400ac040                 /* IOMUXC_GPR_GPR16 */
+    ldr r2, =0xaaafffff                 /* Factory FlexRAM bank layout */
+    str r2, [r0, #4]
+    movs r2, #7
+    str r2, [r0]
+    dsb
+    isb
+    ldr r0, =GP100_STOCK_RECOVERY_HEADER
+    ldr r2, =GP100_STOCK_BOOT_IMAGE
+    blx r2
+    b .
+    .ltorg
+.size GP100_StockRecoveryJump, . - GP100_StockRecoveryJump
+
+/* Restore the stock reset-time FlexRAM selection before requesting reset.
+ * The stack can move at this point, so use registers until the reset. */
+.section .text.GP100_StockSlotSystemReset, "ax", %progbits
+.balign 4
+.global GP100_StockSlotSystemReset
+.type GP100_StockSlotSystemReset, %function
+.thumb_func
+GP100_StockSlotSystemReset:
+    ldr r0, =0x400ac040
+    ldr r1, =0x00200003
+    movs r2, #0
+    strd r1, r2, [r0]
+    dsb
+    ldr r0, =0xe000ed0c
+    ldr r1, =0x05fa0004
+    str r1, [r0]
+    dsb
+    b .
+    .ltorg
+.size GP100_StockSlotSystemReset, . - GP100_StockSlotSystemReset

@@ -60,4 +60,5 @@ def test_update_keeps_the_stock_section_sizes(update_file, tmp_path):
     data = out.read_bytes()
     assert [s for _, s in U._sections(data)[1]] == [0x29FAEC, 0x4000, 0x28500, 0x78000]
     sec0 = U.section0_of(data)
-    assert set(sec0[-0x1000:]) == {0xFF}
+    assert set(sec0[-0x1000:-U.SCHEMA_BYTES]) == {0xFF}
+    assert sec0[-U.SCHEMA_BYTES:] == U.section0_of(update_file.read_bytes())[-U.SCHEMA_BYTES:]    # the schema tag stays last

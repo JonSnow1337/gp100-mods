@@ -74,7 +74,8 @@ static bool is_system_address(uint32_t address)
 {
     return (address >= GP100_SYSEX_SYSTEM_PRESET &&
             address <= GP100_SYSEX_SYSTEM_USB_RECORD_SOURCE_RIGHT) ||
-           address == GP100_SYSEX_SYSTEM_FACTORY_RESET;
+           (address >= GP100_SYSEX_SYSTEM_FACTORY_RESET &&
+            address <= GP100_SYSEX_SYSTEM_ERASE_USER_DATA);
 }
 
 static bool is_effect_address(uint32_t address)

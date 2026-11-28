@@ -29,7 +29,8 @@ typedef enum gp100_ui_update {
     GP100_UI_UPDATE_DRUM = UINT32_C(1) << 7,
     GP100_UI_UPDATE_FACTORY_RESET = UINT32_C(1) << 8,
     GP100_UI_UPDATE_CALIBRATION_COMMIT = UINT32_C(1) << 9,
-    GP100_UI_UPDATE_TAP_TEMPO = UINT32_C(1) << 10
+    GP100_UI_UPDATE_TAP_TEMPO = UINT32_C(1) << 10,
+    GP100_UI_UPDATE_PRESET_ORDER_COMMIT = UINT32_C(1) << 11
 } gp100_ui_update_t;
 
 typedef struct gp100_ui_runtime {

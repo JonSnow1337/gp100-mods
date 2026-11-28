@@ -1,4 +1,5 @@
 #include "application.h"
+#include "user_data_transfer.h"
 
 #include "board/input/analog_acquisition.h"
 #include "assets/ui/iq_boot_logo.h"
@@ -15,6 +16,7 @@
 #include "display/gp100_display.h"
 #include "protocol/midi/midi_input.h"
 #include "board/peripherals.h"
+#include "board/stock_recovery.h"
 #include "board/input/tuner_capture.h"
 
 #include "assets/ui/development_font.h"
@@ -23,6 +25,7 @@
 #include "input/expression_runtime.h"
 #include "storage/flash_update.h"
 #include "storage/patch_chain.h"
+#include "storage/preset_order.h"
 #include "storage/preset_store.h"
 #include "storage/settings_store.h"
 #include "ui/firmware_renderer.h"
@@ -51,6 +54,7 @@
 #define GP100_BOOT_LOGO_BLACK_MS 80u
 #define GP100_BOOT_LOGO_BACKGROUND_BGR888 UINT32_C(0x00f5f1ec)
 #define GP100_IQ_LOGO_INK_BGR888 UINT32_C(0x006e5a3a)
+#define GP100_MAINTENANCE_REPLY_TIMEOUT_MS 1000u
 
 _Static_assert(GP100_IQ_LOGO_WIDTH <= GP100_DISPLAY_HEIGHT &&
     GP100_IQ_LOGO_HEIGHT <= GP100_DISPLAY_WIDTH, "IQ logo fits landscape");
@@ -65,6 +69,7 @@ GP100_SDRAM_NOINIT_SECTION_ALIGN(
     32);
 
 static gp100_firmware_runtime_t s_runtime;
+static gp100_preset_order_t s_presetOrder;
 static gp100_application_status_t s_status;
 static gp100_display_framebuffer_t s_framebuffer;
 static gp100_display_hooks_t s_displayHooks;
@@ -89,6 +94,9 @@ static uint16_t s_sysexSaveUserIndex;
 static bool s_sysexSavePending;
 static bool s_sysexGenrePending;
 static bool s_factoryResetPending;
+static bool s_stockRecoveryAvailable;
+static gp100_maintenance_request_t s_maintenanceRequest;
+static uint32_t s_maintenanceRequestedMs;
 static uint8_t s_sysexCabinetUserIndex;
 static bool s_sysexCabinetPending;
 static bool s_sysexCabinetReloadPending;
@@ -148,10 +156,10 @@ static bool GP100_LoadStoredPreset(void *context,
                                    gp100_preset_record_t *preset)
 {
     (void)context;
-    return gp100_preset_store_load(
+    return logicalPreset < GP100_PRESETS_PER_BANK && gp100_preset_store_load(
         GP100_FlashPointer(GP100_PRESET_STORE_BASE, GP100_PRESET_STORE_BYTES),
         GP100_FlashPointer(GP100_USER_PRESET_BASE, GP100_PRESET_LEGACY_BYTES),
-        logicalPreset, preset);
+        s_presetOrder.slots[logicalPreset], preset);
 }
 
 static bool GP100_LoadPreset(void *context,
@@ -167,8 +175,9 @@ static bool GP100_LoadPreset(void *context,
     {
         /* Nothing saved here: use the factory preset the update file carries for this slot (see factory_presets.h), else for
          * slot P01 the legacy built-in "Starter" (flag in the update file), else an empty preset. */
-        if (!gp100_factory_preset_load(logicalPreset, preset) &&
-            !(logicalPreset == 0u && gp100_feature_enabled(GP100_FEATURE_STARTER_PRESET) &&
+        const uint16_t slot = s_presetOrder.slots[logicalPreset];
+        if (!gp100_factory_preset_load(slot, preset) &&
+            !(slot == 0u && gp100_feature_enabled(GP100_FEATURE_STARTER_PRESET) &&
               gp100_make_starter_preset(preset)))
         {
             if (!gp100_make_development_preset(preset, "Empty")) {
@@ -192,14 +201,39 @@ static bool GP100_ApplicationWritePreset(uint32_t address,
     {
         return false;
     }
-    const uint16_t slot = (uint16_t)((address - GP100_USER_PRESET_BASE) /
-                                     GP100_PRESET_RECORD_SIZE);
+    const size_t position = (address - GP100_USER_PRESET_BASE) / GP100_PRESET_RECORD_SIZE;
     const bool saved = gp100_preset_store_save(
         GP100_FlashPointer(GP100_PRESET_STORE_BASE, GP100_PRESET_STORE_BYTES),
         GP100_FlashPointer(GP100_USER_PRESET_BASE, GP100_PRESET_LEGACY_BYTES),
-        &s_flashHooks, s_flashWorkspace, slot, record);
+        &s_flashHooks, s_flashWorkspace, s_presetOrder.slots[position], record);
     GP100_AudioTransportEndFlashWrite();
     return saved;
+}
+
+static bool GP100_ApplicationCommitPresetOrder(const gp100_preset_reorder_t *move)
+{
+    gp100_preset_order_t next = s_presetOrder;
+    if (!s_persistenceConfigured || !gp100_preset_order_move(&next, move->from, move->cursor) ||
+        !GP100_AudioTransportBeginFlashWrite())
+    {
+        return false;
+    }
+    const bool saved = gp100_preset_order_save(
+        GP100_FlashPointer(GP100_PRESET_ORDER_BASE, GP100_PRESET_ORDER_BYTES),
+        &s_flashHooks, &next);
+    GP100_AudioTransportEndFlashWrite();
+    if (!saved)
+    {
+        return false;
+    }
+
+    s_presetOrder = next;
+    s_runtime.ui.logical_preset = gp100_preset_order_move_position(
+        s_runtime.ui.logical_preset, move->from, move->cursor);
+    (void)gp100_settings_set_i16(&s_runtime.settings, GP100_SETTINGS_CURRENT_PRESET,
+                                 (int16_t)s_runtime.ui.logical_preset);
+    gp100_settings_update_crc(&s_runtime.settings);
+    return true;
 }
 
 static bool GP100_ApplicationSaveSysExPreset(uint16_t userIndex)
@@ -382,6 +416,81 @@ static bool GP100_LoadUserCabinet(
     return true;
 }
 
+/* Either jump into a recovery image we recognise, or restart without the device record (see main.c). The second way
+ * needs a record in the expected form, so that the updater can save it before it is erased. */
+static bool GP100_ApplicationRecoveryPossible(void)
+{
+    uint8_t record[GP100_DEVICE_RECORD_SIZE];
+
+    return s_stockRecoveryAvailable ||
+        (s_status.persistence_configured && GP100_StockRecoveryReadDeviceRecord(record));
+}
+
+static bool GP100_ApplicationRequestMaintenance(const gp100_sysex_view_t *request)
+{
+    enum { kUnavailable, kAccepted, kBusy };
+    bool wipe = request->address == GP100_SYSEX_SYSTEM_ERASE_USER_DATA;
+    const uint8_t eraseConfirmation[] = {'W', 'I', 'P', 'E'};
+    uint8_t reply = kUnavailable;
+
+    if (request->device_id != GP100_SYSEX_FACTORY_DEVICE_ID ||
+        request->message_class != GP100_SYSEX_RESPONSE_CLASS ||
+        s_midiResponseSize != 0u)
+    {
+        return false;
+    }
+    if (wipe ? request->payload_length != sizeof(eraseConfirmation) ||
+                   memcmp(request->payload, eraseConfirmation, sizeof(eraseConfirmation)) != 0
+             : request->payload_length != 0u)
+    {
+        return false;
+    }
+    if (wipe ? s_status.persistence_configured : GP100_ApplicationRecoveryPossible())
+    {
+        reply = (s_maintenanceRequest != kGP100_MaintenanceNone ||
+                 s_factoryResetPending || s_runtime.preset_modified ||
+                 s_settingsWriter.dirty_countdown != 0u || s_sysexGenrePending)
+            ? kBusy : kAccepted;
+    }
+    if (!gp100_sysex_build_response(request->address, &reply, sizeof(reply),
+            s_midiResponse, sizeof(s_midiResponse), &s_midiResponseSize))
+    {
+        return false;
+    }
+    if (reply == kAccepted)
+    {
+        s_maintenanceRequestedMs = g_gp100_board_state.milliseconds;
+        s_maintenanceRequest = wipe ? kGP100_MaintenanceEraseUserData : kGP100_MaintenanceRecovery;
+    }
+    return true;
+}
+
+static bool GP100_ApplicationReadDeviceRecord(const gp100_sysex_view_t *request)
+{
+    uint8_t record[GP100_DEVICE_RECORD_SIZE];
+    uint8_t reply[1u + 2u * GP100_DEVICE_ID_SIZE + GP100_DEVICE_SUBSTITUTION_SIZE] = {0};
+    size_t replyLength = 1u;
+    size_t encodedLength;
+
+    if (request->device_id != GP100_SYSEX_FACTORY_DEVICE_ID ||
+        request->message_class != GP100_SYSEX_REQUEST_CLASS ||
+        request->payload_length != 0u || s_midiResponseSize != 0u)
+    {
+        return false;
+    }
+    if (GP100_StockRecoveryReadDeviceRecord(record) &&
+        gp100_sysex_nibble_encode(record, GP100_DEVICE_ID_SIZE, &reply[1],
+            2u * GP100_DEVICE_ID_SIZE, &encodedLength))
+    {
+        reply[0] = 1u;
+        memcpy(&reply[1u + encodedLength], &record[GP100_DEVICE_ID_SIZE],
+            GP100_DEVICE_SUBSTITUTION_SIZE);
+        replyLength = sizeof(reply);
+    }
+    return gp100_sysex_build_response(request->address, reply, replyLength,
+        s_midiResponse, sizeof(s_midiResponse), &s_midiResponseSize);
+}
+
 static bool GP100_ApplicationHandleSysEx(
     void *context,
     bool dataPath,
@@ -400,10 +509,23 @@ static bool GP100_ApplicationHandleSysEx(
     gp100_sysex_live_status_t status;
     gp100_application_source_t activePresetSource = s_status.preset_source;
     size_t responseSize;
+    gp100_sysex_view_t request;
 
     (void)context;
     s_sysexUiUpdates = GP100_UI_UPDATE_NONE;
     s_sysexSavePending = false;
+    if (gp100_sysex_parse(message, messageLength, &request))
+    {
+        if (request.address == GP100_SYSEX_SYSTEM_ENTER_RECOVERY ||
+            request.address == GP100_SYSEX_SYSTEM_ERASE_USER_DATA)
+        {
+            return GP100_ApplicationRequestMaintenance(&request);
+        }
+        if (request.address == GP100_SYSEX_SYSTEM_READ_DEVICE_RECORD)
+        {
+            return GP100_ApplicationReadDeviceRecord(&request);
+        }
+    }
     if (dataPath && s_midiResponseSize != 0u)
     {
         ++s_status.sysex_response_overruns;
@@ -555,7 +677,25 @@ static uint16_t GP100_CurrentPresetFromSettings(
     {
         return 0u;
     }
-    return (uint16_t)storedPreset;
+    const uint16_t position = gp100_preset_order_position(&s_presetOrder, (uint16_t)storedPreset);
+    return position < GP100_PRESETS_PER_BANK ? position : 0u;
+}
+
+static gp100_settings_record_t GP100_SettingsForStorage(void)
+{
+    gp100_settings_record_t stored = s_runtime.settings;
+    int16_t position;
+
+    /* Keeping the stable slot here lets the order change atomically without
+     * writing the settings journal or recalling the currently playing patch. */
+    if (gp100_settings_get_i16(&stored, GP100_SETTINGS_CURRENT_PRESET, &position) &&
+        position >= 0 && position < (int16_t)GP100_PRESETS_PER_BANK)
+    {
+        (void)gp100_settings_set_i16(&stored, GP100_SETTINGS_CURRENT_PRESET,
+                                     s_presetOrder.slots[position]);
+        gp100_settings_update_crc(&stored);
+    }
+    return stored;
 }
 
 static void GP100_LoadGenreCatalog(gp100_genre_catalog_t *catalog,
@@ -622,6 +762,8 @@ bool GP100_ApplicationInitialize(void)
 
     memset(&s_runtime, 0, sizeof(s_runtime));
     s_settingsWriter = (gp100_settings_writer_t){0};
+    s_stockRecoveryAvailable = GP100_StockRecoveryAvailable();
+    s_maintenanceRequest = kGP100_MaintenanceNone;
     memset(&s_status, 0, sizeof(s_status));
     s_displayRetryPending = false;
     s_status.persistence_configured = s_persistenceConfigured;
@@ -632,6 +774,8 @@ bool GP100_ApplicationInitialize(void)
     gp100_sysex_live_session_reset(&s_sysexSession);
     GP100_LoadGenreCatalog(&s_sysexSession.genre_catalog, &genreNextSlot);
     GP100_LoadExpressionCalibration(&calibration, &calibrationNextSlot);
+    gp100_preset_order_load(GP100_FlashPointer(GP100_PRESET_ORDER_BASE, GP100_PRESET_ORDER_BYTES),
+                           &s_presetOrder);
     s_eventRouter.expression_toe = calibration.toe;
     s_eventRouter.expression_activation_threshold =
         s_status.expression_activation_threshold;
@@ -640,6 +784,8 @@ bool GP100_ApplicationInitialize(void)
         return false;
     }
     initialPreset = GP100_CurrentPresetFromSettings(&settings);
+    (void)gp100_settings_set_i16(&settings, GP100_SETTINGS_CURRENT_PRESET, (int16_t)initialPreset);
+    gp100_settings_update_crc(&settings);
     if (!GP100_LoadPreset(NULL, initialPreset, &preset) ||
         !gp100_genre_writer_init(&s_genreWriter, genreNextSlot) ||
         !gp100_expression_calibration_writer_init(
@@ -663,7 +809,7 @@ bool GP100_ApplicationInitialize(void)
         s_runtime.settings_dirty = true;
         gp100_settings_writer_mark_dirty(&s_settingsWriter);
     }
-    s_settingsToSave = s_runtime.settings;
+    s_settingsToSave = GP100_SettingsForStorage();
     s_audioRhythmEnabled = s_runtime.rhythm.enabled;
     memset(&s_midiRuntime, 0, sizeof(s_midiRuntime));
     gp100_midi_stream_reset(&s_midiStream);
@@ -714,7 +860,7 @@ bool GP100_ApplicationSelectStartupMode(uint32_t gpio1Snapshot)
         &s_runtime.preset, &s_runtime.settings);
 }
 
-static void GP100_LoadSaveDestinationName(char *name)
+static void GP100_LoadPresetName(uint16_t position, char name[GP100_PRESET_NAME_SIZE + 1u])
 {
     gp100_preset_record_t preset;
 
@@ -723,7 +869,9 @@ static void GP100_LoadSaveDestinationName(char *name)
         return;
     }
     memcpy(name, "Empty", sizeof("Empty"));
-    if (GP100_LoadStoredPreset(NULL, s_runtime.ui.save.destination, &preset))
+    if (GP100_LoadStoredPreset(NULL, position, &preset) ||
+        (position < GP100_PRESETS_PER_BANK &&
+         gp100_factory_preset_load(s_presetOrder.slots[position], &preset)))
     {
         gp100_preset_name(&preset, name);
     }
@@ -758,11 +906,11 @@ bool GP100_ApplicationRender(void)
     memcpy(destinationName, "", sizeof(""));
     if (s_runtime.ui.mode == GP100_UI_MODE_SAVE)
     {
-        GP100_LoadSaveDestinationName(destinationName);
+        GP100_LoadPresetName(s_runtime.ui.save.destination, destinationName);
     }
     memset(&context, 0, sizeof(context));
-    context.firmware_version = "0.3.2";
     context.save_destination_name = destinationName;
+    context.load_preset_name = GP100_LoadPresetName;
     context.hardware_info = "GP-100";
     context.hardware_variant = "reference board";
     context.pedal_value = s_expressionValue;
@@ -1091,6 +1239,28 @@ bool GP100_ApplicationTakeFactoryResetRequest(void)
     return pending;
 }
 
+gp100_maintenance_request_t GP100_ApplicationTakeMaintenanceRequest(bool usbResponseDrained)
+{
+    gp100_maintenance_request_t pending = s_maintenanceRequest;
+
+    if (pending == kGP100_MaintenanceNone)
+    {
+        return pending;
+    }
+    if ((uint32_t)(g_gp100_board_state.milliseconds - s_maintenanceRequestedMs) >=
+        GP100_MAINTENANCE_REPLY_TIMEOUT_MS)
+    {
+        s_maintenanceRequest = kGP100_MaintenanceNone;
+        return kGP100_MaintenanceNone;
+    }
+    if (!usbResponseDrained || s_midiResponseSize != 0u)
+    {
+        return kGP100_MaintenanceNone;
+    }
+    s_maintenanceRequest = kGP100_MaintenanceNone;
+    return pending;
+}
+
 bool GP100_ApplicationFactoryResetBegin(size_t totalSteps)
 {
     gp100_factory_reset_state_t *reset =
@@ -1335,7 +1505,7 @@ static bool GP100_ApplicationSaveCalibration(void)
 
 static void GP100_ApplicationQueueSettings(void)
 {
-    gp100_settings_record_t next = s_runtime.settings;
+    gp100_settings_record_t next = GP100_SettingsForStorage();
 
     /* The normal journal can save global changes without saving drum edits. */
     (void)gp100_settings_copy_drums(&next, &s_settingsToSave);
@@ -1367,7 +1537,8 @@ static gp100_settings_writer_result_t GP100_ApplicationWriteSettings(
     if (result == GP100_SETTINGS_WRITER_WRITTEN)
     {
         gp100_settings_update_crc(&s_runtime.settings);
-        if (gp100_settings_equal(settings, &s_runtime.settings))
+        const gp100_settings_record_t stored = GP100_SettingsForStorage();
+        if (gp100_settings_equal(settings, &stored))
         {
             gp100_firmware_runtime_mark_settings_saved(&s_runtime);
         }
@@ -1477,6 +1648,16 @@ static bool GP100_ApplicationHandleEvent(const gp100_event_t *event)
     if ((result.live.ui_updates & GP100_UI_UPDATE_SAVE_COMMIT) != 0u)
     {
         (void)GP100_ApplicationSavePreset(&result);
+    }
+    if ((result.live.ui_updates & GP100_UI_UPDATE_PRESET_ORDER_COMMIT) != 0u)
+    {
+        gp100_preset_reorder_t *move = &s_runtime.ui.global.reorder;
+        move->save_failed = !GP100_ApplicationCommitPresetOrder(move);
+        move->moving = move->save_failed;
+        if (move->save_failed)
+        {
+            ++s_status.persistence_errors;
+        }
     }
     if ((result.live.ui_updates &
          GP100_UI_UPDATE_CALIBRATION_COMMIT) != 0u)
@@ -1610,8 +1791,23 @@ static bool GP100_ApplicationServiceMidi(void)
         {
             uint32_t interruptMask;
             bool handled;
+            gp100_sysex_view_t request;
 
             ++s_status.midi_messages;
+            if (gp100_sysex_parse(s_midiMessage, messageLength, &request) &&
+                GP100_UserDataTransferAddress(request.address))
+            {
+                bool ready = s_persistenceConfigured && !s_runtime.preset_modified &&
+                    s_settingsWriter.dirty_countdown == 0u && !s_sysexGenrePending &&
+                    !s_factoryResetPending && s_maintenanceRequest == kGP100_MaintenanceNone;
+                (void)GP100_UserDataTransferHandle(
+                    &request, ready, s_midiResponse, &s_midiResponseSize);
+                continue;
+            }
+            if (GP100_UserDataTransferActive())
+            {
+                continue;
+            }
             interruptMask = DisableGlobalIRQ();
             handled = gp100_midi_runtime_handle_message(
                 &s_midiRuntime, s_midiMessage, messageLength, &result);
@@ -1792,6 +1988,21 @@ bool GP100_ApplicationService(void)
     {
         return false;
     }
+    if (GP100_UserDataTransferActive())
+    {
+        while (GP100_ControlInputPop(&event))
+        {
+            sawEvent = true;
+        }
+        sawEvent = (s_status.midi_running && GP100_ApplicationServiceMidi()) || sawEvent;
+        if (GP100_UserDataTransferApplying())
+        {
+            GP100_ApplicationStopAudio();
+            GP100_UserDataTransferApply(s_midiResponse, &s_midiResponseSize);
+            sawEvent = true;
+        }
+        return sawEvent;
+    }
     while (GP100_ControlInputPop(&event))
     {
         sawEvent = true;
@@ -1864,6 +2075,10 @@ bool GP100_ApplicationService(void)
     if (s_status.midi_running && GP100_ApplicationServiceMidi())
     {
         sawEvent = true;
+    }
+    if (GP100_UserDataTransferActive())
+    {
+        return sawEvent;
     }
     if (GP100_AudioBindingService())
     {

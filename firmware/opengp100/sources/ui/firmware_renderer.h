@@ -20,6 +20,7 @@ typedef struct gp100_firmware_render_context {
     int32_t tuner_value;
     int32_t pedal_value;
     uint8_t encoder_id;
+    gp100_preset_name_loader_t load_preset_name;
 } gp100_firmware_render_context_t;
 
 /* One initialized palette bundle for every recovered top-level screen. */

@@ -16,7 +16,8 @@ The bundled firmware (committed to this repository) stores the last two blank; `
 the result matches a hard-coded hash. Valeton's bootloader and updater are never shipped.
 
 **OpenGP100** is the work of Aleksey Khristolyubov (Reddit: Natural-Mechanic7484) (thank you), included in `firmware/opengp100/sources/` with his written permission
-(see `firmware/opengp100/UPSTREAM.md`; his cabinet/drum WAVs and pattern table are left out).
+(see `firmware/opengp100/UPSTREAM.md`; his cabinet/drum WAVs and pattern table are left out). The app's Update pedal tab runs his
+USB updater (`sources/tools/`), which the packaged app includes.
 
 **Committed:** the current compiled OpenGP100 build, `src/gp100mods/data/firmware/*.sec0` (only one version is kept), so the
 app works out of the box. Its two Valeton regions are blank; `tests/test_committed_bundle.py` fails if they are not.
@@ -25,5 +26,6 @@ app works out of the box. Its two Valeton regions are blank; `tests/test_committ
 JBOSound). The original is not in the repository, only the converted WAVs. Anyone distributing a generated file or a packaged app must
 keep the credit in `data/drums/CREDITS.md` (the app shows a short version next to the option). Changes are described there.
 
-**Never committed (git-ignored):** firmware images (`*.bin`, `*.frmw`), captures (`*.pcapng`). NXP SDK is fetched at build
+**Never committed (git-ignored):** firmware images (`*.bin`, `*.frmw`), captures (`*.pcapng`), user-data backups
+(`*.ogpbackup`). NXP SDK is fetched at build
 time under its own license.

@@ -1,11 +1,14 @@
-#ifndef GP100_OCTAVER2_H
-#define GP100_OCTAVER2_H
+#ifndef GP100_OCTB_H
+#define GP100_OCTB_H
 
 #include "audio/dsp/audio_biquad.h"
 
 #include <stdint.h>
 
-typedef struct gp100_octaver2 {
+#define GP100_OCTB_UNITY_LEVEL 99.0f
+#define GP100_OCTB_MAX_LEVEL 150.0f
+
+typedef struct gp100_octb {
     gp100_biquad_channel_state_t tracker[2];
     float oct1[3];
     float oct2[3];
@@ -23,10 +26,10 @@ typedef struct gp100_octaver2 {
     uint8_t divider;
     bool armed;
     bool active;
-} gp100_octaver2_t;
+} gp100_octb_t;
 
-void gp100_octaver2_reset(gp100_octaver2_t *state, const float levels[3]);
-void gp100_octaver2_process(gp100_octaver2_t *state, const float controls[4],
+void gp100_octb_reset(gp100_octb_t *state, const float levels[3]);
+void gp100_octb_process(gp100_octb_t *state, const float controls[4],
                          float *stereo, size_t frames, bool enabled);
 
 #endif

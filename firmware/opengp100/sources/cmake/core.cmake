@@ -114,6 +114,7 @@ add_library(gp100_core STATIC
     audio/effects/modulation/g_chorus.c
     audio/effects/tone/global_equalizer.c
     ui/screens/global_screen.c
+    ui/screens/preset_reorder_screen.c
     audio/effects/drive/green_overdrive.c
     audio/effects/drive/la_charger.c
     audio/effects/drive/lazaro.c
@@ -135,7 +136,7 @@ add_library(gp100_core STATIC
     audio/effects/dynamics/noise_gate.c
     audio/effects/reverb/n_star_reverb.c
     audio/effects/pitch/octaver.c
-    audio/effects/pitch/octaver2.c
+    audio/effects/pitch/octb.c
     audio/effects/delay/p_echo.c
     audio/effects/drive/penesas.c
     audio/dsp/partitioned_convolution.c
@@ -148,6 +149,7 @@ add_library(gp100_core STATIC
     audio/effects/reverb/plate_reverb.c
     storage/preset_record.c
     storage/preset_store.c
+    storage/preset_order.c
     storage/patch_chain.c
     storage/preset_normalize.c
     app/preset_runtime.c

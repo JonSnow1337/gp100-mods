@@ -73,7 +73,8 @@ def user_data_dir() -> Path:
     return base / "gp100-mods"
 
 
-def _cache_file(directory: Path | None, profile: Profile) -> Path:
+def cache_file(directory: Path | None = None, profile: Profile = V21) -> Path:
+    """Where the verified copy of the official file is kept."""
     return (Path(directory) if directory else user_data_dir()) / f"valeton-{profile.sha256[:12]}.fw"
 
 
@@ -101,7 +102,7 @@ def import_official(path, directory: Path | None = None, profile: Profile = V21)
     data = Path(path).read_bytes()
     parts = extract(data, profile)
     _check(parts, profile)
-    cache = _cache_file(directory, profile)
+    cache = cache_file(directory, profile)
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_bytes(data)
     return parts
@@ -109,7 +110,7 @@ def import_official(path, directory: Path | None = None, profile: Profile = V21)
 
 def load(directory: Path | None = None, profile: Profile = V21) -> Parts | None:
     """The stored official file, re-verified, or None if the user has not provided it yet (or it got damaged)."""
-    cache = _cache_file(directory, profile)
+    cache = cache_file(directory, profile)
     if not cache.is_file():
         return None
     try:
@@ -121,4 +122,4 @@ def load(directory: Path | None = None, profile: Profile = V21) -> Parts | None:
 
 
 def forget(directory: Path | None = None, profile: Profile = V21) -> None:
-    _cache_file(directory, profile).unlink(missing_ok=True)
+    cache_file(directory, profile).unlink(missing_ok=True)

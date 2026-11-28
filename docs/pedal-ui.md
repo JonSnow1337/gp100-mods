@@ -84,6 +84,12 @@ its settings; any other action makes the removal final.
 **GLOBAL > Editing > Hold EDIT** (off by default) lets you remove the selected effect in the Signal Chain by holding EDIT.
 The same page has **Unsaved** (on by default): the "UNSAVED CHANGES" warning in Play when you turn PARA with unsaved edits.
 
+## Reorder presets and route the outputs
+
+* **GLOBAL > Presets:** turn PARA to a preset, press PARA to pick it up, turn to move it, press again to save the new order.
+  EXIT cancels a move.
+* **GLOBAL > I/O**, press PARA for page 2: **Left Out** (Q1) and **Right Out** (Q3) each play Chain + Drums, Chain, or Drums.
+
 ## Live preview
 
 While you browse the effect list, the highlighted effect is loaded once the PARA knob has been still for a moment (so fast turning

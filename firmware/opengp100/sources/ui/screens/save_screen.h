@@ -19,7 +19,6 @@ extern "C" {
 typedef struct gp100_save_screen_state {
     char name[GP100_SAVE_NAME_CHARACTERS + 1u];
     uint8_t cursor;
-    uint8_t letter_index;
     uint16_t destination;
     gp100_ui_mode_t return_mode;
 } gp100_save_screen_state_t;
@@ -53,7 +52,7 @@ bool gp100_save_screen_init(
     uint16_t current_logical_preset,
     const gp100_preset_record_t *current_preset);
 
-/* Positive steps rotate clockwise; negative steps rotate counter-clockwise. */
+/* Rotate through the alphabet from the character under the cursor. */
 bool gp100_save_screen_adjust_letter(
     gp100_save_screen_state_t *state,
     int step);

@@ -1,4 +1,4 @@
-#include "octaver2.h"
+#include "octb.h"
 
 /* Bilinear transform at 44.1 kHz of U5D. R38/R39=220k, R40=1M,
  * C14=10n, R35/R37=10k, C5=470n, C26=2.2n. SW1B selects C16+C17
@@ -116,7 +116,7 @@ static float dc_block(float input, float *bias, float coefficient)
     return centered;
 }
 
-static void clock_dividers(gp100_octaver2_t *state, float detector)
+static void clock_dividers(gp100_octb_t *state, float detector)
 {
     /* U2C/U2D feed positive and negative peaks to a Schmitt trigger (U3A).
      * Capture peaks immediately and give them a 16 ms release. */
@@ -154,23 +154,26 @@ static float mix_gain(float control)
     if (!(control > 0.0f)) {
         return 0.0f;
     }
-    return control >= 99.0f ? 1.0f : control / 99.0f;
+    if (control > GP100_OCTB_MAX_LEVEL) {
+        control = GP100_OCTB_MAX_LEVEL;
+    }
+    return control / GP100_OCTB_UNITY_LEVEL;
 }
 
-void gp100_octaver2_reset(gp100_octaver2_t *state, const float levels[3])
+void gp100_octb_reset(gp100_octb_t *state, const float levels[3])
 {
-    *state = (gp100_octaver2_t){
+    *state = (gp100_octb_t){
         .levels = {mix_gain(levels[0]), mix_gain(levels[1]), mix_gain(levels[2])},
         .samples_since_edge = TRACKING_TIMEOUT,
     };
 }
 
-void gp100_octaver2_process(gp100_octaver2_t *state, const float controls[4],
+void gp100_octb_process(gp100_octb_t *state, const float controls[4],
                          float *stereo, size_t frames, bool enabled)
 {
     if (!enabled) {
         if (state->active) {
-            gp100_octaver2_reset(state, controls);
+            gp100_octb_reset(state, controls);
         }
         return;
     }

@@ -36,8 +36,10 @@ def test_add_and_load(store, update_file):
     assert bundle.latest(loaded).id == fw.id
     sec0 = U.section0_of(update_file.read_bytes())
     stored = loaded[0].load()
-    assert sec0.startswith(stored) and set(sec0[len(stored):]) == {0xFF}        # only section 0 is stored, without its erased tail
-    assert len(stored) == U.AREA_REL + 0x20                                     # i.e. up to the end of the empty animation header
+    # only section 0 is stored, without its erased tail: up to the end of the empty animation header, then the schema tag
+    body, schema = U.split_schema(sec0)
+    assert len(schema) == U.SCHEMA_BYTES and stored == body[:U.AREA_REL + 0x20] + schema
+    assert set(body[U.AREA_REL + 0x20:]) == {0xFF}
 
 
 def test_bundle_holds_no_valeton_sections(store, update_file):

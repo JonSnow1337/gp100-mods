@@ -30,11 +30,31 @@ int main(void)
             address != expected[index].address) {
             return 1;
         }
+        if (!gp100_full_user_reset_sector_address(expected[index].step, &address) ||
+            address != expected[index].address) {
+            return 2;
+        }
     }
     if (gp100_factory_reset_sector_address(0u, NULL) ||
         gp100_factory_reset_sector_address(
             GP100_FACTORY_RESET_SECTOR_STEPS, &(uint32_t){0u})) {
-        return 2;
+        return 3;
+    }
+    for (index = 0u; index < 10u; ++index) {
+        uint32_t address = 0u;
+
+        if (!gp100_full_user_reset_sector_address(
+                GP100_FACTORY_RESET_SECTOR_STEPS + index, &address) ||
+            address != UINT32_C(0x006c1000) + index * GP100_FACTORY_RESET_SECTOR_BYTES) {
+            return 4;
+        }
+    }
+    uint32_t calibration = 0u;
+    if (!gp100_full_user_reset_sector_address(
+            GP100_FULL_USER_RESET_SECTOR_STEPS - 1u, &calibration) ||
+        calibration != UINT32_C(0x007fe000) ||
+        gp100_full_user_reset_sector_address(GP100_FULL_USER_RESET_SECTOR_STEPS, &calibration)) {
+        return 5;
     }
     return 0;
 }

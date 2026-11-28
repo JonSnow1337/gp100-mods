@@ -5,14 +5,13 @@
 #include <string.h>
 
 const char gp100_save_alphabet[GP100_SAVE_ALPHABET_SIZE + 1u] =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 "
+    " ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
     "~!@#$%^&*()_+-={}[];':\",.<>/\\";
 
 static bool valid_state(const gp100_save_screen_state_t *state)
 {
     return state != NULL &&
            state->cursor < GP100_SAVE_NAME_CHARACTERS &&
-           state->letter_index < GP100_SAVE_ALPHABET_SIZE &&
            state->destination < GP100_PRESETS_PER_BANK &&
            state->name[GP100_SAVE_NAME_CHARACTERS] == '\0';
 }
@@ -70,13 +69,16 @@ bool gp100_save_screen_adjust_letter(
     if (!valid_state(state)) {
         return false;
     }
-    state->letter_index = wrapped_index(
-        state->letter_index, step, GP100_SAVE_ALPHABET_SIZE);
-    state->name[state->cursor] = gp100_save_alphabet[state->letter_index];
-    if (state->cursor + 1u < sizeof(state->name) &&
-        state->name[state->cursor + 1u] == '\0') {
-        state->name[state->cursor + 1u] = '\0';
+    if (step == 0) {
+        return true;
     }
+    const char *current = strchr(gp100_save_alphabet, state->name[state->cursor]);
+    if (current == NULL || *current == '\0') {
+        current = strchr(gp100_save_alphabet, ' ');
+    }
+    const uint8_t index = wrapped_index((uint8_t)(current - gp100_save_alphabet),
+                                       step, GP100_SAVE_ALPHABET_SIZE);
+    state->name[state->cursor] = gp100_save_alphabet[index];
     return true;
 }
 

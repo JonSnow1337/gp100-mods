@@ -3,10 +3,12 @@
 #include "board.h"
 
 #include "audio/effects/cab/cabinet.h"
+#include "storage/device_identity.h"
 #include "storage/expression_calibration_record.h"
 #include "storage/flash_layout.h"
 #include "storage/genre_record.h"
 #include "storage/preset_store.h"
+#include "storage/preset_order.h"
 #include "storage/settings_store.h"
 #include "protocol/midi/sysex/vendor_sysex_user_amp.h"
 
@@ -38,6 +40,7 @@
         GP100_USER_CABINET_START + GP100_CABINET_USER_COUNT * \
             GP100_CABINET_RECORD_SIZE)
 #define GP100_PRESET_STORE_END (GP100_PRESET_STORE_BASE + GP100_PRESET_STORE_BYTES)
+#define GP100_PRESET_ORDER_END (GP100_PRESET_ORDER_BASE + GP100_PRESET_ORDER_BYTES)
 #define GP100_SETTINGS_STORE_END (GP100_SETTINGS_STORE_BASE + GP100_SETTINGS_STORE_BYTES)
 #define GP100_RESET_PRESET_END \
     (GP100_RESET_PRESET_START + GP100_RESET_PRESET_SECTORS * GP100_FLASH_SECTOR_SIZE)
@@ -60,6 +63,7 @@ static const gp100_flash_range_t s_writableRanges[] = {
     {GP100_USER_AMP_START, GP100_USER_AMP_END},
     {GP100_USER_CABINET_START, GP100_USER_CABINET_END},
     {GP100_PRESET_STORE_BASE, GP100_PRESET_STORE_END},
+    {GP100_PRESET_ORDER_BASE, GP100_PRESET_ORDER_END},
     {GP100_SETTINGS_STORE_BASE, GP100_SETTINGS_STORE_END},
     {GP100_GENRE_START, GP100_GENRE_END},
     {GP100_CALIBRATION_START, GP100_CALIBRATION_END},
@@ -71,6 +75,7 @@ static flexspi_nor_config_t s_flashConfig __attribute__((aligned(4)));
 static uint32_t s_programPage[GP100_FLASH_PAGE_SIZE / sizeof(uint32_t)]
     __attribute__((aligned(32)));
 static gp100_flash_storage_status_t s_status;
+static bool s_fullUserReset;
 
 _Static_assert(sizeof(flexspi_nor_config_t) == sizeof(g_gp100_flexspi_config),
                "The RT1052 ROM config must match the 512-byte boot FCB");
@@ -85,7 +90,9 @@ _Static_assert(GP100_USER_PRESET_BASE == GP100_RESET_PRESET_START &&
                    GP100_USER_PRESET_BASE + GP100_PRESET_LEGACY_BYTES) &&
                GP100_PRESET_STORE_BASE == GP100_SECTOR_FLOOR(GP100_PRESET_STORE_BASE),
                "The new preset store must start after the legacy bank");
-_Static_assert(GP100_PRESET_STORE_END <= GP100_SETTINGS_STORE_BASE &&
+_Static_assert(GP100_PRESET_STORE_END <= GP100_PRESET_ORDER_BASE &&
+               GP100_PRESET_ORDER_BASE == GP100_SECTOR_FLOOR(GP100_PRESET_ORDER_BASE) &&
+               GP100_PRESET_ORDER_END <= GP100_SETTINGS_STORE_BASE &&
                GP100_SETTINGS_STORE_BASE == GP100_SECTOR_FLOOR(GP100_SETTINGS_STORE_BASE) &&
                GP100_SETTINGS_STORE_END <= GP100_RESET_PRESET_END &&
                GP100_RESET_PRESET_END <= GP100_SETTINGS_FLASH_BASE,
@@ -205,22 +212,12 @@ static bool GP100_FlashStorageEraseSector(void *context, uint32_t address)
     return GP100_FlashStorageErasePhysical(address);
 }
 
-static bool GP100_FlashStorageProgramPage(void *context,
-                                         uint32_t address,
-                                         const uint8_t *data,
-                                         size_t size)
+static bool GP100_FlashStorageProgramPhysicalPage(
+    uint32_t address, const uint8_t *data)
 {
     uint32_t interruptMask;
     status_t result;
 
-    (void)context;
-    if (data == NULL || size != GP100_FLASH_PAGE_SIZE ||
-        (address & (GP100_FLASH_PAGE_SIZE - 1u)) != 0u ||
-        !GP100_FlashStorageAddressAllowed(address, size))
-    {
-        GP100_FlashStorageReject(address);
-        return false;
-    }
     memcpy(s_programPage, data, sizeof(s_programPage));
     interruptMask = DisableGlobalIRQ();
     /* See the erase path: the ROM call returns only after the IP command and
@@ -229,7 +226,7 @@ static bool GP100_FlashStorageProgramPage(void *context,
         GP100_FLASH_INSTANCE, &s_flashConfig, address, s_programPage);
     if (result == kStatus_Success)
     {
-        GP100_FlashStorageInvalidate(address, size);
+        GP100_FlashStorageInvalidate(address, GP100_FLASH_PAGE_SIZE);
     }
     EnableGlobalIRQ(interruptMask);
 
@@ -242,6 +239,63 @@ static bool GP100_FlashStorageProgramPage(void *context,
     }
     ++s_status.program_count;
     return true;
+}
+
+static bool GP100_FlashStorageProgramPage(void *context,
+                                         uint32_t address,
+                                         const uint8_t *data,
+                                         size_t size)
+{
+    (void)context;
+    if (data == NULL || size != GP100_FLASH_PAGE_SIZE ||
+        (address & (GP100_FLASH_PAGE_SIZE - 1u)) != 0u ||
+        !GP100_FlashStorageAddressAllowed(address, size))
+    {
+        GP100_FlashStorageReject(address);
+        return false;
+    }
+    return GP100_FlashStorageProgramPhysicalPage(address, data);
+}
+
+const uint8_t *GP100_FlashStorageUserSector(size_t index)
+{
+    uint32_t address;
+
+    if (!s_status.initialized || !gp100_full_user_reset_sector_address(index, &address))
+    {
+        return NULL;
+    }
+    return (const uint8_t *)(uintptr_t)(GP100_FLASH_XIP_BASE + address);
+}
+
+bool GP100_FlashStorageRestoreUserSector(size_t index, const uint8_t *data)
+{
+    uint32_t address;
+    const uint8_t *stored = GP100_FlashStorageUserSector(index);
+
+    if (stored == NULL || data == NULL || s_status.factory_reset_active ||
+        !gp100_full_user_reset_sector_address(index, &address))
+    {
+        return false;
+    }
+    if (memcmp(stored, data, GP100_FLASH_SECTOR_SIZE) == 0)
+    {
+        return true;
+    }
+    if (!gp100_flash_bytes_are_erased(stored, GP100_FLASH_SECTOR_SIZE) &&
+        !GP100_FlashStorageErasePhysical(address))
+    {
+        return false;
+    }
+    for (size_t offset = 0u; offset < GP100_FLASH_SECTOR_SIZE; offset += GP100_FLASH_PAGE_SIZE)
+    {
+        if (!gp100_flash_bytes_are_erased(data + offset, GP100_FLASH_PAGE_SIZE) &&
+            !GP100_FlashStorageProgramPhysicalPage(address + (uint32_t)offset, data + offset))
+        {
+            return false;
+        }
+    }
+    return memcmp(stored, data, GP100_FLASH_SECTOR_SIZE) == 0;
 }
 
 bool GP100_FlashStorageInitialize(gp100_flash_update_hooks_t *hooks)
@@ -287,12 +341,26 @@ bool GP100_FlashStorageInitialize(gp100_flash_update_hooks_t *hooks)
     return true;
 }
 
-bool GP100_FlashStorageFactoryResetBegin(void)
+_Static_assert(GP100_DEVICE_RECORD_FLASH_OFFSET % GP100_FLASH_SECTOR_SIZE == 0u &&
+               GP100_DEVICE_RECORD_FLASH_OFFSET + GP100_FLASH_SECTOR_SIZE == BOARD_FLASH_SIZE,
+               "The device record has the last flash sector to itself");
+
+bool GP100_FlashStorageEraseDeviceRecord(void)
+{
+    const uint8_t *record = (const uint8_t *)(uintptr_t)(GP100_FLASH_XIP_BASE + GP100_DEVICE_RECORD_FLASH_OFFSET);
+
+    return s_status.initialized && !s_status.factory_reset_active &&
+        GP100_FlashStorageErasePhysical(GP100_DEVICE_RECORD_FLASH_OFFSET) &&
+        gp100_flash_bytes_are_erased(record, GP100_FLASH_SECTOR_SIZE);
+}
+
+bool GP100_FlashStorageFactoryResetBegin(bool fullUserReset)
 {
     if (!s_status.initialized || s_status.factory_reset_active)
     {
         return false;
     }
+    s_fullUserReset = fullUserReset;
     s_status.factory_reset_completed_steps = 0u;
     s_status.factory_reset_active = true;
     return true;
@@ -302,6 +370,9 @@ gp100_flash_factory_reset_result_t GP100_FlashStorageFactoryResetService(
     size_t *completedSteps)
 {
     uint32_t address;
+    bool addressFound;
+    const size_t totalSteps = s_fullUserReset ?
+        GP100_FULL_USER_RESET_SECTOR_STEPS : GP100_FLASH_FACTORY_RESET_STEPS;
 
     if (completedSteps != NULL)
     {
@@ -311,9 +382,10 @@ gp100_flash_factory_reset_result_t GP100_FlashStorageFactoryResetService(
     {
         return kGP100_FlashFactoryResetIdle;
     }
-    if (!GP100_FlashStorageFactoryResetAddress(
-            s_status.factory_reset_completed_steps, &address) ||
-        !GP100_FlashStorageErasePhysical(address))
+    addressFound = s_fullUserReset ?
+        gp100_full_user_reset_sector_address(s_status.factory_reset_completed_steps, &address) :
+        GP100_FlashStorageFactoryResetAddress(s_status.factory_reset_completed_steps, &address);
+    if (!addressFound || !GP100_FlashStorageErasePhysical(address))
     {
         s_status.factory_reset_active = false;
         return kGP100_FlashFactoryResetError;
@@ -323,8 +395,7 @@ gp100_flash_factory_reset_result_t GP100_FlashStorageFactoryResetService(
     {
         *completedSteps = s_status.factory_reset_completed_steps;
     }
-    if (s_status.factory_reset_completed_steps ==
-        GP100_FLASH_FACTORY_RESET_STEPS)
+    if (s_status.factory_reset_completed_steps == totalSteps)
     {
         s_status.factory_reset_active = false;
         return kGP100_FlashFactoryResetComplete;

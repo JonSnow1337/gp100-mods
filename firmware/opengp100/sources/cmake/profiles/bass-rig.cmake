@@ -10,7 +10,7 @@ set(GP100_EFFECTS
 
     # Wah, Pitch and Tone
     "T-Wah" "A-WAH" "V-Wah" "C-Wah" "Step Filter" "Balls" "Envelope"
-    "OCTA" "Octaver2" "Pitch" "P-Bend" "Hammy" "Detune"
+    "OCTA" "OCTB" "Pitch" "P-Bend" "Hammy" "Detune"
     "EQ 1" "EQ 2" "Mess EQ" "AC Sim"
 
     # Modulation

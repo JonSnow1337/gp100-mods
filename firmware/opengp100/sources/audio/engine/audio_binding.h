@@ -36,16 +36,14 @@ typedef struct gp100_audio_binding_status {
  * processes the catalog algorithms across the nine families. CAB
  * records and the factory rhythm banks are loaded from bounded FlexSPI XIP
  * ranges. The runtime's Looper is inserted PRE or POST at its selected factory
- * boundary. Global EQ and the POST Looper run after the recovered effect
- * chain. USB effected capture is taken there, before rhythm is mixed and the
- * reciprocal post-chain biquad is applied. Master volume scales the final
- * monitor mix, and the optional output limiter runs immediately before the
+ * boundary. USB effected capture includes the chain and Looper. The analog
+ * output path mixes and routes the chain, Looper, drums and USB playback,
+ * then runs the post biquad, Master, Global EQ and Output Limiter before
  * DAC conversion. Input level uses the
  * recovered -20..+20 dB table, per-frame gain slew, and clamp at the input
  * boundary. The recovered complementary pre/post biquads surround that route,
- * with independent histories reset when audio is initialized. USB playback
- * joins the monitor mix. USB capture selects dry or effected audio for each
- * channel.
+ * with independent histories reset when audio is initialized. USB capture
+ * selects dry or effected audio for each channel.
  * The mapped expression volume uses its
  * preset-selected PRE/POST boundary. User-AMP models are loaded from their
  * bounded FlexSPI descriptors and VTSI blobs. The transport remains stopped

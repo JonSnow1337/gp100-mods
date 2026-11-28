@@ -1,0 +1,442 @@
+"""The Update pedal feature without a pedal: OpenGP100's updater with the Windows/macOS parts swapped in, talking to a fake
+pedal that answers its USB MIDI messages."""
+import errno
+import importlib
+import plistlib
+import struct
+import sys
+from pathlib import Path
+from zlib import crc32
+
+import pytest
+
+from conftest import make_opengp_update
+from gp100mods import pedal, update_file, valeton
+from gp100mods.opengp100.build import default_sources
+from gp100mods.pedal import official_transfer, portable
+
+TOOLS = default_sources() / "tools"
+SECTOR = 4096
+
+
+@pytest.fixture
+def u(monkeypatch):
+    """A fresh copy of the updater module, so patching it here does not leak into other tests."""
+    monkeypatch.syspath_prepend(str(TOOLS))
+    monkeypatch.delitem(sys.modules, "stock_usb_update", raising=False)
+    module = importlib.import_module("stock_usb_update")
+    monkeypatch.setattr(portable, "_system", portable._system)
+    monkeypatch.setattr(portable, "SETTLE_S", 0)
+    monkeypatch.setattr(portable, "MIN_WAIT_S", 5)
+    yield module
+    sys.modules.pop("stock_usb_update", None)
+
+
+class FakePedal:
+    """Answers like OpenGP100 0.3.3, Valeton's firmware and Valeton's recovery."""
+    NAMES = {"opengp100": ("0021", "OpenGP100"), "stock": ("0021", "VALETON GP-100 PRODUCT"),
+             "recovery": ("0022", "VALETON GP100 PRODUCT")}
+
+    def __init__(self, u, mode="opengp100"):
+        self.u, self.mode, self.session = u, mode, 1
+        self.identity = bytes(range(1, 9))
+        self.record = u.make_stock_record(self.identity)
+        self.image = bytearray(b"\xff" * (u.user_backup.codec_for(1).SECTORS * SECTOR))
+        self.staging = None
+        self.flashed = {}
+        self.destination = None
+        self.sent = []
+        self.old = False                                  # OpenGP100 0.3.2 and older ignore the updater's questions
+        self.announced = False                            # recovery refuses a transfer the official app did not announce
+        self.record_written = False
+        self.drop_after_packets = None
+        self.packets = 0
+        self.receiver = None
+
+    # -- what the operating system reports
+    def usb(self):
+        pid, product = self.NAMES[self.mode]
+        return [portable.UsbPedal(pid, product, "port-1", str(self.session))]
+
+    def port_name(self):
+        return self.NAMES[self.mode][1] + " 0"
+
+    def reboot(self, mode):
+        self.mode, self.session, self.receiver = mode, self.session + 1, None
+
+    def rtmidi(self):
+        fake = self
+
+        class Port:
+            def __init__(self):
+                self.callback = None
+
+            def get_ports(self):
+                return ["Some keyboard 0", fake.port_name()]
+
+            def ignore_types(self, **_):
+                pass
+
+            def set_callback(self, callback):
+                self.callback = callback
+
+            def open_port(self, index):
+                assert index == 1
+                if self.callback:
+                    fake.receiver = self.callback
+
+            def close_port(self):
+                pass
+
+            def delete(self):
+                pass
+
+            def send_message(self, message):
+                fake.handle(bytes(message))
+
+        class Library:
+            MidiIn = MidiOut = Port
+
+        return Library
+
+    def reply(self, message):
+        if self.receiver:
+            half = len(message) // 2                      # long messages may arrive in pieces
+            for part in (message[:half], message[half:]):
+                self.receiver((list(part), 0.0), None)
+
+    def handle(self, message):
+        self.sent.append((self.mode, message))
+        if self.mode == "recovery" and message.startswith(self.u.VENDOR_PREFIX):
+            assert message == self.u.vendor_message(self.u.STOCK_ENTER_RECOVERY)
+            self.reboot(self.installed_mode())            # the official app's restart
+        elif self.mode == "recovery":
+            self.recovery(message[3], message[4:-1])
+        else:
+            u = self.u
+            address = int.from_bytes(message[9:13], "big")
+            data = message[13:-1]
+            if self.mode == "stock":
+                if address == u.STOCK_ENTER_RECOVERY:
+                    self.reboot("recovery")
+                return
+            if not self.old:
+                self.opengp100(address, data)
+
+    def vendor(self, address, payload):
+        self.reply(self.u.vendor_message(address, 0x12, bytes(payload)))
+
+    def opengp100(self, address, data):
+        u = self.u
+        assert address != u.STOCK_ENTER_RECOVERY, "that message is a factory reset on OpenGP100"
+        sectors = len(self.image) // SECTOR
+        if address == u.READ_RECORD:
+            self.vendor(address, b"\x01" + u.encode(self.record[:8]) + self.record[8:])
+        elif address == u.ENTER_RECOVERY:
+            self.vendor(address, b"\x01")
+            self.reboot("recovery")
+        elif address == u.USER_BACKUP_BEGIN:
+            bitmap = bytearray((sectors + 6) // 7)
+            for s in range(sectors):
+                if self.image[s * SECTOR:(s + 1) * SECTOR] != b"\xff" * SECTOR:
+                    bitmap[s // 7] |= 1 << (s % 7)
+            self.vendor(address, bytes([1, 1]) + u.encode(struct.pack("<H", sectors))
+                        + u.encode(struct.pack("<I", crc32(self.image))) + bitmap)
+        elif address == u.USER_BACKUP_CHUNK:
+            start = int.from_bytes(u.decode(data), "little") * 128
+            self.vendor(address, b"\x01" + data + u.encode(self.image[start:start + 128]))
+        elif address == u.USER_RESTORE_BEGIN:
+            self.staging = bytearray(b"\xff" * len(self.image))
+            self.vendor(address, b"\x01")
+        elif address == u.USER_RESTORE_CHUNK:
+            start = int.from_bytes(u.decode(data[:4]), "little") * 128
+            self.staging[start:start + 128] = u.decode(data[4:])
+            self.vendor(address, b"\x01" + data[:4])
+        elif address == u.USER_RESTORE_APPLY:
+            self.image = self.staging
+            self.vendor(address, b"\x01")
+            self.reboot("opengp100")
+        elif address == u.USER_TRANSFER_CLOSE:
+            self.vendor(address, b"\x01")
+        else:
+            raise AssertionError(f"unexpected address {address:#x}")
+
+    def installed_mode(self):                             # an unfinished install leaves the pedal in recovery
+        installed = "stock" if 2 in self.flashed else "opengp100"
+        return installed if self.record_written else "recovery"
+
+    def recovery(self, opcode, data):
+        u = self.u
+        message = u.recovery_message
+        if opcode == 1:
+            self.reply(message(1, b"GP100\0" + bytes(12) + u.encode(b"\x5a")))
+        elif opcode == 7:
+            self.reply(message(7, u.encode(self.identity)))
+        elif opcode == 6:
+            self.announced = False
+            self.reply(message(6))
+        elif opcode == 0x0B:
+            assert data == b"\x01V210"
+            self.announced = True
+        elif opcode == 0x7f:
+            self.destination = data[0]
+            self.flashed[self.destination] = bytearray()
+            self.reply(message(0x7f, data))
+        elif opcode == 4:
+            self.packets += 1
+            if self.packets == self.drop_after_packets:
+                self.reboot("recovery")                   # the cable was pulled and plugged in again
+                return
+            self.flashed[self.destination] += u.decode(data[1:-2])
+            self.reply(u.ACK)
+        elif opcode == 2 and not self.announced:
+            self.reply(u.NAK)
+        elif opcode in (2, 5):
+            self.announced = False
+            self.record_written = False
+            self.reply(u.ACK)
+        elif opcode == 8:
+            self.record_written = True
+            self.reply(u.ACK)
+        else:
+            raise AssertionError(f"unexpected recovery opcode {opcode}")
+
+
+def connect(u, fake):
+    portable.install(u, portable._System(usb=fake.usb, rtmidi=fake.rtmidi()))
+    official_transfer.install(u)
+    return fake
+
+
+@pytest.fixture
+def package(tmp_path):
+    """An update file as this app writes it: composed from a bundled section 0 that carries the schema tag."""
+    raw = tmp_path / "raw.bin"
+    make_opengp_update(raw)
+    from gp100mods.opengp100 import finish
+    done = finish.finish(raw.read_bytes())
+    sec0 = bytearray(update_file.section0_of(done))
+    # the synthetic image needs startup vectors the updater accepts: ITCM stub redirecting to the reset handler in flash
+    struct.pack_into("<2I", sec0, 0x20, 0x20020000, 9)
+    struct.pack_into("<2I", sec0, 0x30, 0x60080000 + 0x20 + 24 | 1, 0x60083101)
+    struct.pack_into("<2I", sec0, 0x3000, 0x20020000, 0x60083101)
+    parts = valeton.Parts(done[:0x30], tuple(bytes([i]) * n for i, n in enumerate((0x4000, 0x28500, 0x78000), 2)))
+    path = tmp_path / "update.bin"
+    path.write_bytes(update_file.compose(bytes(sec0), parts))
+    return path
+
+
+def test_composed_file_keeps_the_schema_tag_the_updater_needs(u, package):
+    slot, cabinets, schema = u.load_update(package)
+    assert schema == 1 and slot[-12:-4] == update_file.SCHEMA_MAGIC
+    assert len(slot) == update_file.SEC0_SIZE and len(cabinets) == 0x28500
+
+
+def test_a_build_without_the_tag_is_refused_by_the_updater(u, package):
+    data = package.read_bytes()
+    sections = [data[o:o + s] for o, s in update_file._sections(data)[1]]
+    sections[0] = sections[0][:-12] + b"\xff" * 12
+    package.write_bytes(update_file._seal(data, sections))
+    with pytest.raises(ValueError, match="schema"):
+        u.load_update(package)
+
+
+def test_bundle_stores_the_tag_compactly(tmp_path, package):
+    from gp100mods import bundle
+    from gp100mods.opengp100 import finish
+    raw = tmp_path / "build.bin"
+    make_opengp_update(raw)
+    raw.write_bytes(finish.finish(raw.read_bytes()))
+    fw = bundle.add_firmware(raw, label="OpenGP100", version="9", directory=tmp_path / "fw", fills_spec=[])
+    stored = fw.load()
+    assert len(stored) == update_file.AREA_REL + update_file.F.HEADER_BYTES + update_file.SCHEMA_BYTES
+    assert update_file.split_schema(stored)[1][:8] == update_file.SCHEMA_MAGIC
+
+
+def test_install_from_running_opengp100(u, package, tmp_path):
+    fake = connect(u, FakePedal(u))
+    log = []
+    device = u.install(package, None, tmp_path / "state", log=log.append)
+    slot, cabinets, _ = u.load_update(package)
+    assert device.is_opengp100 and fake.mode == "opengp100"
+    assert fake.flashed[0][:len(slot)] == slot and fake.flashed[1][:len(cabinets)] == cabinets
+    assert 2 not in fake.flashed and any("record readback matched" in line for line in log)
+
+
+def test_install_from_valeton_firmware(u, package, tmp_path):
+    fake = connect(u, FakePedal(u, "stock"))
+    u.install(package, None, tmp_path / "state", log=lambda _: None)
+    assert fake.mode == "opengp100"
+    assert fake.sent[0] == ("stock", u.vendor_message(u.STOCK_ENTER_RECOVERY))
+
+
+def test_pedal_in_recovery_without_a_saved_record(u, package, tmp_path, monkeypatch):
+    """His updater stops before writing anything; the app then rebuilds the record like the official app and installs."""
+    fake = connect(u, FakePedal(u, "recovery"))
+    with pytest.raises(ValueError, match="No saved device record"):
+        u.install(package, None, tmp_path / "state", log=lambda _: None)
+    assert not fake.flashed and not any(m[3] in (2, 4, 8) for _, m in fake.sent)   # nothing written
+    monkeypatch.setattr(pedal, "_updater", u)
+    log = []
+    pedal.install(package, log.append, state=tmp_path / "state")
+    assert fake.mode == "opengp100" and pedal.REBUILT in log
+
+
+def test_saved_record_is_used_without_rebuilding(u, package, tmp_path, monkeypatch):
+    fake = connect(u, FakePedal(u))
+    monkeypatch.setattr(pedal, "_updater", u)
+    pedal.install(package, lambda _: None, state=tmp_path / "state")      # from OpenGP100: the record is read and saved
+    fake.reboot("recovery")                                               # later: the pedal is put in recovery by hand
+    log = []
+    pedal.install(package, log.append, state=tmp_path / "state")
+    assert fake.mode == "opengp100" and pedal.REBUILT not in log
+
+
+def test_transfer_restarts_after_a_disconnect(u, package, tmp_path):
+    fake = connect(u, FakePedal(u))
+    fake.drop_after_packets = 100
+    log = []
+    u.install(package, None, tmp_path / "state", log=log.append)
+    slot = u.load_update(package)[0]
+    assert fake.mode == "opengp100" and fake.flashed[0][:len(slot)] == slot
+    assert any("packet zero" in line for line in log)
+
+
+def test_data_is_sent_like_the_official_app(u, package, tmp_path):
+    fake = connect(u, FakePedal(u))
+    u.install(package, None, tmp_path / "state", log=lambda _: None)
+    slot, cabinets, _ = u.load_update(package)
+    for destination, data in ((0, slot), (1, cabinets)):               # exact data, 90-byte packets, 0xFF filler
+        sent = fake.flashed[destination]
+        assert len(sent) == -(-len(data) // 90) * 90 and sent[:len(data)] == data and set(sent[len(data):]) <= {0xFF}
+    recovery = [m for mode, m in fake.sent if mode == "recovery"]
+    packets = [m for m in recovery if m.startswith(u.recovery_message(4)[:4])]
+    assert {len(m) for m in packets} == {len(u.recovery_message(4)) + 1 + 180 + 2}
+    announce = u.recovery_message(official_transfer.ANNOUNCE, official_transfer.ANNOUNCE_DATA)
+    assert recovery.count(announce) == 2 and recovery.count(u.recovery_message(5, b"\x7b")) == 2
+    assert recovery[-1] == u.vendor_message(u.STOCK_ENTER_RECOVERY) and u.recovery_message(9) not in recovery
+
+
+@pytest.mark.parametrize("size", (update_file.SEC0_SIZE, 0x28500, 0x78000))
+def test_no_firmware_data_can_stay_unwritten(size):
+    """Recovery writes whole 4 KiB sectors. Where the last packet crosses a sector boundary, what lies beyond it may stay
+    unwritten (the updater's author saw this): for the real section sizes only filler is ever beyond such a boundary."""
+    last = (size - 1) // official_transfer.PACKET_BYTES * official_transfer.PACKET_BYTES
+    boundary = (last + official_transfer.PACKET_BYTES) // SECTOR * SECTOR
+    assert not last < boundary < size
+
+
+def test_backup_restore_and_valeton_restore(u, tmp_path, monkeypatch):
+    fake = connect(u, FakePedal(u))
+    codec = u.user_backup.codec_for(1)
+    empty = codec.decode_image(bytes(fake.image))
+    state, assets = empty
+    state["genre_names"] = [f"G{i}" for i in range(61)]
+    fake.image = bytearray(codec.encode_image(state, assets))
+    saved = bytes(fake.image)
+
+    backup = tmp_path / "pedal.ogpbackup"
+    u.backup_user_data(backup, None, lambda _: None)
+    assert backup.stat().st_size
+
+    fake.image = bytearray(b"\xff" * len(saved))
+    u.restore_user_data(backup, None, tmp_path / "state", lambda _: None)
+    assert bytes(fake.image) == saved
+    assert list((tmp_path / "state").glob("before-restore-*.ogpbackup"))
+
+    sections = (b"A" * 5000, b"C" * 0x28500, b"P" * 0x78000)
+    monkeypatch.setattr(u, "load_valeton_update", lambda path: sections)
+    u.restore_valeton_firmware(Path("official.bin"), None, tmp_path / "state", lambda _: None)
+    assert fake.mode == "stock" and fake.image == bytearray(b"\xff" * len(saved))
+    assert fake.flashed[2][:0x78000] == sections[2]
+
+
+def test_safe_write_replaces_a_file(u, tmp_path):
+    connect(u, FakePedal(u))
+    target = tmp_path / "record.bin"
+    u.write_private_file(target, b"one")
+    u.write_private_file(target, b"two", b"three")
+    assert target.read_bytes() == b"twothree" and list(tmp_path.iterdir()) == [target]
+
+
+def test_port_that_cannot_be_opened(u):
+    fake = FakePedal(u)
+    library = fake.rtmidi()
+
+    def busy(self, index):
+        raise RuntimeError("in use")
+    library.MidiIn.open_port = busy
+    portable.install(u, portable._System(usb=fake.usb, rtmidi=library))
+    with pytest.raises(OSError) as error:
+        with u.Midi(u.discover()[0]):
+            pass
+    assert error.value.errno == errno.EBUSY and "GP-100 app" in str(error.value)
+
+
+def test_two_pedals_are_refused(u, package, tmp_path):
+    fake = FakePedal(u)
+    two = lambda: fake.usb() + [portable.UsbPedal("0021", "OpenGP100", "port-2", "7")]          # noqa: E731
+    portable.install(u, portable._System(usb=two, rtmidi=fake.rtmidi()))
+    with pytest.raises(ValueError, match="connect one GP-100"):
+        u.install(package, None, tmp_path / "state", log=lambda _: None)
+    assert not fake.sent
+
+
+def test_pick_port():
+    assert portable.pick_port(["Keys 0", "OpenGP100 1"], "OpenGP100") == "OpenGP100 1"
+    assert portable.pick_port(["Valeton GP-100 0"], "OpenGP100") == "Valeton GP-100 0"        # a vendor driver's own name
+    assert portable.pick_port(["OpenGP100 0", "MIDIIN2 (OpenGP100) 1"], "OpenGP100") == "OpenGP100 0"
+    assert portable.pick_port(["Keys 0"], "OpenGP100") is None
+    assert portable.pick_port(["GP-100 A", "GP-100 B"], "OpenGP100") is None
+
+
+def test_windows_device_list():
+    values = {(r"USB\VID_84EF&PID_0021\123", portable.PRODUCT_KEY): "OpenGP100",
+              (r"USB\VID_84EF&PID_0021\123", portable.LOCATION_KEY): "Port_#0002.Hub_#0001",
+              (r"USB\VID_84EF&PID_0021\123", portable.ARRIVAL_KEY): "aabb"}
+    ids = [r"USB\VID_046D&PID_C52B\1", r"USB\VID_84EF&PID_0021&MI_03\6&1", r"USB\VID_84EF&PID_0021\123", ""]
+    found = portable.windows_pedals(ids, lambda i, k: values.get((i, k)))
+    assert found == [portable.UsbPedal("0021", "OpenGP100", "Port_#0002.Hub_#0001", "aabb")]
+
+
+def test_mac_device_list():
+    tree = {"IORegistryEntryChildren": [{"idVendor": 0x05AC, "idProduct": 1, "IORegistryEntryChildren": [
+        {"idVendor": 0x84EF, "idProduct": 0x22, "USB Product Name": "VALETON GP100 PRODUCT", "locationID": 0x01100000,
+         "sessionID": 42}]}]}
+    assert portable.mac_pedals(plistlib.dumps(tree)) == [
+        portable.UsbPedal("0022", "VALETON GP100 PRODUCT", "01100000", "42")]
+    assert portable.mac_pedals(b"") == []
+
+
+def test_old_opengp100_is_recognised_without_changing_anything(u, monkeypatch):
+    monkeypatch.setattr(pedal, "_updater", u)
+    monkeypatch.setattr(pedal, "_versions", {})
+    fake = connect(u, FakePedal(u))
+    fake.old = True
+    assert pedal.status()[0] == pedal.OTHER                           # first unanswered question: not decided yet
+    assert pedal.status()[0] == pedal.OPENGP100_OLD
+    assert pedal.status()[0] == pedal.OPENGP100_OLD
+    asked = u.vendor_message(u.READ_RECORD, 0x11)
+    assert [m for _, m in fake.sent] == [asked, asked] and fake.mode == "opengp100"
+    fake.old = False
+    fake.reboot("opengp100")                                          # updated: a new connection is asked again
+    assert pedal.status()[0] == pedal.OPENGP100
+
+
+def test_pedal_that_cannot_enter_recovery(u, monkeypatch):
+    """Its firmware refuses (the first 0.3.3 build on an unknown bootloader): it answers every recovery question with 0."""
+    monkeypatch.setattr(pedal, "_updater", u)
+    monkeypatch.setattr(pedal, "_versions", {})
+    fake = connect(u, FakePedal(u))
+    fake.opengp100 = lambda address, data: fake.vendor(address, b"\x00")
+    assert pedal.status()[0] == pedal.OPENGP100_NO_RECOVERY
+    assert pedal.status()[0] == pedal.OPENGP100_NO_RECOVERY and len(fake.sent) == 1
+
+
+def test_status_lines(u, monkeypatch):
+    monkeypatch.setattr(pedal, "_updater", u)
+    monkeypatch.setattr(pedal, "_versions", {})
+    for mode, expected in (("opengp100", pedal.OPENGP100), ("stock", pedal.STOCK), ("recovery", pedal.RECOVERY)):
+        pedal._versions.clear()
+        connect(u, FakePedal(u, mode))
+        assert pedal.status()[0] == expected

@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 typedef struct gp100_envelope_settings {
     float dry;
@@ -21,6 +22,8 @@ typedef struct gp100_envelope {
     gp100_envelope_settings_t settings;
     gp100_envelope_channel_t channel[2];
     float detector;
+    float detector_peak;
+    uint16_t detector_hold;
     bool enabled;
 } gp100_envelope_t;
 

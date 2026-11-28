@@ -11,6 +11,8 @@ dist/
 *.frmw
 *.parts
 *.pcapng
+# backups of a pedal's user data
+*.ogpbackup
 
 # The bundled OpenGP100 build (blanked of Valeton data, see docs/legal.md) IS committed.
 !src/gp100mods/data/firmware/*.sec0

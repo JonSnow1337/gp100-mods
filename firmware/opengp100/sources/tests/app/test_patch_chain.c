@@ -275,8 +275,8 @@ static void test_native_render(void)
 
     editor.position = 2u;
     editor.picker = GP100_PATCH_PICK_EFFECT;
-    editor.group = GP100_EFFECT_GROUP_CAB;
-    editor.choice = 40u;
+    assert(gp100_effect_picker_find((gp100_picker_effect_t){GP100_EFFECT_CABINET, 40u},
+                                    &editor.group, &editor.choice));
     assert(gp100_patch_editor_render(&editor, GP100_UI_MODE_CONSTRUCT, &preset, 0u,
                                      true, &canvas, &theme));
     assert(pixels[36u * 160u + 81u] == theme.chain_selection_rgb565);
@@ -312,7 +312,10 @@ static void test_effect_picker_groups(void)
             assert(gp100_effect_picker_find((gp100_picker_effect_t){family, (uint16_t)i},
                                              &group, &index));
             if (family == GP100_EFFECT_DISTORTION && (i == 17u || i == 18u)) {
-                assert(group == GP100_EFFECT_GROUP_DRIVE && index == i - 17u);
+                gp100_picker_effect_t effect;
+                assert(group == GP100_EFFECT_GROUP_DRIVE);
+                assert(gp100_effect_picker_at(group, index, &effect));
+                assert(effect.family == GP100_EFFECT_PRE_FX && effect.algorithm == i - 15u);
             }
         }
     }
@@ -334,7 +337,7 @@ static void test_picker_cross_family_replace(void)
     button(&fixture, GP100_BUTTON_PARA, GP100_BUTTON_RELEASE);
     button(&fixture, GP100_BUTTON_PARA, GP100_BUTTON_RELEASE);
     assert(fixture.runtime.ui.patch_editor.group == GP100_EFFECT_GROUP_DYNAMICS);
-    for (size_t i = 0u; i < 5u; ++i) {
+    for (size_t i = 0u; i < 3u; ++i) {
         knob(&fixture, GP100_ENCODER_PARA, true);
     }
     button(&fixture, GP100_BUTTON_PARA, GP100_BUTTON_RELEASE);
@@ -353,7 +356,7 @@ static void test_picker_cross_family_replace(void)
     assert(gp100_effect_picker_at(fixture.runtime.ui.patch_editor.group,
                                   fixture.runtime.ui.patch_editor.choice, &selected));
     assert(selected.family == GP100_EFFECT_NOISE_REDUCTION && selected.algorithm == 1u);
-    for (size_t i = 0u; i < 5u; ++i) {
+    for (size_t i = 0u; i < 3u; ++i) {
         knob(&fixture, GP100_ENCODER_PARA, false);
     }
     button(&fixture, GP100_BUTTON_PARA, GP100_BUTTON_RELEASE);
@@ -552,6 +555,8 @@ static void test_stomp_thumbnails(void)
     assert(screen.stomp_effects[0][0].algorithm == 0u &&
            screen.stomp_effects[0][1].algorithm == 5u);
     assert(gp100_play_screen_render(&canvas, &screen, &theme));
+    assert(pixels[61u * 160u + 21u] == theme.accent_rgb565);
+    assert(pixels[61u * 160u + 99u] == theme.accent_rgb565);
     assert(pixels[86u * 160u + 43u] == theme.accent_rgb565);
     assert(pixels[86u * 160u + 71u] != theme.accent_rgb565);
     assert(pixels[86u * 160u + 135u] == theme.accent_rgb565);
@@ -561,6 +566,9 @@ static void test_stomp_thumbnails(void)
     assert(gp100_play_screen_snapshot_from_records(
         &screen, logical_preset, &preset, &settings, false, false));
     assert(gp100_play_screen_render(&canvas, &screen, &theme));
+    assert(pixels[59u * 160u + 21u] == theme.track_rgb565);
+    assert(pixels[61u * 160u + 21u] == theme.middle_rgb565);
+    assert(pixels[61u * 160u + 99u] == theme.accent_rgb565);
     assert(pixels[86u * 160u + 43u] != theme.accent_rgb565);
     assert(pixels[86u * 160u + 71u] == theme.accent_rgb565);
     assert(pixels[86u * 160u + 135u] == theme.accent_rgb565);
@@ -577,9 +585,11 @@ static void test_stomp_thumbnails(void)
         &screen, logical_preset, &preset, &settings, false, false));
     assert(screen.stomp_count[0] == 8u && screen.stomp_count[1] == 8u);
     assert(gp100_play_screen_render(&canvas, &screen, &theme));
-    assert(pixels[90u * 160u + 78u] == theme.accent_rgb565);
+    assert(pixels[89u * 160u + 73u] == theme.accent_rgb565);
+    assert(pixels[89u * 160u + 151u] == theme.accent_rgb565);
+    assert(pixels[90u * 160u + 77u] == theme.accent_rgb565);
     assert(pixels[90u * 160u + 79u] == theme.track_rgb565);
-    assert(pixels[90u * 160u + 156u] == theme.accent_rgb565);
+    assert(pixels[90u * 160u + 155u] == theme.accent_rgb565);
 }
 
 static void test_limits(void)

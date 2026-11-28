@@ -135,9 +135,11 @@ def add_firmware(src, *, label, version, notes="", directory: Path | None = None
     d.mkdir(parents=True, exist_ok=True)
     sec0 = update_file.section0_of(Path(src).read_bytes())
     # Everything behind the (empty) boot-animation header is erased flash (0xFF): compose() pads it back, so do not store it.
+    # OpenGP100's schema tag at the very end is kept, directly after the header; compose() moves it back to the end.
+    body, schema = update_file.split_schema(sec0)
     keep = update_file.AREA_REL + update_file.F.HEADER_BYTES
-    if sec0[keep:].count(0xFF) == len(sec0) - keep:
-        sec0 = sec0[:keep]
+    if body[keep:].count(0xFF) == len(body) - keep:
+        sec0 = body[:keep] + schema
     fills = []
     if fills_spec is not None:
         # A build from the repository source has placeholder audio, so the recipe cannot be derived by comparison: use the stored one.

@@ -28,11 +28,13 @@ The build produces both targets in `sources/build/`. Each has its own
 | `gp100_base` | Standalone. Program `gp100_base.bin` at `0x60000000`. |
 | `gp100_stock_slot` | Keep the Valeton bootloader and factory cabinet bank. Program `gp100_stock_slot.bin` at `0x60080000`. |
 
-You can pass either target name to Make in place of `check`. Both raw images
-build from this directory with the SDK and toolchain. Set
-`STOCK_UPDATE_TEMPLATE=/path/to/GP-100_Firmware_V2.1.bin` to also wrap the stock
-slot in a Valeton USB update package. Use the matching ELF when attaching
-over SWD.
+You can pass either target name to Make in place of `check`. Each firmware
+build also produces `OpenGP100-v<version>-stock-update.bin` from the stock
+slot using the version in [VERSION](VERSION). The build uses the template
+at `../firmware/GP-100_Firmware_V2.1.bin` by default. If you copy the project
+to another workspace, pass
+`STOCK_UPDATE_TEMPLATE=/path/to/GP-100_Firmware_V2.1.bin`.
+Use the matching ELF when attaching over SWD.
 
 ```sh
 make -C sources host-check
@@ -83,13 +85,18 @@ the user region, so use a range erase for firmware updates. A slot without a
 valid native OpenGP100 preset record opens empty.
 
 Preset groups of four slots alternate between two 4 KiB sectors at
-`0x78B000–0x7BCFFF`. Global settings, including the last selected slot,
-rotate through nine sectors at `0x7E7000–0x7EFFFF`. Both stores verify the
-new data before programming a separate commit page. The previous committed
-copy stays available during the write, including during sector rollover.
-Customized output limiter controls use a versioned settings record in the
-same two-page slot. Firmware with the limiter reads both record versions.
-Firmware from before the limiter reads only the original version.
+`0x78B000–0x7BCFFF`. The 99-byte preset order table alternates between
+sectors at `0x7E5000–0x7E6FFF`. It maps displayed positions to stable preset
+slots. Global settings rotate through nine sectors at `0x7E7000–0x7EFFFF`
+and retain the last selected stable slot. Reordering leaves preset records
+in place and keeps that preset selected at its new position. These stores
+verify new data before programming a separate commit page. The previous
+committed copy stays available during the write, including sector rollover.
+The settings journal uses the same two-page slot for all record versions.
+Customized limiter controls use the second format, and customized output
+routing uses the third format. The firmware reads all three and writes the
+oldest format that can hold the current settings. An older build loads the
+newest committed record it supports.
 
 Existing OpenGP100 presets and global settings load from their old locations
 until their first committed write in the new stores. Normal runtime writes

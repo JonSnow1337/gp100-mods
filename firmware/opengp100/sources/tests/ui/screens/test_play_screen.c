@@ -14,6 +14,64 @@ static void write_u16(uint8_t *bytes, size_t offset, uint16_t value)
     bytes[offset + 1u] = (uint8_t)(value >> 8);
 }
 
+static bool test_stomp_frames(gp100_display_canvas_t *canvas,
+                              const gp100_play_screen_theme_t *theme,
+                              gp100_play_screen_snapshot_t snapshot)
+{
+    const uint16_t *frame_top = canvas->pixels + 59u * canvas->stride_pixels;
+    const uint16_t *frame_third_row = frame_top + 2u * canvas->stride_pixels;
+
+    /* The legacy fixture has a later effect enabled on the left. */
+    if (!gp100_play_screen_render(canvas, &snapshot, theme) ||
+        frame_top[12] != theme->track_rgb565 ||
+        frame_third_row[12] != theme->middle_rgb565 ||
+        frame_top[81] != theme->track_rgb565) {
+        return false;
+    }
+    snapshot.effect_enabled[GP100_EFFECT_PRE_FX] = true;
+    if (!gp100_play_screen_render(canvas, &snapshot, theme) ||
+        frame_third_row[12] != theme->accent_rgb565) {
+        return false;
+    }
+
+    snapshot.native = true;
+    snapshot.stomp_count[1] = 1u;
+    snapshot.stomp_effects[1][0] = (gp100_play_effect_t){
+        .family = GP100_EFFECT_PRE_FX, .enabled = true
+    };
+    if (!gp100_play_screen_render(canvas, &snapshot, theme) ||
+        frame_top[12] != theme->middle_rgb565 ||
+        frame_third_row[90] != theme->accent_rgb565) {
+        return false;
+    }
+
+    snapshot.stomp_count[0] = GP100_PATCH_MAX_BLOCKS;
+    for (size_t i = 0; i < snapshot.stomp_count[0]; ++i) {
+        snapshot.stomp_effects[0][i] = (gp100_play_effect_t){
+            .family = GP100_EFFECT_PRE_FX, .enabled = i % 2 == 0
+        };
+    }
+    if (!gp100_play_screen_render(canvas, &snapshot, theme) ||
+        frame_third_row[21] != theme->accent_rgb565 ||
+        frame_top[99] != theme->accent_rgb565) {
+        return false;
+    }
+
+    for (size_t i = 0; i < snapshot.stomp_count[0]; ++i) {
+        snapshot.stomp_effects[0][i].enabled = !snapshot.stomp_effects[0][i].enabled;
+    }
+    if (!gp100_play_screen_render(canvas, &snapshot, theme) ||
+        frame_top[21] != theme->track_rgb565 ||
+        frame_third_row[21] != theme->middle_rgb565 ||
+        frame_top[99] != theme->accent_rgb565) {
+        return false;
+    }
+
+    snapshot.stomp_effects[0][0].algorithm = GP100_PATCH_UNKNOWN_ALGORITHM;
+    return gp100_play_screen_render(canvas, &snapshot, theme) &&
+        frame_third_row[21] == theme->accent_rgb565;
+}
+
 static bool test_expression_icon(gp100_display_canvas_t *canvas,
                                  const gp100_play_screen_theme_t *theme,
                                  const gp100_preset_record_t *source,
@@ -204,7 +262,7 @@ int main(void)
         return 6;
     }
     snapshot.footswitch_mode = GP100_FOOTSWITCH_MODE_STOMP;
-    if (!gp100_play_screen_render(&canvas, &snapshot, &theme) ||
+    if (!test_stomp_frames(&canvas, &theme, snapshot) ||
         !test_expression_icon(&canvas, &theme, &preset, &settings)) {
         return 7;
     }

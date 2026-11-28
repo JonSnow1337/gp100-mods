@@ -1,11 +1,11 @@
 {
   "firmwares": [
     {
-      "id": "opengp100-0.3.2",
+      "id": "opengp100-0.3.3",
       "label": "OpenGP100",
-      "version": "0.3.2",
-      "file": "opengp100-0.3.2.sec0",
-      "sha256": "699d22d04630fa469855b04a1eaf2e21ff51a06b92c780f28bf4f0a90f903a21",
+      "version": "0.3.3",
+      "file": "opengp100-0.3.3.sec0",
+      "sha256": "3a9081f066a4be075bc4e33e9bd3582530bdf2dfbd95906af5439afed86b7582",
       "notes": "",
       "features": [],
       "fills": [

@@ -112,6 +112,15 @@ bool GP100_ApplicationTakeMidiResponse(
  * This does not erase flash or transfer control itself. */
 bool GP100_ApplicationTakeFactoryResetRequest(void);
 
+typedef enum
+{
+    kGP100_MaintenanceNone = 0,
+    kGP100_MaintenanceRecovery,
+    kGP100_MaintenanceEraseUserData
+} gp100_maintenance_request_t;
+
+gp100_maintenance_request_t GP100_ApplicationTakeMaintenanceRequest(bool usbResponseDrained);
+
 /* Drive the portable progress controller around a board-owned reset. The
  * begin helper also stops audio before the first destructive sector erase. */
 bool GP100_ApplicationFactoryResetBegin(size_t totalSteps);

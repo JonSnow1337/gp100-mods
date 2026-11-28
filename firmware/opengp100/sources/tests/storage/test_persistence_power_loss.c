@@ -1,5 +1,7 @@
+#include "audio/engine/audio_output.h"
 #include "storage/patch_chain.h"
 #include "storage/flash_commit.h"
+#include "storage/preset_order.h"
 #include "storage/preset_store.h"
 #include "storage/settings_store.h"
 
@@ -53,6 +55,8 @@ static bool erase_sector(void *context, uint32_t address)
     assert(address % GP100_FLASH_SECTOR_SIZE == 0u);
     assert((address >= GP100_PRESET_STORE_BASE &&
             address < GP100_PRESET_STORE_BASE + GP100_PRESET_STORE_BYTES) ||
+           (address >= GP100_PRESET_ORDER_BASE &&
+            address < GP100_PRESET_ORDER_BASE + GP100_PRESET_ORDER_BYTES) ||
            (address >= GP100_SETTINGS_STORE_BASE &&
             address < GP100_SETTINGS_STORE_BASE + GP100_SETTINGS_STORE_BYTES));
     ++flash.erase_count;
@@ -73,6 +77,8 @@ static bool program_page(void *context, uint32_t address, const uint8_t *data,
     assert(address % GP100_FLASH_PAGE_SIZE == 0u && size == GP100_FLASH_PAGE_SIZE);
     assert((address >= GP100_PRESET_STORE_BASE &&
             address < GP100_PRESET_STORE_BASE + GP100_PRESET_STORE_BYTES) ||
+           (address >= GP100_PRESET_ORDER_BASE &&
+            address < GP100_PRESET_ORDER_BASE + GP100_PRESET_ORDER_BYTES) ||
            (address >= GP100_SETTINGS_STORE_BASE &&
             address < GP100_SETTINGS_STORE_BASE + GP100_SETTINGS_STORE_BYTES));
     uint8_t *page = at(address);
@@ -313,8 +319,21 @@ static void test_settings(void)
     expect_settings(&legacy);
     *extension ^= 1u;
     expect_settings(&current);
+
+    const gp100_settings_record_t limiter_only = current;
+    assert(gp100_settings_set_i16(&current, GP100_SETTINGS_OUTPUT_LEFT, GP100_OUTPUT_CHAIN));
+    assert(gp100_settings_set_i16(&current, GP100_SETTINGS_OUTPUT_RIGHT, GP100_OUTPUT_DRUMS));
+    assert(!gp100_settings_equal(&current, &limiter_only));
+    cut_settings_save(&limiter_only, &current, 0u);
+    uint8_t *routing = at(GP100_SETTINGS_STORE_BASE + 2u * GP100_SETTINGS_STORE_SLOT_BYTES +
+                          GP100_SETTINGS_OUTPUT_LEFT);
+    *routing ^= 1u;
+    expect_settings(&limiter_only);
+    *routing ^= 1u;
+    expect_settings(&current);
+
     const size_t slots = GP100_SETTINGS_STORE_BYTES / GP100_SETTINGS_STORE_SLOT_BYTES;
-    for (size_t slot = 2u; slot < slots; ++slot) {
+    for (size_t slot = 3u; slot < slots; ++slot) {
         set_preset_selection(&current, (int16_t)(slot + 4u));
         reset_controller(0u, CUT_BEFORE);
         assert(write_settings(&current) == GP100_SETTINGS_WRITER_WRITTEN);
@@ -328,6 +347,86 @@ static void test_settings(void)
                   checkpoint + GP100_SETTINGS_STORE_BASE - GP100_USER_DATA_START +
                       GP100_FLASH_SECTOR_SIZE,
                   GP100_SETTINGS_STORE_BYTES - GP100_FLASH_SECTOR_SIZE) == 0);
+}
+
+static void expect_order(const gp100_preset_order_t *expected)
+{
+    gp100_preset_order_t actual;
+    gp100_preset_order_load(at(GP100_PRESET_ORDER_BASE), &actual);
+    assert(memcmp(actual.slots, expected->slots, sizeof(actual.slots)) == 0);
+}
+
+static void cut_order_save(const gp100_preset_order_t *previous,
+                            const gp100_preset_order_t *next, size_t erases)
+{
+    const uint8_t *region = at(GP100_PRESET_ORDER_BASE);
+    const size_t start = (size_t)(region - flash.bytes);
+    const size_t end = start + GP100_PRESET_ORDER_BYTES;
+    memcpy(checkpoint, flash.bytes, sizeof(checkpoint));
+    reset_controller(0u, CUT_BEFORE);
+    assert(gp100_preset_order_save(region, &hooks, next));
+    assert(flash.erase_count == erases && flash.operations == erases + 2u);
+    const size_t steps = flash.operations;
+
+    for (size_t step = 1u; step <= steps; ++step) {
+        for (cut_phase_t phase = CUT_BEFORE; phase <= CUT_AFTER; ++phase) {
+            from_checkpoint(step, phase);
+            assert(!gp100_preset_order_save(region, &hooks, next) && flash.power_lost);
+            ++power_cuts;
+            reset_controller(0u, CUT_BEFORE);
+            expect_order(step == steps && phase == CUT_AFTER ? next : previous);
+            assert(gp100_preset_order_save(region, &hooks, next));
+            expect_order(next);
+            assert(memcmp(flash.bytes, checkpoint, start) == 0);
+            assert(memcmp(flash.bytes + end, checkpoint + end, USER_BYTES - end) == 0);
+        }
+    }
+    from_checkpoint(erases + 1u, CORRUPT_WRITE);
+    assert(!gp100_preset_order_save(region, &hooks, next) && !flash.power_lost);
+    expect_order(previous);
+    from_checkpoint(0u, CUT_BEFORE);
+    assert(gp100_preset_order_save(region, &hooks, next));
+}
+
+static void test_preset_order(void)
+{
+    memset(flash.bytes, 0xff, sizeof(flash.bytes));
+    reset_controller(0u, CUT_BEFORE);
+    const gp100_preset_record_t moved = make_preset("Move me");
+    const gp100_preset_record_t neighbor = make_preset("Neighbor");
+    assert(save_preset(6u, &moved) && save_preset(1u, &neighbor));
+    gp100_settings_record_t settings = {0};
+    set_preset_selection(&settings, 6);
+    assert(write_settings(&settings) == GP100_SETTINGS_WRITER_WRITTEN);
+
+    gp100_preset_order_t original;
+    gp100_preset_order_load(at(GP100_PRESET_ORDER_BASE), &original);
+    for (uint16_t slot = 0u; slot < GP100_PRESETS_PER_BANK; ++slot) {
+        assert(original.slots[slot] == slot);
+    }
+    gp100_preset_order_t reordered = original;
+    assert(gp100_preset_order_move(&reordered, 6u, 1u));
+    assert(reordered.slots[0] == 0u && reordered.slots[1] == 6u &&
+           reordered.slots[2] == 1u && reordered.slots[6] == 5u && reordered.slots[7] == 7u);
+    assert(gp100_preset_order_position(&reordered, 6u) == 1u);
+    assert(gp100_preset_order_position(&reordered, 1u) == 2u);
+    cut_order_save(&original, &reordered, 0u);
+    expect_preset(reordered.slots[1], &moved);
+    expect_preset(reordered.slots[2], &neighbor);
+    expect_settings(&settings);
+
+    gp100_preset_order_t last = reordered;
+    assert(gp100_preset_order_move(&last, 1u, GP100_PRESETS_PER_BANK - 1u));
+    assert(last.slots[1] == 1u && last.slots[GP100_PRESETS_PER_BANK - 1u] == 6u);
+    cut_order_save(&reordered, &last, 0u);
+    cut_order_save(&last, &original, 1u);
+    const size_t operations = flash.operations;
+    assert(gp100_preset_order_save(at(GP100_PRESET_ORDER_BASE), &hooks, &original));
+    assert(flash.operations == operations);
+    last.slots[0] = last.slots[1];
+    assert(!gp100_preset_order_save(at(GP100_PRESET_ORDER_BASE), &hooks, &last));
+    expect_order(&original);
+    expect_settings(&settings);
 }
 
 static void test_drum_settings_checkpoint(void)
@@ -390,6 +489,7 @@ int main(int argc, char **argv)
     assert(argc == 1 || argc == 2);
     test_presets();
     test_settings();
+    test_preset_order();
     test_drum_settings_checkpoint();
     if (argc == 2) {
         test_device_backup(argv[1]);

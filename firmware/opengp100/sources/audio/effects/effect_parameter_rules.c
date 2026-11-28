@@ -2,6 +2,7 @@
 
 #include "audio/effects/dynamics/output_limiter.h"
 #include "audio/effects/dynamics/studio_comp.h"
+#include "audio/effects/pitch/octb.h"
 
 /*
  * V2.1 has 639 logical parameters but only 29 constant range/default triples.
@@ -63,7 +64,10 @@ static const parameter_range_t parameter_ranges[] = {
     {0.0f, GP100_STUDIO_COMP_MAX_ATTACK_MS, 3.0f},                          /* 35 */
     {0.0f, GP100_STUDIO_COMP_MAX_RELEASE_MS, 100.0f},                       /* 36 */
     {1.0f, GP100_STUDIO_COMP_INFINITE_RATIO, 4.0f},                         /* 37 */
-    {0.0f, GP100_STUDIO_COMP_MAX_KNEE_DB, 0.0f}                             /* 38 */
+    {0.0f, GP100_STUDIO_COMP_MAX_KNEE_DB, 0.0f},                            /* 38 */
+    {0.0f, GP100_OCTB_MAX_LEVEL, GP100_OCTB_UNITY_LEVEL},            /* 39 */
+    {0.0f, GP100_OCTB_MAX_LEVEL, 50.0f},                               /* 40 */
+    {0.0f, GP100_OCTB_MAX_LEVEL, 20.0f}                                /* 41 */
 };
 
 static const uint8_t pre_fx_rule_codes[] = {
@@ -84,7 +88,7 @@ static const uint8_t pre_fx_rule_codes[] = {
     3, 16, 17, 18, 6, 4, /* algorithm 14 */
     1, 1, 19, 1, /* algorithm 15 */
     29, 30, 31, /* Limitter */
-    14, 1, 0, 22, /* Octaver2 */
+    39, 40, 41, 22, /* OCTB */
     2, /* Balls */
     1, 1, 1, 1, 1, /* Envelope */
     32, 33, 34, 35, 36, 37, 38 /* Studio Comp */
@@ -232,7 +236,7 @@ static const uint8_t reverb_rule_codes[] = {
 
 #define ARRAY_COUNT(values) (sizeof(values) / sizeof((values)[0]))
 
-_Static_assert(ARRAY_COUNT(parameter_ranges) == 39u,
+_Static_assert(ARRAY_COUNT(parameter_ranges) == 42u,
                "parameter range dictionary must be complete");
 _Static_assert(ARRAY_COUNT(pre_fx_rule_codes) == 82u,
                "Pre FX rule table must be complete");

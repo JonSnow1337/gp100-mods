@@ -1,5 +1,7 @@
 #include "ui/screens/global_screen.h"
 
+#include "gp100_version.h"
+
 #include <string.h>
 
 static const gp100_bitmap_font_t empty_font = {
@@ -143,10 +145,43 @@ int main(void)
     }
     if (!gp100_global_screen_snapshot_from_settings(
             &snapshot, &settings, GP100_GLOBAL_IO, 0u, "2.1.0") ||
-        snapshot.page_count != 1u || snapshot.first_visible_item != 0u ||
+        snapshot.page_count != 2u || snapshot.first_visible_item != 0u ||
         strcmp(snapshot.controls[0].value, "-3dB") != 0 ||
         strcmp(snapshot.controls[1].value, "ON") != 0 ||
         strcmp(snapshot.controls[2].value, "OFF") != 0) {
+        return 3;
+    }
+    controller.view = GP100_GLOBAL_VIEW_MENU;
+    controller.menu_item = GP100_GLOBAL_IO;
+    event.code = gp100_button_event_code(GP100_BUTTON_PARA, GP100_BUTTON_RELEASE);
+    if (gp100_global_controller_handle_event(&controller, &settings, &event, &next_mode) !=
+            GP100_GLOBAL_EVENT_NAVIGATED || controller.page_index != 1u ||
+        !gp100_global_controller_snapshot(&controller, &snapshot, &settings, NULL) ||
+        strcmp(snapshot.controls[0].label, "Left Out") != 0 ||
+        strcmp(snapshot.controls[2].label, "Right Out") != 0 ||
+        strcmp(snapshot.controls[0].value, "Chain\n+ Drums") != 0 ||
+        strcmp(snapshot.controls[2].value, "Chain\n+ Drums") != 0 ||
+        snapshot.controls[1].present) {
+        return 3;
+    }
+    event.code = gp100_encoder_event_code(GP100_ENCODER_QUICK_1, true, 1u);
+    if (gp100_global_controller_handle_event(&controller, &settings, &event, &next_mode) !=
+        GP100_GLOBAL_EVENT_SETTINGS_CHANGED) {
+        return 3;
+    }
+    event.code = gp100_encoder_event_code(GP100_ENCODER_QUICK_3, true, 1u);
+    if (gp100_global_controller_handle_event(&controller, &settings, &event, &next_mode) !=
+            GP100_GLOBAL_EVENT_SETTINGS_CHANGED ||
+        gp100_global_controller_handle_event(&controller, &settings, &event, &next_mode) !=
+            GP100_GLOBAL_EVENT_SETTINGS_CHANGED ||
+        !gp100_global_controller_snapshot(&controller, &snapshot, &settings, NULL) ||
+        strcmp(snapshot.controls[0].value, "Chain") != 0 ||
+        strcmp(snapshot.controls[2].value, "Drums") != 0) {
+        return 3;
+    }
+    event.code = gp100_button_event_code(GP100_BUTTON_PARA, GP100_BUTTON_RELEASE);
+    if (gp100_global_controller_handle_event(&controller, &settings, &event, &next_mode) !=
+            GP100_GLOBAL_EVENT_NAVIGATED || controller.page_index != 0u) {
         return 3;
     }
     controller.view = GP100_GLOBAL_VIEW_MENU;
@@ -234,6 +269,9 @@ int main(void)
             &snapshot, &settings, GP100_GLOBAL_ABOUT, 0u, "2.1.0") ||
         snapshot.first_visible_item != GP100_GLOBAL_MENU_ITEMS - GP100_GLOBAL_VISIBLE_ITEMS ||
         strcmp(snapshot.detail, "2.1.0") != 0 ||
+        !gp100_global_screen_snapshot_from_settings(
+            &snapshot, &settings, GP100_GLOBAL_ABOUT, 0u, NULL) ||
+        strcmp(snapshot.detail, GP100_FIRMWARE_VERSION) != 0 ||
         gp100_global_menu_item_name(
             (gp100_global_menu_item_t)GP100_GLOBAL_MENU_ITEMS) !=
             NULL) {

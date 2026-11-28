@@ -40,10 +40,15 @@ bool GP100_FlashStorageInitialize(gp100_flash_update_hooks_t *hooks);
  * user-mutable data. This helper is public for diagnostics and policy tests. */
 bool GP100_FlashStorageAddressAllowed(uint32_t address, size_t size);
 
-/* Execute the exact recovered 167-sector V2.1.0 reset sequence one sector at
- * a time. Reset-only sectors are not added to the ordinary write allowlist. */
+/* The front-panel reset uses the recovered 167-sector sequence.
+ * A full user reset also clears user amp blobs and expression calibration. */
 bool GP100_FlashStorageFactoryResetAddress(size_t step, uint32_t *address);
-bool GP100_FlashStorageFactoryResetBegin(void);
+const uint8_t *GP100_FlashStorageUserSector(size_t index);
+bool GP100_FlashStorageRestoreUserSector(size_t index, const uint8_t *data);
+bool GP100_FlashStorageFactoryResetBegin(bool fullUserReset);
+/* Erase Valeton's device record so that the bootloader starts recovery at the next reset (its own firmware does the
+ * same). Only for entering recovery; the updater has saved the record first and writes it back. */
+bool GP100_FlashStorageEraseDeviceRecord(void);
 gp100_flash_factory_reset_result_t GP100_FlashStorageFactoryResetService(
     size_t *completedSteps);
 

@@ -1,15 +1,48 @@
 # Build the Windows version of GP-100 Firmware Builder. Run in PowerShell, from the repository root.
-# Needs: Python 3.10+ for Windows (python.org), and the bundled firmware in src\gp100mods\data\firmware\ (see README).
+# Needs: Python 3.10, 3.11 or 3.12 for Windows (python.org; python-rtmidi has no ready-made package for newer ones),
+# and the bundled firmware in src\gp100mods\data\firmware\ (see README).
 # NOTE: written without being able to run it on Windows - if a step fails, the commands are plain pip / PyInstaller calls.
 $ErrorActionPreference = "Stop"
-python -m venv .venv-win
-.\.venv-win\Scripts\python -m pip install --upgrade pip
-.\.venv-win\Scripts\pip install -e ".[app,dev]"
-.\.venv-win\Scripts\pip install pyinstaller
+$supported = "3.10", "3.11", "3.12"
+$ask = "import sys; print('%d.%d' % sys.version_info[:2])"
+
+# Reuse an existing environment, with what is already installed in it, if its Python is suitable. Nothing is deleted.
+$venv = $null
+foreach ($name in ".venv-win", ".venv") {
+    if (Test-Path "$name\Scripts\python.exe") {
+        $version = & ".\$name\Scripts\python.exe" -c $ask
+        if ($version -in $supported) { $venv = $name; break }
+        Write-Host "$name uses Python $version, which is not supported; leaving it as it is."
+    }
+}
+if (-not $venv) {
+    if (Test-Path .venv-win) { throw ".venv-win exists but cannot be used: rename it and run this again." }
+    # The newest suitable Python the "py" launcher knows, else "python".
+    $exe = "python"
+    $pyArgs = @()
+    if (Get-Command py -ErrorAction SilentlyContinue) {
+        $installed = (py -0p) -join "`n"
+        foreach ($v in "3.12", "3.11", "3.10") {
+            if ($installed -match [regex]::Escape($v)) { $exe = "py"; $pyArgs = @("-$v"); break }
+        }
+    }
+    $version = & $exe @pyArgs -c $ask
+    if ($version -notin $supported) { throw "Python $version found: install Python 3.12 from python.org and run this again." }
+    & $exe @pyArgs -m venv .venv-win
+    $venv = ".venv-win"
+}
+Write-Host "Using $venv (Python $version)"
+$py = ".\$venv\Scripts\python.exe"
+& $py -m pip install --upgrade pip
+& $py -m pip install -e ".[app,dev]"
+& $py -m pip install pyinstaller
 $env:QT_QPA_PLATFORM = "offscreen"
-.\.venv-win\Scripts\python -m pytest -q
-.\.venv-win\Scripts\pyinstaller --noconfirm --windowed --name GP100FirmwareBuilder `
-    --collect-all imageio_ffmpeg --add-data "src\gp100mods\data;gp100mods\data" --paths src packaging\entry.py
+& $py -m pytest -q
+& $py -m PyInstaller --noconfirm --windowed --name GP100FirmwareBuilder `
+    --collect-all imageio_ffmpeg --add-data "src\gp100mods\data;gp100mods\data" --paths src `
+    --paths firmware\opengp100\sources\tools --hidden-import stock_usb_update --exclude-module tkinter `
+    --add-data "firmware\opengp100\sources\tools\*.py;opengp100\tools" `
+    --add-data "firmware\opengp100\sources\storage\flash_layout.h;opengp100\storage" packaging\entry.py
 $env:GP100_REQUIRE_FIRMWARE = "1"
 .\dist\GP100FirmwareBuilder\GP100FirmwareBuilder.exe --selftest
 Write-Host "`nDone: dist\GP100FirmwareBuilder\GP100FirmwareBuilder.exe (zip the whole dist\GP100FirmwareBuilder folder to share it)"

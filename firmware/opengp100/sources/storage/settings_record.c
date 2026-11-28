@@ -1,6 +1,7 @@
 #include "settings_record.h"
 
 #include "audio/effects/dynamics/output_limiter.h"
+#include "audio/engine/audio_output.h"
 #include "preset_record.h"
 #include "rhythm/rhythm_engine.h"
 
@@ -95,6 +96,8 @@ static bool field_is_known(gp100_settings_field_t field)
     case GP100_SETTINGS_LIMITER_THRESHOLD_DB:
     case GP100_SETTINGS_LIMITER_CEILING_DB:
     case GP100_SETTINGS_LIMITER_RELEASE_DB_PER_SEC:
+    case GP100_SETTINGS_OUTPUT_LEFT:
+    case GP100_SETTINGS_OUTPUT_RIGHT:
         return true;
     default:
         return false;
@@ -441,6 +444,12 @@ uint32_t gp100_settings_normalize(
         record->bytes, GP100_SETTINGS_NO_CAB_LEFT);
     changed |= repair_u16_boolean(
         record->bytes, GP100_SETTINGS_NO_CAB_RIGHT);
+    changed |= repair_i16_range(record->bytes, GP100_SETTINGS_OUTPUT_LEFT,
+                                GP100_OUTPUT_CHAIN_AND_DRUMS, GP100_OUTPUT_DRUMS,
+                                GP100_OUTPUT_CHAIN_AND_DRUMS);
+    changed |= repair_i16_range(record->bytes, GP100_SETTINGS_OUTPUT_RIGHT,
+                                GP100_OUTPUT_CHAIN_AND_DRUMS, GP100_OUTPUT_DRUMS,
+                                GP100_OUTPUT_CHAIN_AND_DRUMS);
     if (changed) {
         repairs |= GP100_SETTINGS_REPAIR_OUTPUT;
     }

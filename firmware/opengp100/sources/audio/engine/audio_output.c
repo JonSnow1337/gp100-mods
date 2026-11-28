@@ -9,6 +9,28 @@
 #define GP100_AUDIO_INPUT_MAX_GAIN 10.0f
 #define GP100_AUDIO_INPUT_GAIN_STEP 0.01f
 
+void gp100_audio_mix_output(
+    float *interleaved_stereo, const int32_t *drums, size_t frame_count,
+    float drum_scale, gp100_output_source_t left, gp100_output_source_t right)
+{
+    const bool chain_left = left != GP100_OUTPUT_DRUMS;
+    const bool chain_right = right != GP100_OUTPUT_DRUMS;
+    const bool drums_left = left != GP100_OUTPUT_CHAIN;
+    const bool drums_right = right != GP100_OUTPUT_CHAIN;
+
+    if (chain_left && chain_right && (drums == NULL || (!drums_left && !drums_right))) {
+        return;
+    }
+    for (size_t frame = 0u; frame < frame_count; ++frame) {
+        const size_t sample = frame * 2u;
+        const float drum = drums != NULL ? (float)drums[frame] * drum_scale : 0.0f;
+        const float left_chain = chain_left ? interleaved_stereo[sample] : 0.0f;
+        const float right_chain = chain_right ? interleaved_stereo[sample + 1u] : 0.0f;
+        interleaved_stereo[sample] = drums_left ? left_chain + drum : left_chain;
+        interleaved_stereo[sample + 1u] = drums_right ? right_chain + drum : right_chain;
+    }
+}
+
 void gp100_audio_output_level_reset(
     gp100_audio_output_level_t *level)
 {

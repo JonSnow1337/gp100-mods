@@ -63,6 +63,39 @@ static void test_filter_sweep(void)
     assert(fabsf(low_sensitivity - raised_floor) < 0.05f);
 }
 
+static void test_low_note_tracking(float frequency)
+{
+    const float controls[5] = {50.0f, 50.0f, 0.0f, 50.0f, 99.0f};
+    const float phase_step = (2.0f * 3.14159265f / 44100.0f) * frequency;
+    gp100_envelope_t effect;
+    gp100_envelope_reset(&effect, controls);
+    float low = 1.0f;
+    float high = 0.0f;
+    for (size_t block = 0; block < 512u; ++block) {
+        float audio[128];
+        for (size_t frame = 0; frame < 64u; ++frame) {
+            audio[2u * frame] = 0.0f;
+            audio[2u * frame + 1u] = 0.05f * sinf(phase_step * (float)(64u * block + frame));
+        }
+        gp100_envelope_process(&effect, controls, audio, 64u, true);
+        if (block >= 400u) {
+            low = fminf(low, effect.detector);
+            high = fmaxf(high, effect.detector);
+        }
+    }
+    assert(low > 0.0495f && high < 0.0501f && high - low < 0.00025f);
+
+    /* The reservoir should let go after the note ends. */
+    for (size_t block = 0; block < 128u; ++block) {
+        float silence[128] = {0};
+        gp100_envelope_process(&effect, controls, silence, 64u, true);
+        if (block == 34u) {
+            assert(effect.detector > 0.017f && effect.detector < 0.032f);
+        }
+    }
+    assert(effect.detector < 0.002f);
+}
+
 static void test_mix_and_bypass(void)
 {
     float controls[5] = {99.0f, 0.0f, 50.0f, 50.0f, 50.0f};
@@ -82,7 +115,8 @@ static void test_mix_and_bypass(void)
     memcpy(audio, stereo, sizeof(audio));
     gp100_envelope_process(&effect, controls, audio, 2u, false);
     assert(memcmp(audio, stereo, sizeof(audio)) == 0);
-    assert(effect.detector == 0.0f && !effect.enabled);
+    assert(effect.detector == 0.0f && effect.detector_peak == 0.0f &&
+           effect.detector_hold == 0u && !effect.enabled);
 }
 
 static void test_catalog_entry(void)
@@ -104,6 +138,8 @@ static void test_catalog_entry(void)
 int main(void)
 {
     test_filter_sweep();
+    test_low_note_tracking(30.87f);
+    test_low_note_tracking(41.20f);
     test_mix_and_bypass();
     test_catalog_entry();
     return 0;

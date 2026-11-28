@@ -299,6 +299,7 @@ bool gp100_ui_runtime_handle_event(
         break;
     }
     case GP100_UI_MODE_GLOBAL: {
+        const gp100_global_view_t previous_view = runtime->global.view;
         gp100_global_event_result_t result =
             gp100_global_controller_handle_expression_event(
                 &runtime->global, preset, event);
@@ -309,6 +310,11 @@ bool gp100_ui_runtime_handle_event(
         }
 
         if (result == GP100_GLOBAL_EVENT_INVALID) return false;
+        if (previous_view != GP100_GLOBAL_VIEW_PRESET_REORDER &&
+            runtime->global.view == GP100_GLOBAL_VIEW_PRESET_REORDER &&
+            runtime->logical_preset < GP100_PRESETS_PER_BANK) {
+            runtime->global.reorder.cursor = runtime->logical_preset;
+        }
         if (result == GP100_GLOBAL_EVENT_SETTINGS_CHANGED)
             next_updates |= GP100_UI_UPDATE_SETTINGS;
         if (result == GP100_GLOBAL_EVENT_PRESET_CHANGED)
@@ -321,6 +327,8 @@ bool gp100_ui_runtime_handle_event(
             next_updates |= GP100_UI_UPDATE_FACTORY_RESET;
         if (result == GP100_GLOBAL_EVENT_CALIBRATION_COMMIT)
             next_updates |= GP100_UI_UPDATE_CALIBRATION_COMMIT;
+        if (result == GP100_GLOBAL_EVENT_PRESET_ORDER_COMMIT)
+            next_updates |= GP100_UI_UPDATE_PRESET_ORDER_COMMIT;
         if (runtime->global.guide_return_pending) {
             /* The guide was opened by holding GLOBAL: EXIT goes back to that screen. */
             next_mode = runtime->global.guide_return;

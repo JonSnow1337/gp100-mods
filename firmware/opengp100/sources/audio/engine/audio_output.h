@@ -26,6 +26,17 @@ typedef struct gp100_audio_volume_pedal {
 
 typedef gp100_audio_volume_pedal_t gp100_audio_master_level_t;
 
+typedef enum gp100_output_source {
+    GP100_OUTPUT_CHAIN_AND_DRUMS = 0,
+    GP100_OUTPUT_CHAIN,
+    GP100_OUTPUT_DRUMS
+} gp100_output_source_t;
+
+/* Route the stereo chain and optional mono drums to the two output channels. */
+void gp100_audio_mix_output(
+    float *interleaved_stereo, const int32_t *drums, size_t frame_count,
+    float drum_scale, gp100_output_source_t left, gp100_output_source_t right);
+
 void gp100_audio_output_level_reset(
     gp100_audio_output_level_t *level);
 

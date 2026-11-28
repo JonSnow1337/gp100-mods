@@ -1,0 +1,155 @@
+"""Talk to a pedal over USB with the updater that comes with OpenGP100.
+
+The updater is firmware/opengp100/sources/tools/stock_usb_update.py by Aleksey Khristolyubov. Its safety checks, device
+record handling, backups and reconnecting are used unchanged, with two replacements:
+
+* the firmware data is sent to recovery the way the official GP-100 app does it (official_transfer.py), on every system;
+* it finds the pedal and moves MIDI bytes the Linux way, so on Windows and macOS those parts are replaced (portable.py).
+
+`python -m gp100mods pedal --help` is his command line, on all three systems.
+"""
+from __future__ import annotations
+
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+_updater = None
+# his modules the updater imports, dependencies first
+MODULES = ("compose_factory_assets", "pack_stock_update", "user_data_v1", "user_backup", "stock_usb_update")
+
+
+def _load_packaged(root: Path):
+    """In the packaged app the tools are data files laid out like sources/, because one of them reads a firmware header
+    relative to its own location. (PyInstaller also analyses them, so what they import is packaged.)"""
+    for name in MODULES:
+        spec = importlib.util.spec_from_file_location(name, root / "tools" / f"{name}.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+
+
+def updater():
+    """The updater module, ready for this operating system."""
+    global _updater
+    if _updater is None:
+        if getattr(sys, "frozen", False):
+            _load_packaged(Path(sys._MEIPASS) / "opengp100")
+        else:
+            from ..opengp100.build import default_sources
+            tools = default_sources() / "tools"
+            if not (tools / "stock_usb_update.py").is_file():
+                raise RuntimeError(f"The pedal updater was not found in {tools}. Run the app from the repository.")
+            if str(tools) not in sys.path:
+                sys.path.append(str(tools))
+        import stock_usb_update
+        if sys.platform in ("win32", "darwin"):
+            from . import portable
+            portable.install(stock_usb_update)
+        from . import official_transfer
+        official_transfer.install(stock_usb_update)
+        _updater = stock_usb_update
+    return _updater
+
+
+def state_dir() -> Path:
+    """Where the updater keeps device records and automatic backups: the same folder its own command line uses."""
+    return Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state") / "opengp100"
+
+
+# what is connected right now: (state, one line for the user)
+NONE, OPENGP100, OPENGP100_OLD, STOCK, RECOVERY, OTHER = "none", "opengp100", "opengp100-old", "stock", "recovery", "other"
+OPENGP100_NO_RECOVERY = "opengp100-no-recovery"    # 0.3.3+, but it cannot hand out its record or enter recovery by itself
+
+_versions = {}                 # (port, connection) -> a state, or the number of unanswered questions
+
+
+def _opengp100_state(u, device):
+    """What this OpenGP100 can do over USB, as one of the states above. None = not known yet.
+
+    Asks for the device record, which only reads. Versions before 0.3.3 ignore the question (two unanswered ones mean old).
+    A refusal means this firmware cannot enter recovery on this pedal: the first 0.3.3 build only knew one version of the
+    bootloader. Newer builds refuse only if the device record is unreadable."""
+    key = (device.port, device.number)
+    known = _versions.get(key, 0)
+    if isinstance(known, str):
+        return known
+    try:
+        with u.Midi(device) as midi:
+            reply = u.vendor_reply(midi, u.READ_RECORD, 0x11, timeout=0.5)
+    except TimeoutError:
+        _versions[key] = known + 1
+        if known + 1 < 2:
+            return None
+        _versions[key] = OPENGP100_OLD
+        return OPENGP100_OLD
+    except OSError:                              # the MIDI port is busy or just disappeared: ask again later
+        return None
+    _versions[key] = OPENGP100 if reply[:1] == b"\x01" else OPENGP100_NO_RECOVERY
+    return _versions[key]
+
+
+def status() -> tuple:
+    u = updater()
+    devices = u.discover()
+    if not devices:
+        if sys.platform in ("win32", "darwin"):
+            from . import portable
+            if portable.pedals_without_midi():
+                return OTHER, ("A GP-100 is connected by USB, but its MIDI port was not found. Close the GP-100 app and other "
+                               "MIDI software, then reconnect the pedal.")
+        return NONE, "No pedal found. Connect the powered GP-100 by USB."
+    if len(devices) > 1:
+        return OTHER, "More than one GP-100 is connected. Leave only one plugged in."
+    d = devices[0]
+    if d.is_recovery:
+        return RECOVERY, "Pedal in recovery mode."
+    if d.is_opengp100:
+        state = _opengp100_state(u, d)
+        if state is None:
+            return OTHER, ("Pedal running OpenGP100, checking its version… If this stays, close the GP-100 app and other MIDI "
+                           "software.")
+        return state, {OPENGP100: "Pedal running OpenGP100.",
+                       OPENGP100_OLD: "Pedal running OpenGP100 0.3.2 or older.",
+                       OPENGP100_NO_RECOVERY: "Pedal running OpenGP100. It cannot enter recovery by itself."}[state]
+    if d.is_stock:
+        return STOCK, "Pedal running Valeton's firmware."
+    return OTHER, f"Unknown product on the pedal's USB port: {d.product!r}"
+
+
+NO_RECORD = "No saved device record"           # his updater's error when it has no device record to write back
+REBUILT = ("This computer has no copy of this pedal's device record, so it was rebuilt from the pedal's memory chip ID, "
+           "the same way the official GP-100 app does.")
+
+
+def install(path, log, erase=False, state=None):
+    """Install an OpenGP100 update file on the connected pedal.
+
+    Valeton's bootloader only starts the main firmware if the device record (136 bytes at the end of the flash, made from the
+    memory chip's ID) is valid. An update erases it and writes it back. His updater writes back the record it read from the
+    pedal or saved on this computer. Without either (a pedal already in recovery mode, never updated from this computer) it
+    stops before writing anything, and the record is rebuilt instead, as the official GP-100 app does on every update."""
+    u = updater()
+    state = state_dir() if state is None else state
+    try:
+        device = u.install(path, None, state, log=log)
+    except ValueError as error:
+        if NO_RECORD not in str(error):
+            raise
+        log(REBUILT)
+        device = u.install(path, None, state, stock_recovery=True, log=log)
+    if erase:
+        u.erase_user_data(device, log)
+    return device
+
+
+def main(argv=None):
+    """The updater's own command line."""
+    u = updater()
+    old = sys.argv
+    sys.argv = ["gp100-mods pedal", *(sys.argv[1:] if argv is None else argv)]
+    try:
+        u.main()
+    finally:
+        sys.argv = old

@@ -1,0 +1,6 @@
+#ifndef GP100_VERSION_H
+#define GP100_VERSION_H
+
+#define GP100_FIRMWARE_VERSION "@PROJECT_VERSION@"
+
+#endif

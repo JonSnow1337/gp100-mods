@@ -5,6 +5,7 @@
 #include "expression_settings.h"
 #include "factory_reset_screen.h"
 #include "language_screen.h"
+#include "preset_reorder_screen.h"
 #include "storage/settings_record.h"
 #include "ui/ui_geometry.h"
 #include "ui/ui_model.h"
@@ -18,7 +19,7 @@
 extern "C" {
 #endif
 
-#define GP100_GLOBAL_MENU_ITEMS 12u
+#define GP100_GLOBAL_MENU_ITEMS 13u
 #define GP100_GLOBAL_VISIBLE_ITEMS 3u
 #define GP100_GLOBAL_CONTROL_SLOTS 3u
 
@@ -31,6 +32,7 @@ typedef enum gp100_global_menu_item {
     GP100_GLOBAL_EQ,
     GP100_GLOBAL_OUTPUT_LIMITER,
     GP100_GLOBAL_LANGUAGE,
+    GP100_GLOBAL_PRESETS,
     GP100_GLOBAL_FACTORY_RESET,
     GP100_GLOBAL_EDITING,
     GP100_GLOBAL_GUIDE,
@@ -43,7 +45,8 @@ typedef enum gp100_global_view {
     GP100_GLOBAL_VIEW_LANGUAGE,
     GP100_GLOBAL_VIEW_FACTORY_RESET,
     GP100_GLOBAL_VIEW_EXPRESSION_CALIBRATION,
-    GP100_GLOBAL_VIEW_GUIDE
+    GP100_GLOBAL_VIEW_GUIDE,
+    GP100_GLOBAL_VIEW_PRESET_REORDER
 } gp100_global_view_t;
 
 typedef enum gp100_global_navigation_result {
@@ -62,7 +65,8 @@ typedef enum gp100_global_event_result {
     GP100_GLOBAL_EVENT_DRUM_TOGGLE_REQUESTED,
     GP100_GLOBAL_EVENT_FACTORY_RESET_REQUESTED,
     GP100_GLOBAL_EVENT_CALIBRATION_COMMIT,
-    GP100_GLOBAL_EVENT_MODE_CHANGED
+    GP100_GLOBAL_EVENT_MODE_CHANGED,
+    GP100_GLOBAL_EVENT_PRESET_ORDER_COMMIT
 } gp100_global_event_result_t;
 
 typedef struct gp100_global_controller {
@@ -78,6 +82,7 @@ typedef struct gp100_global_controller {
     size_t guide_page;
     gp100_ui_mode_t guide_return;      /* mode to go back to when the guide was opened by holding GLOBAL (0 = none) */
     bool guide_return_pending;         /* set by EXIT in that case; the UI runtime performs the mode change */
+    gp100_preset_reorder_t reorder;
 } gp100_global_controller_t;
 
 typedef struct gp100_global_control {
@@ -187,7 +192,7 @@ gp100_global_controller_handle_expression_event(
 
 /*
  * Compose the top-level V2.1 GLOBAL view from its journal record. page_index
- * is zero-based: USB Audio has two pages and Global EQ has five.
+ * is zero-based: I/O and USB Audio have two pages and Global EQ has five.
  */
 bool gp100_global_screen_snapshot_from_settings(
     gp100_global_screen_snapshot_t *snapshot,
