@@ -8,6 +8,7 @@
 #include "vendor_sysex_effect.h"
 #include "vendor_sysex_genre.h"
 #include "vendor_sysex_global.h"
+#include "vendor_sysex_og_edit.h"
 #include "vendor_sysex_performance.h"
 #include "vendor_sysex_preset.h"
 #include "vendor_sysex_settings.h"
@@ -191,6 +192,42 @@ static gp100_sysex_live_status_t prepare_preset_download(
     return GP100_SYSEX_LIVE_RESPONSE;
 }
 
+static bool recall_stored_preset(
+    gp100_firmware_runtime_t *next,
+    const gp100_sysex_live_hooks_t *hooks,
+    uint16_t logical_preset,
+    gp100_sysex_live_result_t *result)
+{
+    gp100_preset_recall_result_t recall;
+    gp100_volume_pedal_position_t volume_position;
+
+    if (!gp100_preset_runtime_load_and_recall(
+            logical_preset, hooks->load_preset,
+            hooks->context, &next->catalog, &next->settings, &next->preset,
+            &next->ui, &next->chain, &next->effects, &next->output,
+            &recall) ||
+        !gp100_looper_set_tempo(
+            &next->looper, next->looper.sample_rate_hz,
+            gp100_preset_tempo_bpm(&next->preset)) ||
+        !gp100_preset_volume_pedal_position(
+            &next->preset, &volume_position) ||
+        !gp100_firmware_runtime_set_volume_pedal(
+            next, (float)next->volume_pedal_percent,
+            volume_position) ||
+        !gp100_settings_set_i16(
+            &next->settings, GP100_SETTINGS_CURRENT_PRESET,
+            (int16_t)logical_preset)) {
+        return false;
+    }
+    next->preset_modified = false;
+    next->settings_dirty = true;
+    result->preset_changed = true;
+    result->preset_loaded = true;
+    result->settings_changed = true;
+    result->audio_changed = true;
+    return true;
+}
+
 static gp100_sysex_live_status_t handle_read(
     const gp100_sysex_view_t *request,
     gp100_sysex_domain_t domain,
@@ -330,6 +367,54 @@ static gp100_sysex_live_status_t handle_read(
             : (domain_result == GP100_SYSEX_DATA_INVALID
                 ? GP100_SYSEX_LIVE_INVALID
                 : GP100_SYSEX_LIVE_UNHANDLED);
+    }
+    case GP100_SYSEX_DOMAIN_OG_EDIT: {
+        gp100_og_edit_effect_t effect;
+        char names[GP100_OG_EDIT_NAMES_MAX][GP100_OG_EDIT_NAME_BYTES];
+        uint8_t raw[2];
+        size_t raw_length;
+
+        if (request->address == GP100_OG_EDIT_READ_NAMES) {
+            gp100_preset_loader_t loader = NULL;
+            if (hooks != NULL) {
+                loader = hooks->load_stored_preset != NULL
+                    ? hooks->load_stored_preset : hooks->load_preset;
+            }
+            if (loader == NULL ||
+                !gp100_sysex_nibble_decode(
+                    request->payload, request->payload_length, raw,
+                    sizeof(raw), &raw_length) ||
+                raw_length != 2u || raw[1] > GP100_OG_EDIT_NAMES_MAX ||
+                raw[0] + raw[1] > GP100_PRESETS_PER_BANK) {
+                return GP100_SYSEX_LIVE_INVALID;
+            }
+            memset(names, 0, sizeof(names));
+            for (uint8_t i = 0u; i < raw[1]; ++i) {
+                gp100_preset_record_t stored;
+                char name[GP100_PRESET_NAME_SIZE + 1u];
+                if (raw[0] + i == runtime->ui.logical_preset) {
+                    stored = runtime->preset;
+                } else if (!loader(hooks->context, (uint16_t)(raw[0] + i), &stored)) {
+                    continue;
+                }
+                gp100_preset_name(&stored, name);
+                memcpy(names[i], name, GP100_OG_EDIT_NAME_BYTES);
+            }
+            return gp100_og_edit_build_names(
+                       request->address, raw[0], raw[1],
+                       (const char (*)[GP100_OG_EDIT_NAME_BYTES])names,
+                       response, response_capacity, response_length)
+                ? GP100_SYSEX_LIVE_RESPONSE : GP100_SYSEX_LIVE_INVALID;
+        }
+        {
+            gp100_preset_record_t copy = runtime->preset;
+            return gp100_og_edit_handle(
+                       request, &copy, runtime->ui.logical_preset,
+                       runtime->preset_modified, &effect, response,
+                       response_capacity, response_length) ==
+                    GP100_OG_EDIT_RESPONSE
+                ? GP100_SYSEX_LIVE_RESPONSE : GP100_SYSEX_LIVE_UNHANDLED;
+        }
     }
     case GP100_SYSEX_DOMAIN_SETTINGS:
         domain_result = gp100_sysex_settings_build_snapshot(
@@ -652,6 +737,50 @@ static gp100_sysex_live_status_t handle_write(
             return GP100_SYSEX_LIVE_INVALID;
     }
 
+    if (domain == GP100_SYSEX_DOMAIN_OG_EDIT) {
+        gp100_og_edit_effect_t effect;
+
+        if (gp100_og_edit_handle(
+                request, &next.preset, runtime->ui.logical_preset,
+                runtime->preset_modified, &effect, response,
+                response_capacity, response_length) !=
+            GP100_OG_EDIT_RESPONSE)
+            return GP100_SYSEX_LIVE_UNHANDLED;
+        if (effect.recall_requested) {
+            if (hooks == NULL || hooks->load_preset == NULL ||
+                !recall_stored_preset(
+                    &next, hooks, effect.recall_position, result)) {
+                *response_length = 0u;
+                (void)gp100_og_edit_build_status(
+                    request->address, GP100_OG_EDIT_REJECTED,
+                    response, response_capacity, response_length);
+                memset(result, 0, sizeof(*result));
+                result->domain = domain;
+                return GP100_SYSEX_LIVE_RESPONSE;
+            }
+            *runtime = next;
+            return GP100_SYSEX_LIVE_RESPONSE;
+        }
+        if (effect.save_requested) {
+            result->save_user_preset_requested = true;
+            result->save_user_preset_index = runtime->ui.logical_preset;
+            return GP100_SYSEX_LIVE_RESPONSE;
+        }
+        if (effect.preset_changed) {
+            if (!rebuild_preset_consumers(&next, result)) {
+                memset(result, 0, sizeof(*result));
+                result->domain = domain;
+                *response_length = 0u;
+                (void)gp100_og_edit_build_status(
+                    request->address, GP100_OG_EDIT_REJECTED,
+                    response, response_capacity, response_length);
+                return GP100_SYSEX_LIVE_RESPONSE;
+            }
+            *runtime = next;
+        }
+        return GP100_SYSEX_LIVE_RESPONSE;
+    }
+
     if (domain == GP100_SYSEX_DOMAIN_CONTROL) {
         gp100_sysex_control_action_t action;
         gp100_sysex_control_result_t status =
@@ -696,33 +825,11 @@ static gp100_sysex_live_status_t handle_write(
             return GP100_SYSEX_LIVE_ACTION;
         }
         if (action.kind == GP100_SYSEX_SYSTEM_RECALL_PRESET) {
-            gp100_preset_recall_result_t recall;
-            gp100_volume_pedal_position_t volume_position;
             if (hooks == NULL || hooks->load_preset == NULL)
                 return GP100_SYSEX_LIVE_UNHANDLED;
-            if (!gp100_preset_runtime_load_and_recall(
-                    action.logical_preset, hooks->load_preset,
-                    hooks->context, &next.catalog, &next.settings, &next.preset,
-                    &next.ui, &next.chain, &next.effects, &next.output,
-                    &recall) ||
-                !gp100_looper_set_tempo(
-                    &next.looper, next.looper.sample_rate_hz,
-                    gp100_preset_tempo_bpm(&next.preset)) ||
-                !gp100_preset_volume_pedal_position(
-                    &next.preset, &volume_position) ||
-                !gp100_firmware_runtime_set_volume_pedal(
-                    &next, (float)next.volume_pedal_percent,
-                    volume_position) ||
-                !gp100_settings_set_i16(
-                    &next.settings, GP100_SETTINGS_CURRENT_PRESET,
-                    (int16_t)action.logical_preset))
+            if (!recall_stored_preset(
+                    &next, hooks, action.logical_preset, result))
                 return GP100_SYSEX_LIVE_INVALID;
-            next.preset_modified = false;
-            next.settings_dirty = true;
-            result->preset_changed = true;
-            result->preset_loaded = true;
-            result->settings_changed = true;
-            result->audio_changed = true;
             *runtime = next;
             return GP100_SYSEX_LIVE_APPLIED;
         }

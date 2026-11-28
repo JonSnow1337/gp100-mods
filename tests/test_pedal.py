@@ -2,6 +2,7 @@
 pedal that answers its USB MIDI messages."""
 import errno
 import importlib
+import os
 import plistlib
 import struct
 import sys
@@ -440,3 +441,212 @@ def test_status_lines(u, monkeypatch):
         pedal._versions.clear()
         connect(u, FakePedal(u, mode))
         assert pedal.status()[0] == expected
+
+
+def test_wait_message_when_the_pedal_is_on_usb_but_has_no_midi_port(u, monkeypatch):
+    fake = connect(u, FakePedal(u, "opengp100"))
+    monkeypatch.setattr(portable, "MIN_WAIT_S", 0.3)
+    previous = u.discover()[0]
+    fake.reboot("recovery")
+    fake.port_name = lambda: "Something else 0"            # Windows has no MIDI port for it (e.g. shared with usbipd)
+    with pytest.raises(TimeoutError, match="MIDI port could not be opened"):
+        u.wait_for_device(previous, "0022", timeout=0.3)
+
+
+def test_wait_message_when_the_pedal_never_appears(u, monkeypatch):
+    fake = connect(u, FakePedal(u, "opengp100"))
+    monkeypatch.setattr(portable, "MIN_WAIT_S", 0.3)
+    previous = u.discover()[0]
+    portable._system.usb = lambda: []                       # nothing on USB at all
+    with pytest.raises(TimeoutError, match="did not come back on USB"):
+        u.wait_for_device(previous, "0022", timeout=0.3)
+
+
+# ------------------------------------------------------------------ Linux: the kernel's USB list and raw MIDI device files
+# These need what only Linux has (sysfs names with ":", symlinks, pseudo terminals, /proc); elsewhere they are skipped.
+linux_only = pytest.mark.skipif(not sys.platform.startswith("linux"), reason="needs Linux")
+
+
+def make_sysfs(tmp_path, devices):
+    """devices: [(name, vendor, pid, product)] -> a fake /sys/bus/usb/devices with a sound card below each device."""
+    usb, sound = tmp_path / "sys/bus/usb/devices", tmp_path / "sys/class/sound"
+    usb.mkdir(parents=True), sound.mkdir(parents=True)
+    for n, (name, vendor, pid, product) in enumerate(devices):
+        d = usb / name
+        d.mkdir()
+        (d / "idVendor").write_text(vendor + "\n"), (d / "idProduct").write_text(pid + "\n"), (d / "devnum").write_text(f"{n + 5}\n")
+        if product:
+            (d / "product").write_text(product + "\n")
+        card = d / f"{name}:1.1" / "sound" / f"card{n}" / f"midiC{n}D0"
+        card.mkdir(parents=True)
+        (sound / f"midiC{n}D0").symlink_to(card)
+        (usb / f"{name}:1.1").mkdir()                                   # an interface entry: has no idVendor
+    return usb, sound
+
+
+@linux_only
+def test_linux_lists_the_pedal_from_sysfs(tmp_path):
+    usb, sound = make_sysfs(tmp_path, [("1-4", "046d", "c52b", "Receiver"), ("2-1", "84ef", "0021", "OpenGP100"),
+                                       ("2-2", "84ef", "0022", "VALETON GP100 PRODUCT")])
+    pedals = portable.linux_pedals(usb)
+    assert [(p.pid, p.product, p.port) for p in pedals] == [("0021", "OpenGP100", "2-1"), ("0022", "VALETON GP100 PRODUCT", "2-2")]
+    assert portable.linux_pedals(tmp_path / "nothing") == []
+    paths = portable.linux_midi_paths(sound, Path("/dev/snd"), usb)
+    assert paths == {"1-4": Path("/dev/snd/midiC0D0"), "2-1": Path("/dev/snd/midiC1D0"), "2-2": Path("/dev/snd/midiC2D0")}
+
+
+@linux_only
+def test_linux_discover_needs_the_midi_file(u, tmp_path):
+    usb, sound = make_sysfs(tmp_path, [("2-1", "84ef", "0021", "OpenGP100")])
+    paths = portable.linux_midi_paths(sound, tmp_path, usb)
+    portable.install(u, portable._System(usb=lambda: portable.linux_pedals(usb), raw_midi=lambda: paths))
+    (device,) = u.discover()
+    assert device.is_opengp100 and device.midi == tmp_path / "midiC0D0" and device.port == "2-1"
+    portable.install(u, portable._System(usb=lambda: portable.linux_pedals(usb), raw_midi=lambda: {}))
+    assert u.discover() == []                                           # on USB, but its MIDI device is not there yet
+
+
+def _pty_pedal(fake_og):
+    """A pseudo terminal that answers like the pedal: returns (device file path, stop function)."""
+    import threading
+    import tty
+    master, slave = os.openpty()
+    tty.setraw(slave)
+    path = os.ttyname(slave)
+    done = threading.Event()
+
+    def run():
+        from gp100mods.pedal import updater
+        u = updater()
+        buffer = bytearray()
+        while not done.is_set():
+            import select
+            if not select.select([master], [], [], 0.05)[0]:
+                continue
+            buffer += os.read(master, 1024)
+            while 0xF7 in buffer:
+                end = buffer.index(0xF7)
+                message, buffer = bytes(buffer[:end + 1]), buffer[end + 1:]
+                address, cls = int.from_bytes(message[9:13], "big"), message[8]
+                raw = u.decode(message[13:-1])
+                reply = fake_og.exchange(address, cls, raw)
+                os.write(master, u.vendor_message(address, 0x12, u.encode(reply)))
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+
+    def stop():
+        done.set(); thread.join(2); os.close(master); os.close(slave)
+    return Path(path), stop
+
+
+@linux_only
+def test_editor_protocol_over_a_raw_midi_device_file(u, tmp_path):
+    from fake_og import FakeOg
+    from gp100mods.editor import protocol
+    path, stop = _pty_pedal(FakeOg())
+    try:
+        portable.install(u, portable._System(usb=lambda: [portable.UsbPedal("0021", "OpenGP100", "2-1", "5")],
+                                             raw_midi=lambda: {"2-1": path}))
+        (device,) = u.discover()
+        with u.Midi(device) as midi:
+            client = protocol.Client(protocol.MidiTransport(u, midi, timeout=2))
+            assert client.hello()["protocol"] == 3
+            record = client.read_patch()                                # several messages, nibble coded, in order
+            assert len(record) == 782 and record[2:5] == b"WAH"
+            client.insert_block(1, 3, 0)
+            assert client.status()["blocks"] == 3
+    finally:
+        stop()
+
+
+@linux_only
+@pytest.mark.skipif(getattr(os, "geteuid", lambda: -1)() == 0, reason="root can open anything")
+def test_linux_permission_problem_is_explained(u, tmp_path):
+    locked = tmp_path / "midiC0D0"
+    locked.write_bytes(b"")
+    locked.chmod(0)
+    portable.install(u, portable._System(usb=lambda: [portable.UsbPedal("0021", "OpenGP100", "2-1", "5")],
+                                         raw_midi=lambda: {"2-1": locked}))
+    device = u.Device("2-1", "5", locked, "0021", "OpenGP100")
+    with pytest.raises(OSError, match="audio"):
+        u.Midi(device).__enter__()
+
+
+@linux_only
+def test_busy_midi_file_names_who_holds_it(u, tmp_path, monkeypatch):
+    device_file = tmp_path / "midiC0D0"
+    device_file.write_bytes(b"")
+    held = open(device_file, "rb")                                       # something (here: this very process) holds it
+    assert any("this app itself" in n for n in portable.who_has_open(device_file))
+    real_open = os.open
+
+    def busy(path, flags, *a):
+        if Path(path) == device_file:
+            raise OSError(errno.EBUSY, "Device or resource busy")
+        return real_open(path, flags, *a)
+    monkeypatch.setattr(os, "open", busy)
+    monkeypatch.setattr(portable.time, "sleep", lambda _: None)
+    portable.install(u, portable._System(usb=lambda: [portable.UsbPedal("0021", "OpenGP100", "2-1", "5")],
+                                         raw_midi=lambda: {"2-1": device_file}))
+    with pytest.raises(OSError, match="already open in this app itself"):
+        u.Midi(u.Device("2-1", "5", device_file, "0021", "OpenGP100")).__enter__()
+    held.close()
+
+
+@linux_only
+def test_midi_file_that_is_busy_for_a_moment_is_retried(u, tmp_path, monkeypatch):
+    path, stop = _pty_pedal(__import__("fake_og").FakeOg())
+    real_open, tries = os.open, []
+
+    def flaky(p, flags, *a):
+        if Path(p) == path and len(tries) < 2:
+            tries.append(1)
+            raise OSError(errno.EBUSY, "Device or resource busy")
+        return real_open(p, flags, *a)
+    monkeypatch.setattr(os, "open", flaky)
+    try:
+        portable.install(u, portable._System(usb=lambda: [portable.UsbPedal("0021", "OpenGP100", "2-1", "5")],
+                                             raw_midi=lambda: {"2-1": path}))
+        (device,) = u.discover()
+        with u.Midi(device):
+            pass
+        assert len(tries) == 2
+    finally:
+        stop()
+
+
+def test_two_parts_of_the_app_take_turns_on_the_port(u, monkeypatch):
+    import threading
+    fake = connect(u, FakePedal(u, "opengp100"))
+    device = u.discover()[0]
+    monkeypatch.setattr(portable, "PORT_WAIT_S", 3)
+    order = []
+    first = u.Midi(device)
+    first.__enter__()
+
+    def second():
+        with u.Midi(device):                          # waits for the first one instead of failing with "busy"
+            order.append("second")
+    t = threading.Thread(target=second)
+    t.start()
+    t.join(0.3)
+    assert t.is_alive() and order == []
+    first.__exit__()
+    t.join(3)
+    assert order == ["second"]
+    monkeypatch.setattr(portable, "PORT_WAIT_S", 0.2)
+    holder = u.Midi(device)
+    holder.__enter__()
+    with pytest.raises(OSError, match="Another part of this app"):
+        u.Midi(device).__enter__()
+    holder.__exit__()
+
+
+def test_pedal_that_comes_back_on_another_usb_port_is_found(u, monkeypatch):
+    fake = connect(u, FakePedal(u, "opengp100"))
+    previous = u.discover()[0]
+    fake.reboot("recovery")
+    moved = fake.usb
+    portable._system.usb = lambda: [portable.UsbPedal(p.pid, p.product, "port-2", p.session) for p in moved()]   # a VM attaches it anew
+    device = u.wait_for_device(previous, "0022", timeout=5)
+    assert device.pid == "0022" and device.port == "port-2"

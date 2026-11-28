@@ -1,12 +1,12 @@
 {
   "firmwares": [
     {
-      "id": "opengp100-0.3.3",
+      "id": "opengp100-0.3.6",
       "label": "OpenGP100",
-      "version": "0.3.3",
-      "file": "opengp100-0.3.3.sec0",
-      "sha256": "3a9081f066a4be075bc4e33e9bd3582530bdf2dfbd95906af5439afed86b7582",
-      "notes": "",
+      "version": "0.3.6",
+      "file": "opengp100-0.3.6.sec0",
+      "sha256": "f60b8b60c014053f511710f5df6be0127521f91df8a9f0128d9a1e4d59d7caee",
+      "notes": "Live editing: add, remove and move effects, expression pedal link, empty presets, rename + level + tempo.",
       "features": [],
       "fills": [
         {

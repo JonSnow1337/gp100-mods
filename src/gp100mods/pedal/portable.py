@@ -1,4 +1,4 @@
-"""Windows and macOS versions of the updater's Linux-only parts: finding the pedal, MIDI input/output, and safe file writes.
+"""The pedal's USB side for ALL platforms (Windows, macOS, Linux): finding the pedal, MIDI input/output (python-rtmidi on Windows/macOS, the kernel's raw MIDI files on Linux), safe file writes.
 
 The updater decides what it may send from the pedal's USB product ID and product name (for example, the message that makes
 Valeton's firmware enter recovery means "factory reset" to OpenGP100). So both are read from the operating system's USB
@@ -12,6 +12,7 @@ import os
 import plistlib
 import queue
 import re
+import select
 import subprocess
 import sys
 import tempfile
@@ -25,8 +26,9 @@ from pathlib import Path
 VENDOR_ID = 0x84EF
 PORT_PATTERN = re.compile(r"gp[- ]?100|valeton", re.I)
 SECOND_PORT = re.compile(r"^MIDI(IN|OUT)\d", re.I)
+PORT_WAIT_S = 8              # how long one part of the app waits for another to give the pedal's port back
 SETTLE_S = 1.0               # how long a re-appeared pedal must stay before it is used (drivers need a moment)
-MIN_WAIT_S = 40              # re-enumeration can be slower than on Linux
+MIN_WAIT_S = 40              # re-enumeration (new USB device, new driver) can take a while
 
 
 @dataclass(frozen=True)
@@ -121,8 +123,64 @@ def _mac_usb() -> list:
     return mac_pedals(result.stdout)
 
 
+SYSFS_USB = Path("/sys/bus/usb/devices")
+
+
+def linux_pedals(root: Path | None = None) -> list:
+    """The pedal as the kernel lists it (product string, id and bus position come from sysfs, never from MIDI port names)."""
+    root = root or SYSFS_USB
+    found = []
+    for entry in sorted(root.glob("*")):
+        try:
+            vendor, pid, number = ((entry / key).read_text().strip() for key in ("idVendor", "idProduct", "devnum"))
+        except OSError:
+            continue                                    # interfaces ("1-2:1.0") and root hubs have no such files
+        if int(vendor, 16) == VENDOR_ID and int(pid, 16) in (0x21, 0x22):
+            try:
+                product = (entry / "product").read_text().strip()
+            except OSError:
+                product = ""
+            found.append(UsbPedal(f"{int(pid, 16):04x}", product, entry.name, number))
+    return found
+
+
+SYSFS_SOUND = Path("/sys/class/sound")
+DEV_SND = Path("/dev/snd")
+
+
+def linux_midi_paths(sound: Path | None = None, dev: Path | None = None, usb_root: Path | None = None) -> dict:
+    """{USB device name (e.g. "2-1"): its raw MIDI device file} from the kernel's sound devices."""
+    sound, dev, usb_root = sound or SYSFS_SOUND, dev or DEV_SND, usb_root or SYSFS_USB
+    found = {}
+    for card in sorted(sound.glob("midiC*D*")):
+        for parent in card.resolve().parents:
+            if (parent / "idVendor").is_file():
+                found.setdefault(parent.name, dev / card.name)
+                break
+            if parent == usb_root.resolve():
+                break
+    return found
+
+
+def who_has_open(path: Path) -> list:
+    """Names of the processes that have this device file open (Linux; other users' processes need root and are not listed)."""
+    names, target = [], str(path)
+    me = os.getpid()
+    for proc in Path("/proc").glob("[0-9]*"):
+        try:
+            if not any(os.readlink(fd) == target for fd in proc.glob("fd/*")):
+                continue
+            name = (proc / "comm").read_text().strip()
+        except OSError:
+            continue
+        names.append("this app itself" if int(proc.name) == me else f"{name} (process {proc.name})")
+    return names
+
+
 def usb_pedals() -> list:
-    return _windows_usb() if sys.platform == "win32" else _mac_usb()
+    if sys.platform == "win32":
+        return _windows_usb()
+    return _mac_usb() if sys.platform == "darwin" else linux_pedals()
 
 
 # ------------------------------------------------------------------------------------------------ MIDI ports
@@ -136,10 +194,13 @@ def pick_port(names, product: str):
 
 
 class _System:
-    """The USB list and the MIDI library; tests replace both."""
+    """The USB list, the MIDI library and Linux's device files; tests replace them."""
 
-    def __init__(self, usb=usb_pedals, rtmidi=None):
+    def __init__(self, usb=usb_pedals, rtmidi=None, raw_midi=None):
+        """raw_midi: None = MIDI through python-rtmidi; a function = the kernel's raw MIDI device files (Linux; works in WSL too,
+        which has no ALSA sequencer)."""
         self.usb = usb
+        self.raw_midi = raw_midi
         self._rtmidi = rtmidi
         self._probes = None
         self.lock = threading.Lock()
@@ -158,7 +219,8 @@ class _System:
             return tuple(p.get_ports() for p in self._probes)
 
 
-_system = _System()
+_port_lock = threading.Lock()
+_system = _System(raw_midi=linux_midi_paths if sys.platform.startswith("linux") else None)
 
 
 def pedals_without_midi() -> list:
@@ -174,16 +236,22 @@ def install(updater, system: _System | None = None):
 
     def discover(port=None):
         pedals = _system.usb()
-        inputs, outputs = _system.port_names() if pedals else ([], [])
+        use_raw = _system.raw_midi is not None
+        raw = _system.raw_midi() if pedals and use_raw else {}
+        inputs, outputs = _system.port_names() if pedals and not use_raw else ([], [])
         devices = []
         for pedal in pedals:
             if port is not None and port != pedal.port:
                 continue
             midi = None
-            if len(pedals) == 1:          # MIDI ports cannot be told apart between two pedals
+            if use_raw:                   # Linux: the kernel says which device file belongs to which USB device
+                midi = raw.get(pedal.port)
+                if midi is None:
+                    continue
+            elif len(pedals) == 1:        # MIDI ports cannot be told apart between two pedals
                 pair = pick_port(inputs, pedal.product), pick_port(outputs, pedal.product)
                 if None in pair:
-                    continue              # like Linux: a pedal without its MIDI port is not ready yet
+                    continue              # a pedal without its MIDI port is not ready yet
                 midi = pair
             devices.append(updater.Device(pedal.port, pedal.session, midi, pedal.pid, pedal.product))
         return devices
@@ -193,9 +261,14 @@ def install(updater, system: _System | None = None):
         settle = max(settle, SETTLE_S)
         seen = None
         while time.monotonic() < end:
-            for device in updater.discover(previous.port):
+            found = updater.discover()
+            same_port = [d for d in found if d.port == previous.port]
+            # normally it comes back on the same USB port; in a virtual machine the pedal is attached again under a new port,
+            # so a single pedal anywhere counts too (the app refuses to work with two)
+            for device in same_port or (found if len(found) == 1 else []):
                 if (device.pid == pid and device.number != previous.number
-                        and (product is None or device.product == product) and device.midi is not None):
+                        and (product is None or device.product == product) and device.midi is not None
+                        and (not isinstance(device.midi, Path) or os.access(device.midi, os.R_OK | os.W_OK))):
                     now = time.monotonic()
                     if device != seen:
                         seen, since = device, now
@@ -205,10 +278,21 @@ def install(updater, system: _System | None = None):
             else:
                 seen = None
             time.sleep(0.2)
-        raise TimeoutError(f"The pedal did not come back on USB ({pid})")
+        mode = "recovery mode" if pid == "0022" else "normal mode"
+        try:
+            visible = [d for d in _system.usb() if d.pid == pid]
+        except Exception:                                      # noqa: BLE001 - only used to choose the message
+            visible = []
+        if visible:
+            raise TimeoutError(
+                f"The pedal is on USB in {mode} ({pid}), but its MIDI port could not be opened. Close the GP-100 app and other "
+                "MIDI software, make sure the pedal is not shared with WSL/usbipd (`usbipd list`: it must say Not shared), "
+                "then unplug and replug the pedal and try again.")
+        raise TimeoutError(f"The pedal did not come back on USB ({pid}). Check the cable, then replug the pedal and try again.")
 
     class Midi:
-        """The same interface as the updater's Linux class."""
+        """The same interface as the updater's Linux class. One program can hold the pedal's port only once, so inside this
+        app a lock makes the Editor, the Update tab's checks and the updater take turns instead of failing with "busy"."""
 
         def __init__(self, device):
             self.device = device
@@ -220,21 +304,92 @@ def install(updater, system: _System | None = None):
         def __enter__(self):
             if self.device.midi is None:
                 raise OSError(errno.ENODEV, "The pedal's MIDI port is not available")
+            if not _port_lock.acquire(timeout=PORT_WAIT_S):
+                raise OSError(errno.EBUSY, "Another part of this app is still using the pedal (for example the Editor tab). "
+                                           "Switch to another tab for a moment, then try again.")
+            self.locked = True
             try:
-                source, target = _system.rtmidi.MidiIn(), _system.rtmidi.MidiOut()
-                self.ports = [source, target]
-                source.ignore_types(sysex=False, timing=True, active_sense=True)
-                source.set_callback(lambda event, _=None: self.chunks.put(bytes(event[0])))
-                source.open_port(source.get_ports().index(self.device.midi[0]))
-                target.open_port(target.get_ports().index(self.device.midi[1]))
-                self.output = target
+                if isinstance(self.device.midi, Path):
+                    self._open_raw(self.device.midi)
+                else:
+                    self._open_rtmidi(self.device.midi)
+            except PermissionError as error:
+                self.__exit__()
+                raise OSError(errno.EACCES, "Linux does not let this user use the pedal's MIDI port. Add yourself to the "
+                                            "'audio' group (sudo usermod -aG audio $USER), then log out and in again.") from error
             except Exception as error:                     # noqa: BLE001 - the library raises its own types
                 self.__exit__()
                 raise OSError(errno.EBUSY, "Could not open the pedal's MIDI port. Close the GP-100 app and other MIDI "
                                            f"software, then try again. ({error})") from error
             return self
 
+        def _open_rtmidi(self, names):
+            source, target = _system.rtmidi.MidiIn(), _system.rtmidi.MidiOut()
+            self.ports = [source, target]
+            source.ignore_types(sysex=False, timing=True, active_sense=True)
+            source.set_callback(lambda event, _=None: self.chunks.put(bytes(event[0])))
+            source.open_port(source.get_ports().index(names[0]))
+            target.open_port(target.get_ports().index(names[1]))
+            self.output = target.send_message
+
+        def _open_raw(self, path):
+            for attempt in range(6):                       # a quick check by another thread may hold it for a moment
+                try:
+                    self.fd = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+                    break
+                except OSError as error:
+                    if error.errno != errno.EBUSY or attempt == 5:
+                        if error.errno == errno.EBUSY:
+                            holders = who_has_open(path)
+                            raise OSError(errno.EBUSY, f"{path} is already open in " + (", ".join(holders) if holders else
+                                          "another program (run `sudo fuser -v " + str(path) + "` to see which)")) from error
+                        raise
+                    time.sleep(0.25)
+            self.stop = threading.Event()
+            self.output = lambda data: self._write_raw(data)
+            threading.Thread(target=self._read_raw, daemon=True).start()
+
+        def _write_raw(self, data):
+            view = memoryview(data)
+            end = time.monotonic() + 5
+            while view:
+                try:
+                    view = view[os.write(self.fd, view):]
+                except BlockingIOError:
+                    if time.monotonic() > end:
+                        raise
+                    time.sleep(0.002)
+
+        def _read_raw(self):
+            fd = self.fd
+            while not self.stop.is_set():
+                try:
+                    ready, _, _ = select.select([fd], [], [], 0.1)
+                    if ready:
+                        data = os.read(fd, 1024)
+                        if data:
+                            self.chunks.put(data)
+                except (OSError, ValueError):             # the pedal went away or the port was closed
+                    return
+
         def __exit__(self, *_):
+            try:
+                self._close()
+            finally:
+                if getattr(self, "locked", False):
+                    self.locked = False
+                    _port_lock.release()
+
+        def _close(self):
+            stop = getattr(self, "stop", None)
+            if stop is not None:
+                stop.set()
+            fd, self.fd = getattr(self, "fd", None), None
+            if fd is not None:
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
             for port in self.ports:
                 try:
                     port.close_port()
@@ -249,7 +404,7 @@ def install(updater, system: _System | None = None):
 
         def send(self, message, timeout=5):
             try:
-                self.output.send_message(bytes(message))
+                self.output(bytes(message))
             except Exception as error:                     # noqa: BLE001
                 self._check_connected()
                 raise OSError(errno.EIO, f"USB MIDI write failed ({error})") from error
@@ -302,5 +457,6 @@ def install(updater, system: _System | None = None):
     updater.discover = discover
     updater.wait_for_device = wait_for_device
     updater.Midi = Midi
-    updater.write_private_file = write_private_file
+    if sys.platform in ("win32", "darwin"):          # Linux keeps the updater's own (it also syncs the folder)
+        updater.write_private_file = write_private_file
     return updater

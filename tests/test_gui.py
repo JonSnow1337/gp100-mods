@@ -10,6 +10,7 @@ from PySide6.QtCore import QEventLoop, QTimer  # noqa: E402
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402
 
 from gp100mods import bundle, frmw, update_file as U, valeton  # noqa: E402
+from gp100mods.app import main as app_main  # noqa: E402
 from gp100mods.app.main import MainWindow  # noqa: E402
 from gp100mods.stock import about_text, boot_gif, master_volume, wah_in_mod  # noqa: E402
 
@@ -96,10 +97,10 @@ def test_official_file_is_remembered(window, tmp_path, official):
     again.close()
 
 
-def test_navigation_between_modes(window):
-    window.show_page(1)
-    assert window.stack.currentWidget() is window.stock and window.nav_buttons[1].isChecked()
-    window.show_page(0)
+def test_stock_mods_page_is_hidden(window):
+    assert window.nav_buttons[1].isHidden()
+    window.show_page(2)
+    window.show_page(1)                                     # e.g. the page an older version remembered
     assert window.stack.currentWidget() is window.og and window.nav_buttons[0].isChecked()
 
 
@@ -159,7 +160,8 @@ needs_official = pytest.mark.skipif(not (V21_FILE and os.path.isfile(V21_FILE or
 
 
 @pytest.fixture
-def real_window(qapp, tmp_path, dialogs):
+def real_window(qapp, tmp_path, dialogs, monkeypatch):
+    monkeypatch.setattr(app_main, "SHOW_STOCK_MODS", True)  # hidden in the app, but the code is kept working
     w = MainWindow(firmwares=[], valeton_dir=tmp_path / "vreal")
     w.settings.clear()
     w.set_valeton(V21_FILE)

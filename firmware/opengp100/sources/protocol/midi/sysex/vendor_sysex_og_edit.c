@@ -1,0 +1,341 @@
+#include "vendor_sysex_og_edit.h"
+
+#include "audio/effects/effect_catalog.h"
+#include "storage/patch_chain.h"
+#include "storage/preset_normalize.h"
+
+#include <math.h>
+#include <string.h>
+
+#define RAW_MAX 16u
+#define REPLY_MAX (4u + 2u * GP100_OG_EDIT_CHUNK_BYTES + 8u)
+
+bool gp100_og_edit_is_address(uint32_t address)
+{
+    return (address & UINT32_C(0xffff0000)) == GP100_OG_EDIT_BASE;
+}
+
+static bool reply(uint32_t address, const uint8_t *raw, size_t raw_length,
+                  uint8_t *response, size_t capacity, size_t *length)
+{
+    uint8_t encoded[REPLY_MAX];
+    size_t encoded_length;
+
+    return gp100_sysex_nibble_encode(raw, raw_length, encoded, sizeof(encoded),
+                                     &encoded_length) &&
+           gp100_sysex_build_response(address, encoded, encoded_length,
+                                      response, capacity, length);
+}
+
+bool gp100_og_edit_build_status(uint32_t address, gp100_og_edit_status_t status,
+                                uint8_t *response, size_t capacity, size_t *length)
+{
+    const uint8_t raw[1] = {(uint8_t)status};
+    return reply(address, raw, 1u, response, capacity, length);
+}
+
+static gp100_og_edit_result_t done(uint32_t address, gp100_og_edit_status_t status,
+                                   uint8_t *response, size_t capacity, size_t *length)
+{
+    return gp100_og_edit_build_status(address, status, response, capacity, length)
+        ? GP100_OG_EDIT_RESPONSE : GP100_OG_EDIT_UNHANDLED;
+}
+
+static bool find_block(const gp100_preset_record_t *preset, uint8_t id,
+                       gp100_patch_block_t *block)
+{
+    for (size_t i = 0u; i < gp100_patch_count(preset); ++i) {
+        if (gp100_patch_block_at(preset, i, block) && block->id == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static gp100_og_edit_status_t from_patch_result(gp100_patch_result_t result)
+{
+    switch (result) {
+    case GP100_PATCH_OK: return GP100_OG_EDIT_OK;
+    case GP100_PATCH_FULL: return GP100_OG_EDIT_FULL;
+    case GP100_PATCH_CPU_LIMIT: return GP100_OG_EDIT_CPU_LIMIT;
+    case GP100_PATCH_MEMORY_LIMIT: return GP100_OG_EDIT_MEMORY_LIMIT;
+    default: return GP100_OG_EDIT_REJECTED;
+    }
+}
+
+static gp100_og_edit_status_t set_parameter(
+    gp100_preset_record_t *preset, const uint8_t *raw, float *applied)
+{
+    gp100_patch_block_t block;
+    gp100_parameter_rule_t rule;
+    uint32_t bits = (uint32_t)raw[2] | (uint32_t)raw[3] << 8 |
+                    (uint32_t)raw[4] << 16 | (uint32_t)raw[5] << 24;
+    uint16_t changed;
+    float value;
+
+    memcpy(&value, &bits, sizeof(value));
+    if (!find_block(preset, raw[0], &block) ||
+        block.algorithm == GP100_PATCH_UNKNOWN_ALGORITHM) {
+        return GP100_OG_EDIT_BAD_BLOCK;
+    }
+    if (!isfinite(value) ||
+        !gp100_effect_parameter_rule(block.family, block.algorithm, raw[1],
+                                     block.parameters, &rule)) {
+        return GP100_OG_EDIT_BAD_PARAMETER;
+    }
+    if (value < rule.minimum) value = rule.minimum;
+    if (value > rule.maximum) value = rule.maximum;
+    if (!gp100_effect_apply_parameter_change(
+            block.family, block.algorithm, raw[1], value, block.parameters,
+            &changed) ||
+        !gp100_patch_update(preset, &block)) {
+        return GP100_OG_EDIT_REJECTED;
+    }
+    *applied = value;
+    return GP100_OG_EDIT_OK;
+}
+
+gp100_og_edit_result_t gp100_og_edit_handle(
+    const gp100_sysex_view_t *request,
+    gp100_preset_record_t *preset,
+    uint16_t current_position,
+    bool preset_modified,
+    gp100_og_edit_effect_t *effect,
+    uint8_t *response,
+    size_t capacity,
+    size_t *length)
+{
+    uint8_t raw[RAW_MAX];
+    uint8_t out[GP100_OG_EDIT_CHUNK_BYTES + 4u];
+    size_t raw_length = 0u;
+    const uint32_t address = request->address;
+    const bool is_read = request->message_class == GP100_SYSEX_REQUEST_CLASS;
+    const bool native = gp100_patch_is_native(preset);
+
+    memset(effect, 0, sizeof(*effect));
+    if (request->payload_length > 2u * RAW_MAX ||
+        !gp100_sysex_nibble_decode(request->payload, request->payload_length,
+                                   raw, sizeof(raw), &raw_length)) {
+        return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
+    }
+    if (is_read) {
+        if (address == GP100_OG_EDIT_HELLO && raw_length == 0u) {
+            out[0] = GP100_OG_EDIT_OK;
+            out[1] = GP100_OG_EDIT_PROTOCOL_VERSION;
+            out[2] = GP100_PATCH_MAX_BLOCKS;
+            out[3] = GP100_OG_EDIT_CHUNK_BYTES;
+            out[4] = GP100_OG_EDIT_CHUNK_COUNT;
+            out[5] = (uint8_t)(GP100_PRESET_RECORD_SIZE & 0xffu);
+            out[6] = (uint8_t)(GP100_PRESET_RECORD_SIZE >> 8);
+            return reply(address, out, 7u, response, capacity, length)
+                ? GP100_OG_EDIT_RESPONSE : GP100_OG_EDIT_UNHANDLED;
+        }
+        if (address == GP100_OG_EDIT_STATUS && raw_length == 0u) {
+            out[0] = GP100_OG_EDIT_OK;
+            out[1] = (uint8_t)(current_position & 0xffu);
+            out[2] = (uint8_t)(current_position >> 8);
+            out[3] = preset_modified ? 1u : 0u;
+            out[4] = native ? (uint8_t)gp100_patch_count(preset) : 0xffu;
+            return reply(address, out, 5u, response, capacity, length)
+                ? GP100_OG_EDIT_RESPONSE : GP100_OG_EDIT_UNHANDLED;
+        }
+        if (address == GP100_OG_EDIT_READ_PATCH) {
+            if (raw_length != 1u || raw[0] >= GP100_OG_EDIT_CHUNK_COUNT) {
+                return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
+            }
+            const size_t offset = (size_t)raw[0] * GP100_OG_EDIT_CHUNK_BYTES;
+            size_t n = GP100_PRESET_RECORD_SIZE - offset;
+            if (n > GP100_OG_EDIT_CHUNK_BYTES) n = GP100_OG_EDIT_CHUNK_BYTES;
+            out[0] = GP100_OG_EDIT_OK;
+            out[1] = raw[0];
+            memcpy(&out[2], &preset->bytes[offset], n);
+            return reply(address, out, 2u + n, response, capacity, length)
+                ? GP100_OG_EDIT_RESPONSE : GP100_OG_EDIT_UNHANDLED;
+        }
+        return GP100_OG_EDIT_UNHANDLED;
+    }
+
+    if (address == GP100_OG_EDIT_RECALL) {
+        if (raw_length != 1u || raw[0] >= GP100_PRESETS_PER_BANK) {
+            return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
+        }
+        effect->recall_requested = true;
+        effect->recall_position = raw[0];
+        return done(address, GP100_OG_EDIT_OK, response, capacity, length);
+    }
+    if (address == GP100_OG_EDIT_NEW_PATCH) {
+        if (raw_length != 0u) {
+            return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
+        }
+        gp100_patch_init(preset);
+        effect->preset_changed = true;
+        return done(address, GP100_OG_EDIT_OK, response, capacity, length);
+    }
+    if (!native) {
+        return done(address, GP100_OG_EDIT_NOT_NATIVE, response, capacity, length);
+    }
+    if (address == GP100_OG_EDIT_SAVE) {
+        if (raw_length != 0u) {
+            return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
+        }
+        effect->save_requested = true;
+        return done(address, GP100_OG_EDIT_OK, response, capacity, length);
+    }
+    if (address == GP100_OG_EDIT_SET_PARAM) {
+        float applied = 0.0f;
+        gp100_og_edit_status_t status = GP100_OG_EDIT_BAD_REQUEST;
+        if (raw_length == 6u) {
+            status = set_parameter(preset, raw, &applied);
+        }
+        if (status != GP100_OG_EDIT_OK) {
+            return done(address, status, response, capacity, length);
+        }
+        uint32_t bits;
+        memcpy(&bits, &applied, sizeof(bits));
+        out[0] = GP100_OG_EDIT_OK;
+        for (size_t i = 0u; i < 4u; ++i) out[1u + i] = (uint8_t)(bits >> (8u * i));
+        effect->preset_changed = true;
+        return reply(address, out, 5u, response, capacity, length)
+            ? GP100_OG_EDIT_RESPONSE : GP100_OG_EDIT_UNHANDLED;
+    }
+    if (address == GP100_OG_EDIT_SET_ENABLED) {
+        gp100_patch_block_t block;
+        gp100_og_edit_status_t status = GP100_OG_EDIT_BAD_REQUEST;
+        if (raw_length == 2u && raw[1] <= 1u) {
+            if (!find_block(preset, raw[0], &block)) {
+                status = GP100_OG_EDIT_BAD_BLOCK;
+            } else {
+                block.enabled = raw[1] != 0u;
+                status = gp100_patch_update(preset, &block)
+                    ? GP100_OG_EDIT_OK : GP100_OG_EDIT_REJECTED;
+            }
+        }
+        effect->preset_changed = status == GP100_OG_EDIT_OK;
+        return done(address, status, response, capacity, length);
+    }
+    if (address == GP100_OG_EDIT_REPLACE_BLOCK) {
+        gp100_og_edit_status_t status = GP100_OG_EDIT_BAD_REQUEST;
+        if (raw_length == 4u && raw[1] < GP100_EFFECT_FAMILY_COUNT) {
+            status = from_patch_result(gp100_patch_replace(
+                preset, raw[0], (gp100_effect_family_t)raw[1],
+                (size_t)raw[2] | (size_t)raw[3] << 8));
+        }
+        effect->preset_changed = status == GP100_OG_EDIT_OK;
+        return done(address, status, response, capacity, length);
+    }
+    if (address == GP100_OG_EDIT_INSERT_BLOCK) {
+        gp100_og_edit_status_t status = GP100_OG_EDIT_BAD_REQUEST;
+        if (raw_length == 4u && raw[1] < GP100_EFFECT_FAMILY_COUNT &&
+            raw[0] <= gp100_patch_count(preset)) {
+            status = from_patch_result(gp100_patch_insert(
+                preset, raw[0], (gp100_effect_family_t)raw[1],
+                (size_t)raw[2] | (size_t)raw[3] << 8));
+        }
+        effect->preset_changed = status == GP100_OG_EDIT_OK;
+        return done(address, status, response, capacity, length);
+    }
+    if (address == GP100_OG_EDIT_REMOVE_BLOCK) {
+        gp100_og_edit_status_t status = GP100_OG_EDIT_BAD_REQUEST;
+        if (raw_length == 1u) {
+            status = gp100_patch_remove(preset, raw[0])
+                ? GP100_OG_EDIT_OK : GP100_OG_EDIT_BAD_BLOCK;
+        }
+        effect->preset_changed = status == GP100_OG_EDIT_OK;
+        return done(address, status, response, capacity, length);
+    }
+    if (address == GP100_OG_EDIT_MOVE_BLOCK) {
+        gp100_og_edit_status_t status = GP100_OG_EDIT_BAD_REQUEST;
+        if (raw_length == 2u) {
+            status = gp100_patch_move(preset, raw[0], raw[1])
+                ? GP100_OG_EDIT_OK : GP100_OG_EDIT_BAD_BLOCK;
+        }
+        effect->preset_changed = status == GP100_OG_EDIT_OK;
+        return done(address, status, response, capacity, length);
+    }
+    if (address == GP100_OG_EDIT_SET_FIELDS) {
+        gp100_og_edit_status_t status = GP100_OG_EDIT_BAD_REQUEST;
+        if (raw_length == GP100_PRESET_NAME_SIZE + 4u) {
+            char name[GP100_PRESET_NAME_SIZE + 1u];
+            const uint16_t level = (uint16_t)(raw[GP100_PRESET_NAME_SIZE] |
+                                              raw[GP100_PRESET_NAME_SIZE + 1u] << 8);
+            const uint16_t tempo = (uint16_t)(raw[GP100_PRESET_NAME_SIZE + 2u] |
+                                              raw[GP100_PRESET_NAME_SIZE + 3u] << 8);
+            bool text_ok = raw[GP100_PRESET_NAME_SIZE - 1u] == 0u;   /* at most 11 characters */
+            bool ended = false;
+            for (size_t i = 0u; i < GP100_PRESET_NAME_SIZE; ++i) {
+                if (raw[i] == 0u) ended = true;
+                else if (ended || raw[i] < 0x20u || raw[i] > 0x7eu) text_ok = false;
+                name[i] = (char)raw[i];
+            }
+            name[GP100_PRESET_NAME_SIZE] = '\0';
+            if (!text_ok) {
+                status = GP100_OG_EDIT_BAD_REQUEST;
+            } else if (level > 100u || tempo < 40u || tempo > 250u) {
+                status = GP100_OG_EDIT_BAD_PARAMETER;
+            } else {
+                (void)gp100_preset_set_name(preset, name);
+                (void)gp100_preset_set_level(preset, level);
+                (void)gp100_preset_set_tempo_bpm(preset, tempo);
+                gp100_preset_update_crc(preset);
+                status = GP100_OG_EDIT_OK;
+            }
+        }
+        effect->preset_changed = status == GP100_OG_EDIT_OK;
+        return done(address, status, response, capacity, length);
+    }
+    if (address == GP100_OG_EDIT_SET_EXPRESSION) {
+        gp100_og_edit_status_t status = GP100_OG_EDIT_BAD_REQUEST;
+        if (raw_length == 1u && raw[0] == 0xffu) {
+            status = gp100_patch_expression_set(preset, NULL)
+                ? GP100_OG_EDIT_OK : GP100_OG_EDIT_REJECTED;
+        } else if (raw_length == 10u) {
+            gp100_patch_expression_t link = {.block_id = raw[0], .parameter = raw[1]};
+            gp100_patch_block_t block;
+            gp100_parameter_rule_t rule;
+            uint32_t h = (uint32_t)raw[2] | (uint32_t)raw[3] << 8 |
+                         (uint32_t)raw[4] << 16 | (uint32_t)raw[5] << 24;
+            uint32_t t = (uint32_t)raw[6] | (uint32_t)raw[7] << 8 |
+                         (uint32_t)raw[8] << 16 | (uint32_t)raw[9] << 24;
+            memcpy(&link.heel, &h, sizeof(h));
+            memcpy(&link.toe, &t, sizeof(t));
+            if (!find_block(preset, raw[0], &block)) {
+                status = GP100_OG_EDIT_BAD_BLOCK;
+            } else if (!isfinite(link.heel) || !isfinite(link.toe) ||
+                       !gp100_effect_parameter_rule(block.family, block.algorithm,
+                                                    raw[1], block.parameters, &rule)) {
+                status = GP100_OG_EDIT_BAD_PARAMETER;
+            } else {
+                if (link.heel < rule.minimum) link.heel = rule.minimum;
+                if (link.heel > rule.maximum) link.heel = rule.maximum;
+                if (link.toe < rule.minimum) link.toe = rule.minimum;
+                if (link.toe > rule.maximum) link.toe = rule.maximum;
+                status = gp100_patch_expression_set(preset, &link)
+                    ? GP100_OG_EDIT_OK : GP100_OG_EDIT_REJECTED;
+            }
+        }
+        effect->preset_changed = status == GP100_OG_EDIT_OK;
+        return done(address, status, response, capacity, length);
+    }
+    return GP100_OG_EDIT_UNHANDLED;
+}
+
+bool gp100_og_edit_build_names(
+    uint32_t address, uint8_t start, uint8_t count,
+    const char names[][GP100_OG_EDIT_NAME_BYTES],
+    uint8_t *response, size_t capacity, size_t *length)
+{
+    uint8_t raw[3u + GP100_OG_EDIT_NAMES_MAX * GP100_OG_EDIT_NAME_BYTES];
+
+    if (count > GP100_OG_EDIT_NAMES_MAX) {
+        return false;
+    }
+    raw[0] = GP100_OG_EDIT_OK;
+    raw[1] = start;
+    raw[2] = count;
+    for (size_t i = 0u; i < count; ++i) {
+        memcpy(&raw[3u + i * GP100_OG_EDIT_NAME_BYTES], names[i],
+               GP100_OG_EDIT_NAME_BYTES);
+    }
+    return reply(address, raw, 3u + (size_t)count * GP100_OG_EDIT_NAME_BYTES,
+                 response, capacity, length);
+}

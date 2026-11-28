@@ -565,6 +565,11 @@ static bool GP100_ApplicationHandleSysEx(
     {
         s_midiResponseSize = responseSize;
         ++s_status.sysex_reads;
+        if (result.save_user_preset_requested)
+        {
+            s_sysexSaveUserIndex = result.save_user_preset_index;
+            s_sysexSavePending = true;
+        }
         if (result.preset_changed)
         {
             s_sysexUiUpdates |= result.preset_loaded

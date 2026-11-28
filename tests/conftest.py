@@ -1,4 +1,5 @@
 """Shared fixtures: a tiny synthetic OpenGP100-style update file (no real firmware needed)."""
+import os
 import struct
 import sys
 from pathlib import Path
@@ -6,6 +7,9 @@ from pathlib import Path
 import hashlib
 
 import pytest
+
+# GUI tests must never open real windows on the developer's screen
+os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -81,3 +85,18 @@ def official(tmp_path):
     p = tmp_path / "official.bin"
     make_stock(p)
     return p, profile_for(p.read_bytes())
+
+
+@pytest.fixture(autouse=True)
+def _stop_editor_threads():
+    """Every Editor page owns a USB thread; a test that built a whole window must not leave it running (it aborts the interpreter at exit)."""
+    yield
+    if "PySide6.QtWidgets" not in sys.modules:
+        return
+    from PySide6.QtWidgets import QApplication
+    if QApplication.instance() is None:
+        return
+    from gp100mods.app.editor_page import EditorPage
+    for widget in QApplication.allWidgets():
+        if isinstance(widget, EditorPage):
+            widget.shutdown()

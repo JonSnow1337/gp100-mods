@@ -7,6 +7,8 @@ import re
 from datetime import datetime
 from pathlib import Path
 
+import threading
+
 from PySide6.QtCore import QSettings, QThreadPool, QTimer, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
@@ -38,6 +40,7 @@ def explain(message: str) -> str:
 
 class UpdatePage(QWidget):
     busyChanged = Signal(bool)
+    _polled = Signal(object)
 
     def __init__(self, settings: QSettings, get_parts, official_file):
         """official_file() -> path of the app's verified copy of the official V2.1 file."""
@@ -144,6 +147,8 @@ class UpdatePage(QWidget):
         rv.addWidget(card, 1)
         outer.addWidget(right, 0)
 
+        self._polling = False
+        self._polled.connect(self._show_poll)
         self.timer = QTimer(self, interval=1500)
         self.timer.timeout.connect(self.poll)
         self._update_buttons()
@@ -162,12 +167,24 @@ class UpdatePage(QWidget):
         self.timer.stop()
 
     def poll(self):
-        if self.busy:
+        """Ask which pedal is connected, in a background thread (the question can take a second and must not freeze the window)."""
+        if self.busy or self._polling:
             return
-        try:
-            self.state, self.state_text = pedal.status()
-        except Exception as e:                            # noqa: BLE001 - e.g. the MIDI library is missing
-            self.state, self.state_text = pedal.OTHER, f"USB updating is not available: {e}"
+        self._polling = True
+
+        def ask():
+            try:
+                result = pedal.status()
+            except Exception as e:                            # noqa: BLE001 - e.g. the MIDI library is missing
+                result = (pedal.OTHER, f"USB updating is not available: {e}")
+            self._polled.emit(result)
+        threading.Thread(target=ask, daemon=True).start()
+
+    def _show_poll(self, result):
+        self._polling = False
+        if self.busy or not self.isVisible():
+            return
+        self.state, self.state_text = result
         self.status.setText(self.state_text)
         self.status_note.setText({
             pedal.OPENGP100: "Everything on this tab is available.",

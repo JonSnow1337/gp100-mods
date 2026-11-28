@@ -4,7 +4,7 @@ The updater is firmware/opengp100/sources/tools/stock_usb_update.py by Aleksey K
 record handling, backups and reconnecting are used unchanged, with two replacements:
 
 * the firmware data is sent to recovery the way the official GP-100 app does it (official_transfer.py), on every system;
-* it finds the pedal and moves MIDI bytes the Linux way, so on Windows and macOS those parts are replaced (portable.py).
+* its own Linux-only finding of the pedal and MIDI bytes is replaced on every system by portable.py (python-rtmidi).
 
 `python -m gp100mods pedal --help` is his command line, on all three systems.
 """
@@ -44,9 +44,8 @@ def updater():
             if str(tools) not in sys.path:
                 sys.path.append(str(tools))
         import stock_usb_update
-        if sys.platform in ("win32", "darwin"):
-            from . import portable
-            portable.install(stock_usb_update)
+        from . import portable                       # the same USB/MIDI code on Windows, macOS and Linux
+        portable.install(stock_usb_update)
         from . import official_transfer
         official_transfer.install(stock_usb_update)
         _updater = stock_usb_update
@@ -94,9 +93,8 @@ def status() -> tuple:
     u = updater()
     devices = u.discover()
     if not devices:
-        if sys.platform in ("win32", "darwin"):
-            from . import portable
-            if portable.pedals_without_midi():
+        from . import portable
+        if portable.pedals_without_midi():
                 return OTHER, ("A GP-100 is connected by USB, but its MIDI port was not found. Close the GP-100 app and other "
                                "MIDI software, then reconnect the pedal.")
         return NONE, "No pedal found. Connect the powered GP-100 by USB."

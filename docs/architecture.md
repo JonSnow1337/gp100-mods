@@ -16,17 +16,10 @@ bundled OpenGP100 section 0 (bundle.py) + option switches
 * `update_file.inspect` (used by the maintainer tool and as a post-generation self-check) accepts a file only if it passes the FRMW checks (`frmw.py`) *and* contains the `GPBA` area header,
   which proves the firmware was built with the animation player.
 * The original file is never overwritten.
-* The app is PySide6 (Qt), packaged with PyInstaller for Windows, macOS and Linux.
-
-## Two modes
-
-* **OpenGP100** builds `bundled section 0 + the user's Valeton parts` (see above).
-* **Original firmware + mods** applies `gp100mods.stock.*` patches to the user's verified copy of Valeton's V2.1 file. Each patch
-  (`wah_in_mod`, `master_volume`, `about_text`, `boot_gif`) checks that every byte it touches is what it expects and raises
-  ValueError otherwise, so it only ever modifies that one firmware. Order: wah, boot GIF, About text, volume. With no box ticked the
-  output equals the official file. Tests: `tests/test_stock.py` (run with `GP100_V21_FILE` set).
+* The app is PySide6 (Qt), packaged with PyInstaller. Releases are for Windows and Linux; macOS can be built from source
+  (untested).
 
 ## UI
 
-PySide6 with one dark stylesheet (`app/theme.py`): a sidebar to switch modes, cards, one primary button. Pages live in
+PySide6 with one dark stylesheet (`app/theme.py`): a sidebar to switch pages, cards, one primary button. Pages live in
 `app/pages.py`; the shared animation picker (`MediaCard`) converts in a background job.

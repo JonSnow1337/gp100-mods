@@ -6,6 +6,7 @@
 #include "vendor_sysex_effect.h"
 #include "vendor_sysex_genre.h"
 #include "vendor_sysex_global.h"
+#include "vendor_sysex_og_edit.h"
 #include "vendor_sysex_performance.h"
 #include "vendor_sysex_preset.h"
 #include "vendor_sysex_settings.h"
@@ -128,6 +129,9 @@ gp100_sysex_domain_t gp100_sysex_domain_for_address(
 {
     size_t parameter_index;
 
+    if (gp100_og_edit_is_address(address)) {
+        return GP100_SYSEX_DOMAIN_OG_EDIT;
+    }
     if (is_control_address(address)) {
         return GP100_SYSEX_DOMAIN_CONTROL;
     }
@@ -178,7 +182,7 @@ const char *gp100_sysex_domain_name(
     static const char *const names[] = {
         "Unknown", "Control", "Performance", "System", "Global",
         "Effect", "Preset", "Genre", "Data", "Cabinet", "User AMP",
-        "Settings", "Transfer"
+        "Settings", "Transfer", "OG edit"
     };
 
     if ((unsigned)domain >= sizeof(names) / sizeof(names[0])) {

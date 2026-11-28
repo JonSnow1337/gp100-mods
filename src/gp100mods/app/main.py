@@ -1,5 +1,4 @@
-"""GP-100 Firmware Builder: OpenGP100 (bundled new firmware) or the original Valeton firmware with a few mods,
-plus updating the pedal over USB."""
+"""GP-100 Firmware Builder: build OpenGP100 (bundled new firmware), update the pedal over USB and edit its presets."""
 from __future__ import annotations
 
 import os
@@ -16,10 +15,13 @@ from gp100mods.bundle import load_manifest
 
 from . import theme
 from .pages import OpenGP100Page, StockPage
+from .editor_page import EditorPage
 from .update_page import UpdatePage
 from .widgets import Card, label
 
 _ARGV: list = []
+SHOW_STOCK_MODS = False        # the "Original firmware + mods" page (pages.StockPage) is hidden; True brings it back
+STOCK_PAGE = 1
 
 
 class MainWindow(QMainWindow):
@@ -53,13 +55,14 @@ class MainWindow(QMainWindow):
         self.nav = QButtonGroup(self)
         self.nav.setExclusive(True)
         self.nav_buttons = []
-        for text in ("OpenGP100", "Original firmware + mods", "Update pedal"):
+        for text in ("OpenGP100", "Original firmware + mods", "Update pedal", "Editor"):
             b = QPushButton(text)
             b.setCheckable(True)
             b.setProperty("nav", True)
             self.nav.addButton(b)
             sv.addWidget(b)
             self.nav_buttons.append(b)
+        self.nav_buttons[STOCK_PAGE].setVisible(SHOW_STOCK_MODS)
         sv.addStretch(1)
         self.status = label("", role="small")
         sv.addWidget(self.status)
@@ -93,6 +96,8 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.og)
         self.stack.addWidget(self.stock)
         self.stack.addWidget(self.update_page)
+        self.editor_page = EditorPage()
+        self.stack.addWidget(self.editor_page)
         cv.addWidget(self.stack, 1)
         outer.addWidget(content, 1)
 
@@ -104,15 +109,17 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1040, 680)
 
     def show_page(self, i):
-        i = i if 0 <= i < self.stack.count() else 0
+        hidden = i == STOCK_PAGE and not SHOW_STOCK_MODS     # also a page remembered from an older version
+        i = i if 0 <= i < self.stack.count() and not hidden else 0
         self.stack.setCurrentIndex(i)
+        self.banner.setVisible(self.valeton_parts is None and i != 3)    # the Editor does not need Valeton's file
         self.nav_buttons[i].setChecked(True)
         self.settings.setValue("page", i)
 
     # ---- the user's own official Valeton firmware
     def _refresh_valeton(self):
         ok = self.valeton_parts is not None
-        self.banner.setVisible(not ok)
+        self.banner.setVisible(not ok and self.stack.currentIndex() != 3)
         self.change.setVisible(ok)
         if ok:
             self.status.setText(f"✔ {self.profile.name} loaded")

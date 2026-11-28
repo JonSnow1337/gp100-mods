@@ -210,6 +210,7 @@ add_library(gp100_core STATIC
     protocol/midi/sysex/vendor_sysex_genre.c
     protocol/midi/sysex/vendor_sysex_global.c
     protocol/midi/sysex/vendor_sysex_live.c
+    protocol/midi/sysex/vendor_sysex_og_edit.c
     protocol/midi/sysex/vendor_sysex_performance.c
     protocol/midi/sysex/vendor_sysex_preset.c
     protocol/midi/sysex/vendor_sysex_settings.c

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gp100-mods"
-version = "0.3.3"
+version = "0.4.0"
 description = "Tools and a desktop app for customising OpenGP100 firmware on the Valeton GP-100 (boot animations, ...)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -12,8 +12,8 @@ license = { text = "MIT" }
 dependencies = ["Pillow>=10", "imageio-ffmpeg>=0.5", "numpy>=1.24"]
 
 [project.optional-dependencies]
-# python-rtmidi: USB MIDI for the Update pedal tab (Linux uses the system's MIDI devices directly). 1.5.8 has ready-made
-# packages up to Python 3.12.
+# python-rtmidi: USB MIDI on Windows and macOS (Linux reads the kernel's raw MIDI device files; WSL has no ALSA sequencer,
+# which rtmidi would need). 1.5.8 has ready-made packages up to Python 3.12.
 app = ["PySide6-Essentials>=6.6",
        "python-rtmidi>=1.5.8; sys_platform == 'win32' or sys_platform == 'darwin'"]
 dev = ["pytest", "unicorn", "pyelftools", "pyinstaller"]
