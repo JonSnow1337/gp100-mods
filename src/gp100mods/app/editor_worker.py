@@ -155,6 +155,11 @@ class EditorWorker(QObject):
         if self._run(lambda: self.client.set_enabled(block, on)):
             self._send_patch()
 
+    @Slot(int, int)
+    def set_footswitch(self, block, value):
+        if self._run(lambda: self.client.set_footswitch(block, value)):
+            self._send_patch()
+
     @Slot(int, int, int)
     def replace_block(self, position, family, algorithm):
         if self._run(lambda: self.client.replace_block(position, family, algorithm)):

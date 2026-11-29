@@ -1,12 +1,12 @@
 {
   "firmwares": [
     {
-      "id": "opengp100-0.3.6",
+      "id": "opengp100-0.3.8",
       "label": "OpenGP100",
-      "version": "0.3.6",
-      "file": "opengp100-0.3.6.sec0",
-      "sha256": "f60b8b60c014053f511710f5df6be0127521f91df8a9f0128d9a1e4d59d7caee",
-      "notes": "Live editing: add, remove and move effects, expression pedal link, empty presets, rename + level + tempo.",
+      "version": "0.3.8",
+      "file": "opengp100-0.3.8.sec0",
+      "sha256": "459a79feb8b2be62081a2c9370f982e4a0a32a13f6b8003296258c287ac1a811",
+      "notes": "The app's Editor can assign effects to the footswitches. Everything else as in 0.3.7.",
       "features": [],
       "fills": [
         {

@@ -28,7 +28,7 @@ class Card(QFrame):
         super().__init__()
         self.setObjectName("card")
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(16, 14, 16, 16)
+        outer.setContentsMargins(18, 16, 18, 18)
         outer.setSpacing(10)
         if title:
             t = QLabel(title.upper())
@@ -64,7 +64,7 @@ class PreviewScreen(QLabel):
         super().__init__()
         self.setFixedSize(F.WIDTH * 2 + 28, F.HEIGHT * 2 + 28)
         self.setAlignment(Qt.AlignCenter)
-        self.setStyleSheet("background:#0e0e10; border:2px solid #3a3b41; border-radius:10px; color:#6d6f78;")
+        self.setStyleSheet("background:#050607; border:2px solid #2f3440; border-radius:14px; color:#5b6272;")
         self.movie = None
         self._tmp = None
         self.show_text("No animation")

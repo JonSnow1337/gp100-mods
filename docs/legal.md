@@ -26,6 +26,9 @@ app works out of the box. Its two Valeton regions are blank; `tests/test_committ
 JBOSound). The original is not in the repository, only the converted WAVs. Anyone distributing a generated file or a packaged app must
 keep the credit in `data/drums/CREDITS.md` (the app shows a short version next to the option). Changes are described there.
 
+**Font (committed, `src/gp100mods/data/fonts/`):** Inter by The Inter Project Authors, SIL Open Font License 1.1, unmodified.
+Anyone distributing the app must keep `data/fonts/LICENSE.txt` with it.
+
 **Never committed (git-ignored):** firmware images (`*.bin`, `*.frmw`), captures (`*.pcapng`), user-data backups
 (`*.ogpbackup`). NXP SDK is fetched at build
 time under its own license.

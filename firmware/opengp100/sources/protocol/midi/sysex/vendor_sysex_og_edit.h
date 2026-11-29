@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-#define GP100_OG_EDIT_PROTOCOL_VERSION 3u
+#define GP100_OG_EDIT_PROTOCOL_VERSION 4u
 #define GP100_OG_EDIT_BASE UINT32_C(0x4f470000)
 #define GP100_OG_EDIT_HELLO UINT32_C(0x4f470000)        /* read */
 #define GP100_OG_EDIT_STATUS UINT32_C(0x4f470001)       /* read */
@@ -25,6 +25,9 @@ extern "C" {
 #define GP100_OG_EDIT_READ_NAMES UINT32_C(0x4f470012)   /* read, raw [start, count] */
 #define GP100_OG_EDIT_SET_PARAM UINT32_C(0x4f470020)    /* write, raw [block id, index, f32 le] */
 #define GP100_OG_EDIT_SET_ENABLED UINT32_C(0x4f470021)  /* write, raw [block id, on] */
+/* write, raw [block id, switches]: 0 none, bit 0 footswitch -, bit 1 footswitch +, or GP100_PATCH_FOOTSWITCH_EXP (4)
+ * for the expression pedal's toe switch, allowed only for the block the expression pedal is linked to */
+#define GP100_OG_EDIT_SET_FOOTSWITCH UINT32_C(0x4f470022)
 #define GP100_OG_EDIT_REPLACE_BLOCK UINT32_C(0x4f470030) /* write, raw [position, family, algorithm u16 le] */
 #define GP100_OG_EDIT_INSERT_BLOCK UINT32_C(0x4f470031) /* write, raw [position, family, algorithm u16 le] */
 #define GP100_OG_EDIT_REMOVE_BLOCK UINT32_C(0x4f470032) /* write, raw [position] */

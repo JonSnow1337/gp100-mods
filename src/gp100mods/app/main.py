@@ -6,7 +6,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from PySide6.QtCore import QSettings, QThreadPool, QTimer, Qt
+from PySide6.QtCore import QSettings, QSize, QThreadPool, QTimer, Qt
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QHBoxLayout, QMainWindow, QMessageBox, QPushButton,
                                QStackedWidget, QVBoxLayout, QWidget)
 
@@ -14,6 +14,7 @@ from gp100mods import __version__, pedal, valeton
 from gp100mods.bundle import load_manifest
 
 from . import theme
+from .look import help_button, nav_icon
 from .pages import OpenGP100Page, StockPage
 from .editor_page import EditorPage
 from .update_page import UpdatePage
@@ -22,6 +23,7 @@ from .widgets import Card, label
 _ARGV: list = []
 SHOW_STOCK_MODS = False        # the "Original firmware + mods" page (pages.StockPage) is hidden; True brings it back
 STOCK_PAGE = 1
+BUILD_PAGES = (0, STOCK_PAGE)  # the pages that need Valeton's file, so the ones that show the banner about it
 
 
 class MainWindow(QMainWindow):
@@ -44,14 +46,18 @@ class MainWindow(QMainWindow):
         # ---- sidebar
         side = QWidget()
         side.setObjectName("sidebar")
-        side.setFixedWidth(250)
+        side.setFixedWidth(196)
         sv = QVBoxLayout(side)
-        sv.setContentsMargins(14, 18, 14, 14)
+        sv.setContentsMargins(12, 20, 12, 14)
         sv.setSpacing(6)
-        brand = label("GP-100 Firmware Builder", wrap=False)
+        brand = label("GP-100", wrap=False)
         brand.setObjectName("brand")
+        brand.setIndent(12)
         sv.addWidget(brand)
-        sv.addSpacing(14)
+        sub = label("Firmware Builder", role="small")
+        sub.setIndent(12)
+        sv.addWidget(sub)
+        sv.addSpacing(18)
         self.nav = QButtonGroup(self)
         self.nav.setExclusive(True)
         self.nav_buttons = []
@@ -59,6 +65,8 @@ class MainWindow(QMainWindow):
             b = QPushButton(text)
             b.setCheckable(True)
             b.setProperty("nav", True)
+            b.setIcon(nav_icon(("build", "build", "update", "edit")[len(self.nav_buttons)]))
+            b.setIconSize(QSize(20, 20))
             self.nav.addButton(b)
             sv.addWidget(b)
             self.nav_buttons.append(b)
@@ -76,16 +84,25 @@ class MainWindow(QMainWindow):
         # ---- content
         content = QWidget()
         cv = QVBoxLayout(content)
-        cv.setContentsMargins(28, 24, 24, 24)
+        cv.setContentsMargins(24, 20, 20, 20)
         cv.setSpacing(16)
-        self.banner = Card("Valeton firmware needed (once)")
+        self.banner = Card()
         self.banner.set_warn(True)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        texts = QVBoxLayout()
+        texts.setSpacing(1)
+        texts.addWidget(label("Add the official Valeton firmware to start (only once)", role="strong"))
         self.banner_text = label("", role="small")
-        self.banner.body.addWidget(self.banner_text)
-        self.banner_btn = QPushButton("Select the official Valeton firmware file…")
+        texts.addWidget(self.banner_text)
+        row.addLayout(texts, 1)
+        self.banner_help = help_button("")
+        row.addWidget(self.banner_help)
+        self.banner_btn = QPushButton("Select file…")
         self.banner_btn.setProperty("primary", True)
         self.banner_btn.clicked.connect(self.pick_valeton)
-        self.banner.body.addWidget(self.banner_btn)
+        row.addWidget(self.banner_btn)
+        self.banner.body.addLayout(row)
         cv.addWidget(self.banner)
         self.stack = QStackedWidget()
         self.og = OpenGP100Page(self.settings, lambda: self.valeton_parts, self.firmwares)
@@ -112,24 +129,24 @@ class MainWindow(QMainWindow):
         hidden = i == STOCK_PAGE and not SHOW_STOCK_MODS     # also a page remembered from an older version
         i = i if 0 <= i < self.stack.count() and not hidden else 0
         self.stack.setCurrentIndex(i)
-        self.banner.setVisible(self.valeton_parts is None and i != 3)    # the Editor does not need Valeton's file
+        self.banner.setVisible(self.valeton_parts is None and i in BUILD_PAGES)
         self.nav_buttons[i].setChecked(True)
         self.settings.setValue("page", i)
 
     # ---- the user's own official Valeton firmware
     def _refresh_valeton(self):
         ok = self.valeton_parts is not None
-        self.banner.setVisible(not ok and self.stack.currentIndex() != 3)
+        self.banner.setVisible(not ok and self.stack.currentIndex() in BUILD_PAGES)
         self.change.setVisible(ok)
         if ok:
             self.status.setText(f"✔ {self.profile.name} loaded")
         else:
             self.status.setText("Official firmware not loaded yet")
-            self.banner_text.setText(
-                f"To protect your pedal, this app only builds on top of the unmodified official {self.profile.name} update file. "
-                "Select your copy once (the official GP-100 app can download it). The app checks it and refuses anything else, "
-                "such as other versions or modified files. Valeton's files are never included in this app, and your copy stays "
-                "on this computer.")
+            self.banner_text.setText(f"{self.profile.name} update file, unmodified. It stays on this computer.")
+            self.banner_help.setToolTip(
+                "<div style='width:300px'>To protect your pedal, this app only builds on top of the unmodified official update file "
+                "(the official GP-100 app can download it). Other versions or modified files are refused. Valeton's files are "
+                "never included in this app.</div>")
         self.og.refresh()
         self.stock.refresh()
         self.update_page.refresh()

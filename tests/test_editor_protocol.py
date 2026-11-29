@@ -95,3 +95,35 @@ def test_set_fields_and_refusals():
         c.set_fields("x", 101, 100)
     with pytest.raises(ValueError):
         c.set_fields("twelve chars", 50, 100)
+
+
+def test_footswitch_assignment_and_the_toe_switch_rule():
+    from fake_og import FakeOg as PresetFake               # the fake with a real preset record
+    from gp100mods.editor import model
+    fake = PresetFake()
+    c = P.Client(fake)
+
+    def switches():
+        return [b.footswitch for b in model.parse_record(c.read_patch()).blocks]
+    assert switches() == [model.FS_NONE, model.FS_NONE]
+    c.set_footswitch(0, model.FS_BOTH)
+    c.set_footswitch(1, model.FS_PLUS)
+    c.set_enabled(0, False)                                     # bypass keeps the assignment
+    assert switches() == [model.FS_BOTH, model.FS_PLUS]
+    assert not model.parse_record(c.read_patch()).blocks[0].enabled
+    with pytest.raises(P.PedalError):
+        c.set_footswitch(0, model.FS_TOE)                       # the expression pedal is not linked to this effect
+    c.set_expression(0, 0, 0.0, 50.0)
+    c.set_footswitch(0, model.FS_TOE)
+    assert switches() == [model.FS_TOE, model.FS_PLUS]
+    c.set_expression(0, 1, 0.0, 50.0)                           # another knob of the same effect keeps the toe switch
+    assert switches()[0] == model.FS_TOE
+    c.set_expression(1, 0, 0.0, 50.0)                           # moving the link to another effect drops it
+    assert switches() == [model.FS_NONE, model.FS_PLUS]
+    c.set_footswitch(1, model.FS_TOE)
+    c.clear_expression()
+    assert switches() == [model.FS_NONE, model.FS_NONE]
+    with pytest.raises(P.PedalError):
+        c.set_footswitch(7, model.FS_PLUS)
+    with pytest.raises(P.PedalError):
+        c.set_footswitch(0, 5)

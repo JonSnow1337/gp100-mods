@@ -34,6 +34,7 @@ typedef struct gp100_midi_cc_apply_result {
     bool rhythm_changed;
     float volume_pedal_percent;
     gp100_volume_pedal_position_t volume_pedal_position;
+    bool performance;     /* a preset change made by playing (stomp, toe switch, tempo): not an unsaved edit */
 } gp100_midi_cc_apply_result_t;
 
 /*

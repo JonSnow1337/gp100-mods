@@ -1715,7 +1715,8 @@ static void GP100_ApplicationApplyMidiResult(
         {
             s_runtime.settings_dirty = true;
         }
-        if ((updates & GP100_UI_UPDATE_PRESET) != 0u)
+        if ((updates & GP100_UI_UPDATE_PRESET) != 0u &&
+            !result->control_change.performance)
         {
             s_runtime.preset_modified = true;
         }

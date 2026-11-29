@@ -1,7 +1,7 @@
 # gp100-mods
 
 An **all-in-one desktop app** for the Valeton GP-100 pedal: patch the firmware, update the pedal over USB and edit your
-presets live. No J-Link, no compiler. Valeton's bootloader and footswitch+PARA recovery stay untouched.
+presets live. Valeton's bootloader and footswitch+PARA recovery stay untouched.
 
 | In one app | What it does |
 | --- | --- |
@@ -10,7 +10,7 @@ presets live. No J-Link, no compiler. Valeton's bootloader and footswitch+PARA r
 | **Edit presets** | Turns knobs, swaps and reorders effects and saves presets on the pedal while you play (OpenGP100 only) |
 
 <p>
-  <img src="docs/img/app-editor.png" width="100%" alt="The app's Editor tab: preset list, signal chain and the knobs of an amp">
+  <img src="docs/img/app-editor.png" width="100%" alt="The app's Editor tab: preset list, signal chain with footswitch tags, and the knobs of an amp">
 </p>
 
 ### OpenGP100 on the pedal
@@ -89,13 +89,14 @@ firmware, backing up, restoring Valeton's firmware and restoring user data. Inst
 
 ## Editing presets
 
-Connect the pedal by USB and open the **Editor** tab. It needs OpenGP100 0.3.6 or newer on the pedal (the version bundled
-with this app), but not Valeton's update file.
+Connect the pedal by USB and open the **Editor** tab. It needs OpenGP100 0.3.6 or newer on the pedal (this app bundles
+0.3.8), but not Valeton's update file.
 
 * Pick a preset from the list, then change its name, level and tempo.
-* Click an effect to turn its knobs or swap it for another one. Its switch bypasses it.
+* Click an effect to turn its knobs and switches or swap it for another one. The switch on its tile bypasses it.
 * Add and remove effects (up to 8), and drag them to reorder the chain.
 * Link the expression pedal to a knob.
+* Choose which footswitch switches an effect on and off in STOMP mode (needs 0.3.8 on the pedal).
 
 Changes play at once, but are only stored when you press **Save to pedal**; **Discard changes** throws them away. Changes made
 on the pedal itself show up after **Refresh**. A slot that does not hold an OpenGP100 preset can be started as an empty one.
@@ -122,7 +123,7 @@ Needs your official V2.1 file, an Arm GNU toolchain (10.3), CMake and git. Paths
 ```sh
 pip install -e .
 python -m gp100mods opengp100-build --stock-fw GP-100-Firmware-V2.1.bin --fetch-deps \
-    --out opengp100-update.bin --register-version 0.3.6 --register-notes "what changed"
+    --out opengp100-update.bin --register-version 0.3.8 --register-notes "what changed"
 ```
 
 This builds OpenGP100 as a Valeton update file, adds the app's reserved areas and (with `--register-version`) adds it to the bundle.

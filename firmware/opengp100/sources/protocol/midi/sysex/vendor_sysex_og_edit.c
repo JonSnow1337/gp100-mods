@@ -213,6 +213,22 @@ gp100_og_edit_result_t gp100_og_edit_handle(
         effect->preset_changed = status == GP100_OG_EDIT_OK;
         return done(address, status, response, capacity, length);
     }
+    if (address == GP100_OG_EDIT_SET_FOOTSWITCH) {
+        gp100_patch_block_t block;
+        gp100_og_edit_status_t status = GP100_OG_EDIT_BAD_REQUEST;
+        if (raw_length == 2u && raw[1] <= GP100_PATCH_FOOTSWITCH_EXP) {
+            if (!find_block(preset, raw[0], &block)) {
+                status = GP100_OG_EDIT_BAD_BLOCK;
+            } else {
+                block.footswitches = raw[1];
+                /* refused: the toe switch for a block the expression pedal is not linked to */
+                status = gp100_patch_update(preset, &block)
+                    ? GP100_OG_EDIT_OK : GP100_OG_EDIT_BAD_PARAMETER;
+            }
+        }
+        effect->preset_changed = status == GP100_OG_EDIT_OK;
+        return done(address, status, response, capacity, length);
+    }
     if (address == GP100_OG_EDIT_REPLACE_BLOCK) {
         gp100_og_edit_status_t status = GP100_OG_EDIT_BAD_REQUEST;
         if (raw_length == 4u && raw[1] < GP100_EFFECT_FAMILY_COUNT) {

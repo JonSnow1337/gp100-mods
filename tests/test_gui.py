@@ -69,6 +69,19 @@ def make_gif(path, frames=3):
     ims[0].save(path, save_all=True, append_images=ims[1:], duration=60, loop=0)
 
 
+def test_nothing_is_cut_off_at_the_smallest_window_size(window):
+    from PySide6.QtWidgets import QScrollArea
+    window.resize(window.minimumSize())
+    for index in (0, 2):                                  # the two pages that scroll up and down, never sideways
+        window.show_page(index)
+        for mode in ("default", "custom"):
+            window.og.media.set_mode(mode)
+            wait(100)
+            area = window.stack.currentWidget().findChild(QScrollArea)
+            assert area.widget().minimumSizeHint().width() <= area.viewport().width(), (index, mode)
+    assert window.width() == window.minimumWidth()
+
+
 def test_default_animation_is_shown_in_the_app(window):
     assert default_ready(window)
     og = window.og

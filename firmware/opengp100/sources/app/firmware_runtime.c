@@ -283,6 +283,19 @@ bool gp100_firmware_runtime_init(
     return true;
 }
 
+/* Stomping effects on and off, tapping the tempo and the expression pedal's toe switch are playing, not editing:
+ * what they change stays in the working copy (SAVE stores it) but is not an "unsaved change". */
+static bool is_performance_control(const gp100_event_t *event)
+{
+    gp100_ui_control_event_t decoded;
+
+    return gp100_decode_ui_control_event(event, &decoded) &&
+           (decoded.kind == GP100_UI_CONTROL_EXPRESSION_ACTIVATE ||
+            decoded.kind == GP100_UI_CONTROL_FOOTSWITCH_PAIR ||
+            (decoded.kind == GP100_UI_CONTROL_BUTTON &&
+             decoded.control <= GP100_BUTTON_FOOTSWITCH_PLUS));
+}
+
 bool gp100_firmware_runtime_handle_event(
     gp100_firmware_runtime_t *runtime,
     const gp100_event_t *event,
@@ -354,7 +367,8 @@ bool gp100_firmware_runtime_handle_event(
             next_result.live.expression.apply.volume_position)) {
         return false;
     }
-    if ((next_result.live.ui_updates & GP100_UI_UPDATE_PRESET) != 0u) {
+    if ((next_result.live.ui_updates & GP100_UI_UPDATE_PRESET) != 0u &&
+        !is_performance_control(event)) {
         runtime->preset_modified = !next_result.live.preset_loaded;
     }
     if (runtime->ui.patch_editor.restore_clean) {

@@ -1,9 +1,13 @@
-"""Editor controls: a knob you drag, scroll or type into; an on/off switch; a chain tile."""
+"""Editor controls: a knob you drag, scroll or type into; switches and lists for the parameters that are not
+numbers; a chain tile."""
 from __future__ import annotations
 
-from PySide6.QtCore import QMimeData, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QDoubleValidator, QDrag, QFont, QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QApplication, QHBoxLayout, QLineEdit, QMenu, QWidget
+import math
+
+from PySide6.QtCore import QMimeData, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QDoubleValidator, QDrag, QFont, QFontMetrics, QLinearGradient, QPainter, QPen
+from PySide6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                               QMenu, QVBoxLayout, QWidget)
 
 from .theme import C
 
@@ -11,22 +15,39 @@ DRAG_PIXELS = 220          # pixels of mouse travel for the whole range
 FINE_FACTOR = 5            # Shift = this much finer
 
 
-class Knob(QWidget):
-    """Drag up/down (Shift = fine), mouse wheel, arrow keys, double-click to type a number, right-click to reset."""
+def release_focus(widget):
+    """Call before hiding `widget`. Hiding the control that has the keyboard focus makes Qt hand the focus to the next one and
+    scroll it into view, so a rebuilt chain or knob panel would jump to its far end."""
+    focused = QApplication.focusWidget()
+    if focused is not None and (focused is widget or widget.isAncestorOf(focused)):
+        focused.clearFocus()
+
+
+def _exp_badge(p: QPainter, rect: QRectF):
+    """The "EXP" tag on whatever the expression pedal moves."""
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(C["warn"]))
+    p.drawRoundedRect(rect, 5, 5)
+    f = QFont(p.font()); f.setPixelSize(10); f.setBold(True); p.setFont(f)
+    p.setPen(QColor(C["on_accent"]))
+    p.drawText(rect, Qt.AlignCenter, "EXP")
+
+
+class Control(QWidget):
+    """One parameter in the panel, whatever it looks like: the value, the right-click menu (reset, expression pedal), the name
+    underneath and the EXP badge."""
     valueChanged = Signal(float)          # only for changes made by the user
     expressionToggled = Signal(bool)      # right-click menu: link / unlink the expression pedal
+
+    W, H = 112, 132
 
     def __init__(self, name: str, minimum: float, maximum: float, step: float, decimals: int, default: float):
         super().__init__()
         self.name, self.min, self.max, self.step, self.decimals, self.default = name, minimum, maximum, step, decimals, default
         self._value = minimum
-        self._drag = None
-        self._edit = None
         self.exp_state = None             # None = menu entry hidden, False = not linked, True = linked
-        self.setFixedSize(112, 132)
-        self.setCursor(Qt.SizeVerCursor)
+        self.setFixedSize(self.W, self.H)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setToolTip("Drag up/down (Shift = fine)  ·  scroll  ·  double-click to type  ·  right-click to reset")
 
     # -- value
     def value(self) -> float:
@@ -39,16 +60,53 @@ class Knob(QWidget):
             self._value = v
             self.update()
 
-    def text(self) -> str:
-        return f"{self._value:.{self.decimals}f}"
+    def text(self, value: float | None = None) -> str:
+        return f"{self._value if value is None else value:.{self.decimals}f}"
 
     def _user_set(self, v: float):
         v = round((min(self.max, max(self.min, v)) - self.min) / self.step) * self.step + self.min
         v = round(min(self.max, max(self.min, v)), 4)
         if v != self._value:
-            self._value = v
-            self.update()
+            self.set_value(v)
             self.valueChanged.emit(v)
+
+    # -- menu
+    def _menu(self) -> QMenu:
+        menu = QMenu(self)
+        menu.addAction(f"Reset to {self.text(self.default)}", lambda: self._user_set(self.default))
+        return menu
+
+    def contextMenuEvent(self, e):
+        menu = self._menu()
+        if self.exp_state is not None:
+            menu.addSeparator()
+            if self.exp_state:
+                menu.addAction("Remove expression pedal link", lambda: self.expressionToggled.emit(False))
+            else:
+                menu.addAction("Control with expression pedal", lambda: self.expressionToggled.emit(True))
+        menu.exec(e.globalPos())
+
+    # -- drawing
+    def _paint_label(self, p: QPainter):
+        f = QFont(self.font()); f.setPixelSize(13); p.setFont(f)
+        p.setPen(QColor(C["muted"]))
+        p.drawText(QRectF(0, 98, self.width(), 22), Qt.AlignCenter, self.name)
+        if self.exp_state:
+            _exp_badge(p, QRectF(self.width() - 34, 0, 34, 16))
+
+
+class Knob(Control):
+    """Drag up/down (Shift = fine), mouse wheel, arrow keys, double-click to type a number, right-click to reset."""
+
+    W, H = 108, 124
+
+    def __init__(self, name: str, minimum: float, maximum: float, step: float, decimals: int, default: float):
+        super().__init__(name, minimum, maximum, step, decimals, default)
+        self.accent = C["accent"]          # the editor sets the colour of the effect's group
+        self._drag = None
+        self._edit = None
+        self.setCursor(Qt.SizeVerCursor)
+        self.setToolTip("Drag up/down (Shift = fine)  ·  scroll  ·  double-click to type  ·  right-click to reset")
 
     # -- mouse / keyboard
     def mousePressEvent(self, e):
@@ -71,17 +129,10 @@ class Knob(QWidget):
             self._drag = None
             self.start_typing()
 
-    def contextMenuEvent(self, e):
-        menu = QMenu(self)
-        menu.addAction(f"Reset to {self.default:g}", lambda: self._user_set(self.default))
+    def _menu(self) -> QMenu:
+        menu = super()._menu()
         menu.addAction("Type a value…", self.start_typing)
-        if self.exp_state is not None:
-            menu.addSeparator()
-            if self.exp_state:
-                menu.addAction("Remove expression pedal link", lambda: self.expressionToggled.emit(False))
-            else:
-                menu.addAction("Control with expression pedal", lambda: self.expressionToggled.emit(True))
-        menu.exec(e.globalPos())
+        return menu
 
     def wheelEvent(self, e):
         notches = e.angleDelta().y() / 120
@@ -108,7 +159,7 @@ class Knob(QWidget):
         v.setNotation(QDoubleValidator.StandardNotation)
         edit.setValidator(v)
         edit.setAlignment(Qt.AlignCenter)
-        edit.setGeometry(26, 40, 60, 28)
+        edit.setGeometry(self.width() // 2 - 30, 36, 60, 28)
         edit.selectAll()
         edit.editingFinished.connect(self._finish_typing)
         edit.show()
@@ -130,30 +181,178 @@ class Knob(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        cx, cy, r = self.width() / 2, 52, 40
-        p.setBrush(QColor("#1e1f22"))
-        p.setPen(QPen(QColor(C["border"]), 2))
-        p.drawEllipse(QRectF(cx - r, cy - r, 2 * r, 2 * r))
+        cx, cy, r = self.width() / 2, 50, 44
+        accent = QColor(self.accent)
         frac = 0 if self.max == self.min else (self._value - self.min) / (self.max - self.min)
-        ring = QRectF(cx - r + 6, cy - r + 6, 2 * r - 12, 2 * r - 12)
-        p.setPen(QPen(QColor("#3a3c42"), 4, Qt.SolidLine, Qt.RoundCap))
-        p.drawArc(ring, 225 * 16, -270 * 16)
-        p.setPen(QPen(QColor(C["accent_hover"] if self.hasFocus() else C["accent"]), 4, Qt.SolidLine, Qt.RoundCap))
+        track = QRectF(cx - r + 3, cy - r + 3, 2 * r - 6, 2 * r - 6)
+        p.setPen(QPen(QColor(C["track"]), 5, Qt.SolidLine, Qt.RoundCap))
+        p.drawArc(track, 225 * 16, -270 * 16)
         if frac > 0:
-            p.drawArc(ring, 225 * 16, int(-270 * frac * 16))
-        f = QFont(self.font()); f.setPointSize(13); f.setBold(True); p.setFont(f)
+            p.setPen(QPen(accent, 5, Qt.SolidLine, Qt.RoundCap))
+            p.drawArc(track, 225 * 16, int(-270 * frac * 16))
+        cap = QRectF(cx - 33, cy - 33, 66, 66)
+        shade = QLinearGradient(cap.topLeft(), cap.bottomLeft())
+        shade.setColorAt(0, QColor("#303645"))
+        shade.setColorAt(1, QColor("#161920"))
+        p.setBrush(shade)
+        p.setPen(QPen(accent if self.hasFocus() else QColor("#3a4152"), 1.5))
+        p.drawEllipse(cap)
+        angle = math.radians(225 - 270 * frac)
+        dx, dy = math.cos(angle), -math.sin(angle)
+        p.setPen(QPen(QColor(C["text"]), 3, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(cx + 22 * dx, cy + 22 * dy), QPointF(cx + 28 * dx, cy + 28 * dy))
+        f = QFont(self.font()); f.setPixelSize(18); f.setBold(True); p.setFont(f)
         p.setPen(QColor(C["text"]))
-        p.drawText(QRectF(cx - r, cy - 12, 2 * r, 24), Qt.AlignCenter, self.text())
-        f.setPointSize(10); f.setBold(False); p.setFont(f)
-        p.setPen(QColor(C["muted"]))
-        p.drawText(QRectF(0, cy + r + 6, self.width(), 22), Qt.AlignCenter, self.name)
-        if self.exp_state:
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(C["warn"]))
-            p.drawRoundedRect(QRectF(self.width() - 34, 0, 34, 16), 6, 6)
-            p.setPen(QColor("#1e1f22"))
-            f.setPointSize(8); f.setBold(True); p.setFont(f)
-            p.drawText(QRectF(self.width() - 34, 0, 34, 16), Qt.AlignCenter, "EXP")
+        p.drawText(cap, Qt.AlignCenter, self.text())
+        self._paint_label(p)
+
+
+class ChoiceControl(Control):
+    """A parameter with a few named values: `choices[0]` is the value `minimum`, the next one minimum + 1, and so on."""
+
+    def __init__(self, name: str, choices: tuple, minimum: float, default: float):
+        super().__init__(name, minimum, minimum + len(choices) - 1, 1.0, 0, default)
+        self.choices = tuple(choices)
+
+    def set_value(self, v: float):
+        super().set_value(float(round(v)))
+
+    def index(self) -> int:
+        return int(self._value - self.min)
+
+    def text(self, value: float | None = None) -> str:
+        return self.choices[int(round((self._value if value is None else value) - self.min))]
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Up, Qt.Key_Left):
+            self._user_set(self._value - 1)
+        elif e.key() in (Qt.Key_Down, Qt.Key_Right):
+            self._user_set(self._value + 1)
+        else:
+            super().keyPressEvent(e)
+
+
+class SwitchControl(ChoiceControl):
+    """An on/off parameter: a click anywhere on it flips it. The mouse wheel is left to the panel, so scrolling never flips it."""
+
+    def __init__(self, name: str, choices: tuple, minimum: float, default: float):
+        super().__init__(name, choices, minimum, default)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Click to switch  ·  right-click for more")
+
+    def flip(self):
+        self._user_set(self.min if self.index() else self.max)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.setFocus()
+        e.accept()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.flip()
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Space, Qt.Key_Return, Qt.Key_Enter):
+            self.flip()
+        elif e.key() in (Qt.Key_Up, Qt.Key_Right):
+            self._user_set(self.max)
+        elif e.key() in (Qt.Key_Down, Qt.Key_Left):
+            self._user_set(self.min)
+        else:
+            Control.keyPressEvent(self, e)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        on = bool(self.index())
+        p.setPen(QPen(QColor(C["text"]), 1) if self.hasFocus() else Qt.NoPen)
+        p.setBrush(QColor(C["accent"] if on else "#5a5d66"))
+        p.drawRoundedRect(QRectF(22, 30, 68, 34), 17, 17)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor("white"))
+        p.drawEllipse(QRectF(59 if on else 25, 33, 28, 28))
+        f = QFont(self.font()); f.setPointSize(11); f.setBold(True); p.setFont(f)
+        p.setPen(QColor(C["text"] if on else C["muted"]))
+        p.drawText(QRectF(0, 70, self.width(), 20), Qt.AlignCenter, self.text())
+        self._paint_label(p)
+
+
+class ButtonsControl(ChoiceControl):
+    """Two named values (Cool / Hot): both are shown, a click picks one."""
+
+    def __init__(self, name: str, choices: tuple, minimum: float, default: float):
+        super().__init__(name, choices, minimum, default)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Click a choice  ·  right-click for more")
+
+    def button_rect(self, i: int) -> QRectF:
+        return QRectF(10, 19 + 30 * i, 92, 28)
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            self.setFocus()
+        e.accept()
+
+    def mouseReleaseEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            for i in range(len(self.choices)):
+                if self.button_rect(i).contains(e.position()):
+                    self._user_set(self.min + i)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        f = QFont(self.font()); f.setPointSize(10); p.setFont(f)
+        for i, text in enumerate(self.choices):
+            r, on = self.button_rect(i), i == self.index()
+            edge = C["text"] if on and self.hasFocus() else C["accent"] if on else C["border"]
+            p.setPen(QPen(QColor(edge), 1))
+            p.setBrush(QColor(C["accent"] if on else C["input"]))
+            p.drawRoundedRect(r, 5, 5)
+            p.setPen(QColor(C["on_accent"] if on else C["muted"]))
+            p.drawText(r, Qt.AlignCenter, text)
+        self._paint_label(p)
+
+
+class _ListBox(QComboBox):
+    def wheelEvent(self, e):
+        e.ignore()                        # scrolling the panel must not change a value on the way past
+
+
+class ListControl(ChoiceControl):
+    """Three or more named values: a drop-down list."""
+
+    def __init__(self, name: str, choices: tuple, minimum: float, default: float):
+        super().__init__(name, choices, minimum, default)
+        self.box = _ListBox(self)
+        self.box.addItems(list(self.choices))
+        self.box.setMaxVisibleItems(len(self.choices))
+        self.box.setContextMenuPolicy(Qt.NoContextMenu)          # right-click reaches this control's menu
+        self.box.setGeometry(4, 36, 104, 32)
+        self.box.activated.connect(lambda i: self._user_set(self.min + i))
+        self.setFocusProxy(self.box)
+
+    def set_value(self, v: float):
+        super().set_value(v)
+        self.box.setCurrentIndex(self.index())
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        self._paint_label(p)
+
+
+def make_control(param, name: str | None = None, default: float | None = None) -> Control:
+    """The control the pedal's own screen suggests for this parameter: switch, two buttons, list or knob."""
+    name = param.name if name is None else name
+    default = param.default if default is None else default
+    if not param.choices:
+        return Knob(name, param.min, param.max, param.step, param.decimals, default)
+    kind = SwitchControl if param.choices == ("Off", "On") else ButtonsControl if len(param.choices) == 2 else ListControl
+    control = kind(name, param.choices, param.min, default)
+    control.set_value(param.min)          # shows the first choice until the real value is set
+    return control
 
 
 class Switch(QAbstractButton):
@@ -178,28 +377,107 @@ class Switch(QAbstractButton):
 
 MIME = "application/x-gp100-block"
 
+# what switches an effect on and off (model.FS_*): the short name, and the tags drawn on its tile
+FOOTSWITCH_NAMES = ("None", "−", "+", "Both", "Toe")
+FOOTSWITCH_TAGS = ((), ("−",), ("+",), ("−", "+"), ("TOE",))
+
+
+def _footswitch_tags(p: QPainter, value: int):
+    x = 4.0
+    for text in FOOTSWITCH_TAGS[value] if 0 <= value < len(FOOTSWITCH_TAGS) else ():
+        word = len(text) > 1
+        box = QRectF(x, 13, 28 if word else 18, 18)
+        p.setPen(QPen(QColor(C["input"]), 1))
+        p.setBrush(QColor(C["text"]))
+        p.drawRoundedRect(box, 9, 9)
+        f = QFont(p.font()); f.setPixelSize(9 if word else 15); f.setBold(True); p.setFont(f)
+        p.setPen(QColor(C["bg"]))
+        p.drawText(box.adjusted(0, 0, 0, 0 if word else -2), Qt.AlignCenter, text)
+        x += box.width() + 2
+
+
+class FootswitchLine(QWidget):
+    """What each footswitch switches, in one line under the chain; long lists are shortened (the tooltip has all of it)."""
+    EMPTY = "No effect is assigned to a footswitch."
+    CHIP_GAP, GROUP_GAP = 6, 18
+
+    def __init__(self):
+        super().__init__()
+        self.groups = []                       # (tag, "name, name")
+        self.setFixedHeight(20)
+        self.setMinimumWidth(100)
+
+    def set_groups(self, groups):
+        self.groups = [(tag, ", ".join(names)) for tag, names in groups]
+        self.setToolTip("\n".join(f"{tag}   {names}" for tag, names in self.groups))
+        self.update()
+
+    def text(self) -> str:
+        """Everything the line stands for, not shortened."""
+        return "    ".join(f"{tag}: {names}" for tag, names in self.groups) or self.EMPTY
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        f = QFont(self.font()); f.setPixelSize(12); p.setFont(f)
+        metrics = QFontMetrics(f)
+        if not self.groups:
+            p.setPen(QColor(C["muted"]))
+            p.drawText(self.rect(), Qt.AlignLeft | Qt.AlignVCenter, metrics.elidedText(self.EMPTY, Qt.ElideRight, self.width()))
+            return
+        chips = [34 if len(tag) > 1 else 18 for tag, _ in self.groups]
+        room = self.width() - sum(chips) - len(chips) * self.CHIP_GAP - (len(chips) - 1) * self.GROUP_GAP
+        widths = [0] * len(self.groups)
+        natural = [metrics.horizontalAdvance(names) + 1 for _, names in self.groups]
+        for left, i in enumerate(sorted(range(len(natural)), key=natural.__getitem__)):   # short lists keep their length,
+            widths[i] = max(0, min(natural[i], room // (len(natural) - left)))           # long ones share what is left
+            room -= widths[i]
+        x = 0
+        for (tag, names), chip, width in zip(self.groups, chips, widths):
+            box = QRectF(x, 2, chip, 16)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(C["text"]))
+            p.drawRoundedRect(box, 4, 4)
+            bold = QFont(f); bold.setBold(True); bold.setPixelSize(10 if len(tag) > 1 else 13); p.setFont(bold)
+            p.setPen(QColor(C["bg"]))
+            p.drawText(box, Qt.AlignCenter, tag)
+            x += chip + self.CHIP_GAP
+            p.setFont(f)
+            p.setPen(QColor(C["muted"]))
+            p.drawText(QRectF(x, 0, width, self.height()), Qt.AlignLeft | Qt.AlignVCenter,
+                       metrics.elidedText(names, Qt.ElideRight, width))
+            x += width + self.GROUP_GAP
+
 
 class Tile(QWidget):
-    """One block of the signal chain: picture, name, bypass switch. Drag it to move it; right-click for more."""
+    """One block of the signal chain: picture, name, bypass switch. Drag it to move it; right-click for more.
+    Tiles shrink from W to MIN_W so that a full chain of eight fits the smallest window."""
     clicked = Signal()
     toggled = Signal(bool)
     contextRequested = Signal(object)     # global position
 
-    W, H = 128, 92
+    W, H, MIN_W = 112, 134, 64
 
-    def __init__(self, family: str, name: str, enabled: bool, selected: bool, picture=None, position: int = 0, exp: bool = False):
+    def __init__(self, family: str, name: str, enabled: bool, selected: bool, picture=None, position: int = 0, exp: bool = False,
+                 color: str = C["muted"], footswitch: int = 0):
         super().__init__()
         self.family, self.name, self.selected, self.picture, self.position, self.exp = family, name, selected, picture, position, exp
+        self.color, self.footswitch = color, footswitch
         self._press = None
-        self.setFixedSize(self.W, self.H)
+        self.setMinimumSize(self.MIN_W, self.H)
+        self.setMaximumSize(self.W, self.H)
         self.setCursor(Qt.PointingHandCursor)
-        self.setToolTip("Click to edit  ·  drag to move  ·  right-click for more")
+        on_switch = f"\nFootswitch: {FOOTSWITCH_NAMES[footswitch]}" if 0 < footswitch < len(FOOTSWITCH_NAMES) else ""
+        self.setToolTip(f"{family}: {name}{on_switch}\nClick to edit  ·  drag to move  ·  right-click for more")
         self.switch = Switch()
         self.switch.setParent(self)
-        self.switch.move(self.width() - 44, 8)
         self.switch.setChecked(enabled)
         self.switch.toggled.connect(self.toggled)
         self.switch.toggled.connect(lambda _: self.update())
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.switch.move((self.width() - self.switch.width()) // 2, self.height() - 26)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -229,30 +507,52 @@ class Tile(QWidget):
     def sizeHint(self):
         return QSize(self.W, self.H)
 
+    def _name_lines(self, width: int):
+        """The effect name in at most two lines (smaller if needed, shortened as a last resort), and its font."""
+        f = QFont(self.font()); f.setPixelSize(12); f.setBold(True)
+        if QFontMetrics(f).horizontalAdvance(self.name) > width:
+            f.setPixelSize(11)
+        metrics = QFontMetrics(f)
+        lines = [""]
+        for word in self.name.split():
+            trial = (lines[-1] + " " + word).strip()
+            if metrics.horizontalAdvance(trial) <= width or not lines[-1]:
+                lines[-1] = trial
+            else:
+                lines.append(word)
+        if len(lines) > 2:
+            lines = [lines[0], " ".join(lines[1:])]
+        return "\n".join(metrics.elidedText(line, Qt.ElideRight, width) for line in lines), f
+
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         on = self.switch.isChecked()
-        p.setBrush(QColor(C["card"]))
-        p.setPen(QPen(QColor(C["accent"] if self.selected else C["border"]), 2 if self.selected else 1))
-        p.drawRoundedRect(QRectF(1, 1, self.width() - 2, self.height() - 2), 8, 8)
+        color = QColor(self.color)
+        box = QRectF(1, 1, self.width() - 2, self.height() - 2)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(C["raised"]))
+        p.drawRoundedRect(box, 10, 10)
+        tint = QColor(color)
+        tint.setAlpha(34 if self.selected else 0)
+        p.setBrush(tint)
+        p.setPen(QPen(color if self.selected else QColor(C["border"]), 2 if self.selected else 1))
+        p.drawRoundedRect(box, 10, 10)
+        p.setOpacity(1.0 if on else 0.35)
+        p.setPen(Qt.NoPen)
+        p.setBrush(color)
+        p.drawRoundedRect(QRectF(14, 6, self.width() - 28, 4), 2, 2)
         if self.picture is not None:
-            p.setOpacity(1.0 if on else 0.4)
-            p.drawPixmap(10, 8, self.picture)
-            p.setOpacity(1.0)
-        f = QFont(self.font()); f.setPointSize(8); p.setFont(f)
-        p.setPen(QColor(C["muted"]))
-        p.drawText(QRectF(10, 62, 90, 12), Qt.AlignLeft | Qt.AlignVCenter, self.family.upper())
-        f.setPointSize(11); f.setBold(True); p.setFont(f)
+            p.drawPixmap(int((self.width() - self.picture.width()) / 2), 17, self.picture)
+        p.setOpacity(1.0)
+        area = QRectF(4, 71, self.width() - 8, 34)
+        text, f = self._name_lines(int(area.width()))
+        p.setFont(f)
         p.setPen(QColor(C["text"] if on else C["muted"]))
-        p.drawText(QRectF(10, 72, self.width() - 14, 18), Qt.AlignLeft | Qt.AlignVCenter, self.name)
+        p.drawText(area, Qt.AlignCenter, text)
+        _footswitch_tags(p, self.footswitch)
         if self.exp:
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(C["warn"]))
-            p.drawRoundedRect(QRectF(self.width() - 44, 34, 34, 16), 6, 6)
-            p.setPen(QColor("#1e1f22"))
-            f.setPointSize(8); p.setFont(f)
-            p.drawText(QRectF(self.width() - 44, 34, 34, 16), Qt.AlignCenter, "EXP")
+            _exp_badge(p, QRectF(self.width() - 31, 50 if self.footswitch else 13, 28, 14))   # below the footswitch tags
 
 
 class AddTile(QWidget):
@@ -261,7 +561,7 @@ class AddTile(QWidget):
 
     def __init__(self, enabled: bool = True):
         super().__init__()
-        self.setFixedSize(72, Tile.H)
+        self.setFixedSize(44, Tile.H)
         self.setEnabled(enabled)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip("Add an effect")
@@ -292,7 +592,7 @@ class ChainStrip(QWidget):
     """The tiles in a row. Accepts a dragged tile and reports where it was dropped."""
     moveRequested = Signal(int, int)      # from position, to position (final index)
 
-    GAP = 10
+    GAP = 6
 
     def __init__(self):
         super().__init__()
@@ -304,6 +604,7 @@ class ChainStrip(QWidget):
         self.setAcceptDrops(True)
 
     def clear(self):
+        release_focus(self)
         self.tiles = []
         while self.row.count():
             w = self.row.takeAt(0).widget()
@@ -363,15 +664,51 @@ class ChainStrip(QWidget):
             p.drawLine(self._marker, 4, self._marker, self.height() - 4)
 
 
+class ExpressionBox(QFrame):
+    """Beside the knobs: which one the expression pedal moves, and its heel and toe values (put into `knobs`). The two are
+    stacked when there is room and sit side by side in a low window."""
+    TALL = 300                            # height from which the two fit above each other
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("expBox")
+        self.setMinimumHeight(180)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(1, 10, 1, 8)
+        outer.setSpacing(2)
+        self.text = QLabel()
+        self.text.setProperty("role", "small")
+        self.text.setWordWrap(True)
+        self.text.setAlignment(Qt.AlignHCenter)
+        outer.addWidget(self.text)
+        outer.addStretch(1)
+        self.knobs = QBoxLayout(QBoxLayout.LeftToRight)
+        self.knobs.setSpacing(0)
+        self.knobs.setAlignment(Qt.AlignCenter)
+        outer.addLayout(self.knobs)
+        outer.addStretch(1)
+        self._arrange()
+
+    def _arrange(self):
+        tall = self.height() >= self.TALL
+        self.knobs.setDirection(QBoxLayout.TopToBottom if tall else QBoxLayout.LeftToRight)
+        self.setFixedWidth(132 if tall else 218)       # 218: three knobs still fit beside it in the smallest window
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._arrange()
+
+
 class KnobGrid(QWidget):
-    """Knobs that wrap to the width they are given, so any number of parameters fits."""
-    GAP = 10
+    """Controls in centred rows that wrap to the width they are given, so any number of parameters fits."""
+    GAP = 6
 
     def __init__(self):
         super().__init__()
         self.knobs = []
 
     def clear(self):
+        release_focus(self)
         for k in self.knobs:
             k.hide()
             k.setParent(None)
@@ -388,12 +725,22 @@ class KnobGrid(QWidget):
     def relayout(self):
         if not self.knobs:
             return
-        w, h = self.knobs[0].width(), self.knobs[0].height()
+        w = max(k.width() for k in self.knobs)
+        h = max(k.height() for k in self.knobs)
+        count = len(self.knobs)
         per_row = max(1, (self.width() + self.GAP) // (w + self.GAP))
+        if count > per_row:                                   # even rows: 4 + 4 rather than 7 + 1
+            rows = -(-count // per_row)
+            per_row = -(-count // rows)
+        rows = -(-count // per_row)
+        total = rows * h + (rows - 1) * self.GAP
+        top = max(0, (self.height() - total) // 2)
         for n, k in enumerate(self.knobs):
-            k.move((n % per_row) * (w + self.GAP), (n // per_row) * (h + self.GAP))
-        rows = (len(self.knobs) + per_row - 1) // per_row
-        self.setMinimumHeight(rows * (h + self.GAP))
+            r, c = divmod(n, per_row)
+            in_row = min(per_row, count - r * per_row)
+            left = (self.width() - (in_row * w + (in_row - 1) * self.GAP)) // 2
+            k.move(left + c * (w + self.GAP) + (w - k.width()) // 2, top + r * (h + self.GAP))
+        self.setMinimumHeight(total)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)

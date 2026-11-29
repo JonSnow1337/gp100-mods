@@ -361,6 +361,10 @@ bool gp100_midi_cc_apply_action(
             memcmp(&rhythm, &next_rhythm, sizeof(rhythm)) != 0;
         rhythm = next_rhythm;
     }
+    /* A MIDI foot controller doing what the footswitches and toe switch do. */
+    next_result.performance = action->target == GP100_MIDI_CC_EFFECT_ENABLE ||
+                              action->target == GP100_MIDI_CC_EXPRESSION_TARGET ||
+                              action->target == GP100_MIDI_CC_TEMPO_BPM;
     *runtime->ui = ui;
     *runtime->preset = preset;
     *runtime->settings = settings;

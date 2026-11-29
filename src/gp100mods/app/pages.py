@@ -16,6 +16,7 @@ from gp100mods.bootanim import format as F
 from gp100mods.stock import about_text, boot_gif, master_volume, wah_in_mod
 
 from .widgets import Card, PreviewScreen, form_row, label
+from .look import FoldCard, ToggleRow, help_button
 from .workers import Job
 
 MEDIA_FILTER = ("Animations, videos and images (*.gif *.apng *.webp *.png *.jpg *.jpeg *.bmp "
@@ -46,6 +47,7 @@ class PreviewPanel(Card):
         self.progress.setRange(0, 100)
         self.progress.setTextVisible(False)
         self.body.addWidget(self.progress)
+        self.progress.hide()
         self.info = label("", role="small")
         self.info.setMinimumHeight(34)
         self.body.addWidget(self.info)
@@ -53,6 +55,10 @@ class PreviewPanel(Card):
         self.space.setRange(0, 1000)
         self.space.setTextVisible(False)
         self.body.addWidget(self.space)
+
+    def set_progress(self, v):
+        self.progress.setValue(v)
+        self.progress.setVisible(0 < v < 100)
 
     def reset(self, text):
         self.screen.show_text(text)
@@ -123,6 +129,8 @@ class MediaCard(Card):
         self.fps = QDoubleSpinBox(); self.fps.setRange(2, 30); self.fps.setValue(15); self.fps.setSuffix(" fps")
         self.speed = QDoubleSpinBox(); self.speed.setRange(0.25, 4); self.speed.setSingleStep(0.25); self.speed.setValue(1.0)
         self.maxs = QDoubleSpinBox(); self.maxs.setRange(0.5, 10); self.maxs.setValue(5.0); self.maxs.setSuffix(" s")
+        for box in (self.fps, self.speed, self.maxs):
+            box.lineEdit().setTextMargins(8, 0, 0, 0)
         self.colors = QSlider(Qt.Horizontal)
         self.colors.setRange(8, 256 if kind == "gpba" else 127)
         self.colors.setValue(128 if kind == "gpba" else 127)
@@ -357,7 +365,7 @@ class BasePage(QWidget):
         self.settings, self.get_parts = settings, get_parts
         outer = QHBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.setSpacing(20)
+        outer.setSpacing(16)
 
         left = QWidget()
         self.left = QVBoxLayout(left)
@@ -373,7 +381,7 @@ class BasePage(QWidget):
         outer.addWidget(scroll, 1)
 
         right = QWidget()
-        right.setFixedWidth(F.WIDTH * 2 + 28 + 32 + 4)
+        right.setFixedWidth(F.WIDTH * 2 + 28 + 36 + 4)
         rv = QVBoxLayout(right)
         rv.setContentsMargins(0, 0, 0, 0)
         rv.setSpacing(14)
@@ -384,7 +392,9 @@ class BasePage(QWidget):
         self.generate.setProperty("primary", True)
         self.generate.clicked.connect(self.generate_file)
         rv.addWidget(self.generate)
-        rv.addWidget(label(self.erase_note, role="small"))
+        self.why = label("", role="small")
+        self.why.setAlignment(Qt.AlignCenter)
+        rv.addWidget(self.why)
         rv.addStretch(1)
         outer.addWidget(right, 0)
 
@@ -393,15 +403,14 @@ class BasePage(QWidget):
         media.previewReady.connect(self.screen.play)
         media.previewCleared.connect(lambda: self.panel.reset(self.media.empty_text()))
         media.infoChanged.connect(self._info)
-        media.progressChanged.connect(self.panel.progress.setValue)
+        media.progressChanged.connect(self.panel.set_progress)
         media.failed.connect(self._media_failed)
         media.stateChanged.connect(self.refresh)
 
     def finish(self):
         """Last step of a page: the install instructions, then push everything up."""
-        help_card = Card("How to install")
-        help_card.body.addWidget(label(self.install_help, role="small"))
-        self.left.addWidget(help_card)
+        self.help_card = FoldCard("How to install", self.install_help)
+        self.left.addWidget(self.help_card)
         self.left.addStretch(1)
 
     def _info(self, text, permille):
@@ -413,6 +422,16 @@ class BasePage(QWidget):
         self.panel.progress.setValue(0)
         self.screen.show_text("Could not convert")
         self.panel.info.setText(msg)
+
+    def hint_text(self, ready: str) -> str:
+        """The line under Generate: why it is disabled, or `ready`."""
+        if self.get_parts() is None:
+            return "Select the official firmware file first (top of this page)."
+        if self.media.ready:
+            return ready
+        if self.media.mode == "custom" and not self.media.media:
+            return "Choose an animation file."
+        return "Waiting for the animation…"
 
     def refresh(self):
         raise NotImplementedError
@@ -444,6 +463,8 @@ class OpenGP100Page(BasePage):
         self.presets = []                 # converted presets (presets.Preset), slot P01 first
         self.preset_files = []
         c1 = Card("Firmware")                              # always the newest bundled build, so there is no version picker
+        self.version_label = label("", role="h2")
+        c1.body.addWidget(self.version_label)
         self.notes = label("", role="small")
         c1.body.addWidget(self.notes)
         self.left.addWidget(c1)
@@ -451,34 +472,29 @@ class OpenGP100Page(BasePage):
         self.options_card = Card("Options")
         self.left.addWidget(self.options_card)
 
-        self.fine_master = QCheckBox("Finer MASTER volume steps (quieter low end)")
-        self.fine_master.setChecked(True)
-        self.fine_master_note = label("Fixes MASTER being too loud: the quiet end of the knob gets much finer steps, the new 20 is "
-                                      "about as loud as the old 2. The loudest setting is unchanged.", role="small")
-        self.options_card.body.addWidget(self.fine_master)
-        self.options_card.body.addWidget(self.fine_master_note)
-
-        self.live_preview = QCheckBox("Hear effects while browsing the effect list (live preview)")
-        self.live_preview.setChecked(True)
-        self.live_preview_note = label("When you scroll through effects on the pedal, the highlighted one plays right away; EXIT puts the "
-                                       "old one back. Untick if you do not want sound changes (or a small click) while scrolling: "
-                                       "then an effect only loads when you press PARA.", role="small")
-        self.options_card.body.addWidget(self.live_preview)
-        self.options_card.body.addWidget(self.live_preview_note)
-
-        self.new_drums = QCheckBox("New drum sounds")
-        self.new_drums.setChecked(True)
-        self.new_drums_note = label("A new set of drum sounds (CrocellKit); the rhythms stay Valeton's. Untick to keep the original "
-                                    "Valeton drum sounds. Credit: drum sounds from CrocellKit by Lars Muldjord (CC BY 4.0).",
-                                    role="small")
-        self.options_card.body.addWidget(self.new_drums)
-        self.options_card.body.addWidget(self.new_drums_note)
+        self.fine_master = ToggleRow("Finer MASTER volume steps", "Quieter low end.",
+                                     "Fixes MASTER being too loud: the quiet end of the knob gets much finer steps, the new 20 is "
+                                     "about as loud as the old 2. The loudest setting is unchanged.")
+        self.live_preview = ToggleRow("Live preview", "Hear effects while browsing the effect list.",
+                                      "When you scroll through effects on the pedal, the highlighted one plays right away; EXIT puts "
+                                      "the old one back. Turn off if you do not want sound changes (or a small click) while "
+                                      "scrolling: then an effect only loads when you press PARA.")
+        self.new_drums = ToggleRow("New drum sounds", "CrocellKit by Lars Muldjord (CC BY 4.0).",
+                                   "A new set of drum sounds; the rhythms stay Valeton's. Turn off to keep the original Valeton "
+                                   "drum sounds.")
+        for row in (self.fine_master, self.live_preview, self.new_drums):
+            row.setChecked(True)
+            self.options_card.body.addWidget(row)
+        self.fine_master_note, self.live_preview_note, self.new_drums_note = self.fine_master, self.live_preview, self.new_drums
 
         self.presets_card = Card("Presets")
-        self.presets_card.body.addWidget(label(
+        top = QHBoxLayout()
+        top.addWidget(label("Put Valeton .prst presets in slots P01, P02, …", role="small"), 1)
+        top.addWidget(help_button(
             "Add presets from the Valeton editor (.prst files). They are converted to OpenGP100 presets and installed in "
             "slots P01, P02, ... in the order you add them (up to 99). A slot shows its installed preset until you save "
-            "something else there; a factory reset brings them back. With none added, every slot starts empty.", role="small"))
+            "something else there; a factory reset brings them back. With none added, every slot starts empty."))
+        self.presets_card.body.addLayout(top)
         row = QWidget()
         rl = QHBoxLayout(row)
         rl.setContentsMargins(0, 0, 0, 0)
@@ -488,10 +504,10 @@ class OpenGP100Page(BasePage):
         self.clear_presets_btn.clicked.connect(self.clear_presets)
         rl.addWidget(self.add_presets_btn)
         rl.addWidget(self.clear_presets_btn)
-        rl.addStretch(1)
-        self.presets_card.body.addWidget(row)
+        rl.addSpacing(6)
         self.presets_info = label("", role="small")
-        self.presets_card.body.addWidget(self.presets_info)
+        rl.addWidget(self.presets_info, 1)
+        self.presets_card.body.addWidget(row)
         self.left.addWidget(self.presets_card)
         self._update_presets_info()
 
@@ -516,13 +532,14 @@ class OpenGP100Page(BasePage):
         fw = self.current_firmware()
         if not fw:
             return
-        self.notes.setText(f"{fw.label}  (v{fw.version})" + (f" - {fw.notes}" if fw.notes else ""))
+        self.version_label.setText(f"{fw.label}  v{fw.version}")
+        self.notes.setText(fw.notes or "")
         has_drums = "drum samples" in {f.name for f in fw.fills}     # only builds that have the drum-sample region
         self.new_drums.setEnabled(has_drums)
         self.new_drums.setVisible(has_drums)
         self.new_drums_note.setVisible(has_drums)
-        while self.options_card.body.count() > 6:           # keep the fixed checkboxes (fine MASTER, live preview, new drums) and their notes
-            it = self.options_card.body.takeAt(6)
+        while self.options_card.body.count() > 3:           # keep the fixed checkboxes (fine MASTER, live preview, new drums) and their notes
+            it = self.options_card.body.takeAt(3)
             if it.widget():
                 it.widget().deleteLater()
         has_fine = features.supports_fine_master(fw.load())
@@ -533,12 +550,10 @@ class OpenGP100Page(BasePage):
         self.live_preview_note.setVisible(has_preview)
         self.feature_boxes = {}
         for ft in fw.features:
-            cb = QCheckBox(ft.label)
-            cb.setChecked(ft.default)
-            self.options_card.body.addWidget(cb)
-            if ft.description:
-                self.options_card.body.addWidget(label(ft.description, role="small"))
-            self.feature_boxes[ft.id] = cb
+            row = ToggleRow(ft.label, ft.description or "")
+            row.setChecked(ft.default)
+            self.options_card.body.addWidget(row)
+            self.feature_boxes[ft.id] = row
         self.options_card.setVisible(bool(fw.features) or has_fine or has_preview)
         self.presets_card.setVisible(features.supports_presets(fw.load()))
         self.refresh()
@@ -598,6 +613,7 @@ class OpenGP100Page(BasePage):
     # -- state
     def refresh(self):
         self.generate.setEnabled(bool(self.current_firmware()) and self.get_parts() is not None and self.media.ready)
+        self.why.setText(self.hint_text(f"Ready. {self.erase_note}"))
 
     def selected_patches(self):
         fw = self.current_firmware()
@@ -682,6 +698,7 @@ class StockPage(BasePage):
 
     def refresh(self):
         self.generate.setEnabled(self.get_parts() is not None and self.media.ready)
+        self.why.setText(self.hint_text(self.erase_note))
 
     def build_bytes(self) -> bytes:
         data = self.get_parts().file

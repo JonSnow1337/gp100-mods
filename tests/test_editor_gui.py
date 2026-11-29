@@ -1,9 +1,11 @@
 """The Editor tab against a fake pedal (offscreen Qt)."""
 import struct
+import sys
 import time
 
 import pytest
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtCore import QEvent, QObject
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from fake_og import FakeOg, make_record
 from gp100mods.app.editor_page import EditorPage
@@ -43,7 +45,7 @@ def value(fake, block_id, slot):
 
 def test_shows_preset_chain_and_firmware_names(page):
     assert page.patch.name == "WAH" and [b.effect.name for b in page.patch.blocks][0] == "Muff"
-    assert page.title.text() == "Editor: WAH"
+    assert page.name_edit.text() == "WAH" and page.slot_badge.text() == "P01" and not page.title.isVisible()
     assert list(page.knobs) == [0, 1, 2] and [k.name for k in page.knobs.values()] == ["Sustain", "Tone", "Volume"]
     assert page.names[0] == "WAH" and page.preset_list.count() == 99
     assert not page.save_btn.isEnabled()
@@ -290,7 +292,7 @@ def test_rename_level_and_tempo(page, qapp):
     page.level_spin.setValue(70)
     assert wait_for(lambda: bytes(page.fake.record[2:9]) == b"My Tone", qapp)
     assert wait_for(lambda: struct.unpack_from("<HH", page.fake.record, 0x272) == (120, 70), qapp)
-    assert page.modified and page.title.text() == "Editor: My Tone"
+    assert page.modified and page.name_edit.text() == "My Tone"
     page.tempo_spin.setValue(90)
     assert wait_for(lambda: struct.unpack_from("<HH", page.fake.record, 0x272)[0] == 90, qapp)
     assert wait_for(lambda: page.preset_list.item(0).text().endswith("My Tone"), qapp)
@@ -330,5 +332,267 @@ def test_hiding_the_tab_while_connecting_gives_the_port_back(qapp):
         p.hide()                                           # the user switched to another tab while it was connecting
         assert wait_for(lambda: closed == [1], qapp)       # the connection that finished afterwards was closed again
         assert not p.connected_ok
+    finally:
+        p.shutdown(); p.close()
+
+
+# ------------------------------------------------------------------ switches, lists, Sync, scrolling
+def page_with(qapp, blocks, size=None):
+    """A page on a fake pedal whose preset holds `blocks`: (family, effect name, {parameter name: value})."""
+    fake = FakeOg()
+    record = []
+    for family, effect, values in blocks:
+        e = next(e for e in fake.cat.effects(family) if e.name == effect)
+        record.append((family, e.id, True, {p.slot: values.get(p.name, p.default) for p in e.params}))
+    fake.stored[0] = make_record("T", record)
+    fake.record = bytearray(fake.stored[0])
+    p = EditorPage(connector=fake.connector)
+    p.fake = fake
+    if size:
+        p.resize(*size)
+    p.show()
+    assert wait_for(lambda: p.patch is not None and p.names, qapp)
+    return p
+
+
+def stored(page, name, block=0):
+    b = page.patch.blocks[block]
+    return value(page.fake, b.id, next(p.slot for p in b.effect.params if p.name == name))
+
+
+def control(page, name):
+    return next(k for k in page.knobs.values() if k.name == name)
+
+
+def click(widget, x, y):
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+    QTest.mouseClick(widget, Qt.LeftButton, Qt.NoModifier, QPoint(x, y))
+
+
+def scroll_wheel(widget):
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    event = QWheelEvent(QPointF(20, 20), QPointF(20, 20), QPoint(0, 0), QPoint(0, -120), Qt.NoButton, Qt.NoModifier,
+                        Qt.NoScrollPhase, False)
+    QApplication.sendEvent(widget, event)
+
+
+def test_switch_and_list_parameters(qapp):
+    from gp100mods.app.editor_widgets import Knob, ListControl, SwitchControl
+    p = page_with(qapp, [(0, "Hammy", {})])
+    try:
+        harmony, rng = control(p, "Harmony"), control(p, "Range")
+        assert type(harmony) is SwitchControl and type(rng) is ListControl and type(control(p, "VOL")) is Knob
+        assert harmony.text() == "Off" and rng.box.currentText() == "+1 Oct" and rng.box.count() == 6
+        click(harmony, 56, 47)
+        assert wait_for(lambda: stored(p, "Harmony") == 1.0, qapp) and harmony.text() == "On" and p.modified
+        click(harmony, 56, 47)
+        assert wait_for(lambda: stored(p, "Harmony") == 0.0, qapp)
+        rng.box.setCurrentIndex(5); rng.box.activated.emit(5)
+        assert wait_for(lambda: stored(p, "Range") == 5.0, qapp)
+        scroll_wheel(harmony); scroll_wheel(rng.box)                     # scrolling past must not change them
+        wait_for(lambda: False, qapp, 100)
+        assert harmony.value() == 0.0 and rng.value() == 5.0
+    finally:
+        p.shutdown(); p.close()
+
+
+def test_two_named_values_are_two_buttons(qapp):
+    from gp100mods.app.editor_widgets import ButtonsControl
+    p = page_with(qapp, [(0, "T-Wah", {})])
+    try:
+        mode = control(p, "Mode")
+        assert type(mode) is ButtonsControl and mode.choices == ("Guitar", "Bass")
+        click(mode, 56, 63)
+        assert wait_for(lambda: stored(p, "Mode") == 1.0, qapp) and mode.text() == "Bass"
+        click(mode, 56, 33)
+        assert wait_for(lambda: stored(p, "Mode") == 0.0, qapp)
+    finally:
+        p.shutdown(); p.close()
+
+
+def test_sync_switch_turns_time_into_note_values(qapp):
+    from gp100mods.app.editor_widgets import Knob, ListControl
+    p = page_with(qapp, [(7, "Sweet", {"Time": 640})])
+    try:
+        assert type(control(p, "Time")) is Knob and control(p, "Time").value() == 640
+        click(control(p, "Sync"), 56, 47)
+        time_ = control(p, "Time")
+        assert type(time_) is ListControl and time_.text() == "1/4"      # the pedal restarts it at a quarter note
+        assert wait_for(lambda: stored(p, "Sync") == 1.0 and stored(p, "Time") == 4.0, qapp)
+        time_.box.setCurrentIndex(7); time_.box.activated.emit(7)
+        assert wait_for(lambda: stored(p, "Time") == 7.0, qapp) and time_.text() == "1/8"
+        block = p.patch.blocks[0]
+        p._expression_toggled(block, next(q for q in block.effect.params if q.name == "Time"), True)
+        assert wait_for(lambda: p.patch.expression is not None and p.exp_knobs, qapp)
+        assert (p.patch.expression.heel, p.patch.expression.toe) == (0.0, 10.0)
+        assert [k.text() for k in p.exp_knobs] == ["1/1", "1/16"]
+        click(control(p, "Sync"), 56, 47)
+        assert type(control(p, "Time")) is Knob and control(p, "Time").value() == control(p, "Time").default
+        assert wait_for(lambda: stored(p, "Sync") == 0.0 and stored(p, "Time") == control(p, "Time").default, qapp)
+    finally:
+        p.shutdown(); p.close()
+
+
+def test_a_synced_preset_is_shown_in_note_values(qapp):
+    p = page_with(qapp, [(7, "Sweet", {"Sync": 1, "Time": 5})])
+    try:
+        assert control(p, "Time").text() == "1/4D"
+    finally:
+        p.shutdown(); p.close()
+
+
+def test_every_effect_gets_controls_that_fit_its_ranges():
+    cat = model.catalog()
+    for family in range(len(cat.families)):
+        for effect in cat.effects(family):
+            for param in effect.params:
+                if param.choices:
+                    assert len(param.choices) == param.max - param.min + 1, (effect.name, param.name)
+                if param.sync_slot is not None:
+                    selector = next(q for q in effect.params if q.slot == param.sync_slot)
+                    assert selector.choices == ("Off", "On") and len(param.synced().choices) == 11
+    hammy = next(e for e in cat.effects(0) if e.name == "Hammy")
+    assert [bool(q.choices) for q in hammy.params] == [True, True, False, False]
+
+
+def test_a_full_chain_fits_and_switching_an_effect_off_keeps_the_scroll_position(qapp):
+    p = page_with(qapp, [(1, "Muff", {})] * 8, size=(800, 600))
+    try:
+        p.activateWindow()
+        presets = p.preset_list.verticalScrollBar()
+        assert wait_for(lambda: len(p.chain.tiles) == 8 and presets.maximum() > 40, qapp)
+        presets.setValue(40)
+        before = p.patch.blocks[0].enabled
+        click(p.chain.tiles[0].switch, 18, 9)
+        assert wait_for(lambda: p.fake.record[model.BLOCK_START + 1] & 1 != before, qapp)
+        wait_for(lambda: False, qapp, 300)                          # the re-read patch has been drawn
+        assert presets.value() == 40
+        assert all(p.chain.rect().contains(t.geometry()) for t in p.chain.tiles)    # no effect is out of sight
+    finally:
+        p.shutdown(); p.close()
+
+
+def test_without_a_pedal_only_the_connect_card_is_shown(qapp):
+    from gp100mods.app.editor_worker import NotReady
+
+    def nobody():
+        raise NotReady("Looking for the pedal…")
+    p = EditorPage(connector=nobody)
+    try:
+        p.show()
+        wait_for(lambda: False, qapp, 400)
+        assert p.offline.isVisible() and not p.online.isVisible() and not p.footer.isVisible()
+        assert p.title.isVisible() and not p.fields_row.isVisible()
+    finally:
+        p.shutdown(); p.close()
+
+
+@pytest.mark.parametrize("size", [(800, 600), (1400, 900)])
+def test_heel_and_toe_stay_inside_their_box(qapp, size):
+    p = page_with(qapp, [(1, "Muff", {})], size=size)
+    try:
+        block = p.patch.blocks[0]
+        p._expression_toggled(block, block.effect.params[0], True)
+        assert wait_for(lambda: p.exp_knobs and p.exp_row.isVisible(), qapp)
+        wait_for(lambda: False, qapp, 300)
+        heel, toe = p.exp_knobs
+        assert p.exp_row.rect().contains(heel.geometry()) and p.exp_row.rect().contains(toe.geometry())
+        assert not heel.geometry().intersects(toe.geometry())
+    finally:
+        p.shutdown(); p.close()
+
+
+def test_three_knobs_stay_on_one_row_beside_the_expression_box_in_a_small_window(qapp):
+    p = page_with(qapp, [(1, "Muff", {})], size=(800, 600))      # about the room the page has in the smallest window
+    try:
+        block = p.patch.blocks[0]
+        p._expression_toggled(block, block.effect.params[0], True)
+        assert wait_for(lambda: p.exp_knobs and p.exp_row.isVisible(), qapp)
+        wait_for(lambda: False, qapp, 300)
+        assert len({k.y() for k in p.knobs.values()}) == 1
+    finally:
+        p.shutdown(); p.close()
+
+
+def test_drawing_does_not_lose_references(page, qapp):
+    """A PySide6 bug (6.12.0, Python before 3.12) drops a reference to None per drawing call until the app crashes."""
+    tile, knob = page.chain.tiles[0], page.knobs[0]
+    before = sys.getrefcount(None)
+    for _ in range(100):
+        tile.repaint()
+        knob.repaint()
+    assert before - sys.getrefcount(None) < 100, "this PySide6 version leaks references while drawing"
+
+
+def test_redrawing_never_flashes_a_stray_window(page, qapp):
+    """A widget shown before it has a parent appears as a small window of its own for a moment."""
+    stray = []
+
+    class Watch(QObject):
+        def eventFilter(self, obj, event):
+            if event.type() == QEvent.Show and isinstance(obj, QWidget) and obj.isWindow() and obj is not page:
+                stray.append(type(obj).__name__)
+            return False
+    watch = Watch()
+    qapp.installEventFilter(watch)
+    try:
+        def settle():
+            wait_for(lambda: False, qapp, 200)
+        page.chain.tiles[0].switch.click(); settle()                       # bypass
+        page._select(1); settle()
+        block = page.patch.blocks[1]
+        page._expression_toggled(block, block.effect.params[0], True); settle()
+        page._expression_toggled(page.patch.blocks[1], page.patch.blocks[1].effect.params[0], False); settle()
+        for _ in range(6):                                                  # up to a full chain, where the "+" is hidden
+            page._insert_block(0, 1, page.cat.effects(1)[0].index); settle()
+        assert len(page.patch.blocks) == 8
+        page._remove_block(0); settle()
+    finally:
+        qapp.removeEventFilter(watch)
+    assert stray == []
+
+
+def test_assigning_a_footswitch_shows_on_the_tile_and_under_the_chain(page, qapp):
+    from PySide6.QtWidgets import QMenu
+    assert page.fs_overview.text() == "No effect is assigned to a footswitch." and page.fs_btn.isEnabled()
+    assert page.fs_btn.text() == "Footswitch: None ▾"
+    menu = QMenu(page)
+    page._fill_footswitch_menu(menu, page.patch.blocks[0])
+    choices = {a.text(): a for a in menu.actions() if a.isCheckable()}
+    assert not choices["Toe switch: link the expression pedal first"].isEnabled()
+    choices["+  footswitch"].trigger()
+    assert wait_for(lambda: page.patch.blocks[0].footswitch == model.FS_PLUS, qapp)
+    assert page.chain.tiles[0].footswitch == model.FS_PLUS and page.fs_btn.text() == "Footswitch: + ▾"
+    assert "Muff" in page.fs_overview.text() and page.modified and page.save_btn.isEnabled()
+    page._set_footswitch(page.patch.blocks[1], model.FS_BOTH)
+    assert wait_for(lambda: page.chain.tiles[1].footswitch == model.FS_BOTH, qapp)
+    assert page.fs_overview.text().count(page.patch.blocks[1].effect.name) == 2      # listed under - and under +
+
+    block = page.patch.blocks[0]
+    page._expression_toggled(block, block.effect.params[0], True)
+    assert wait_for(lambda: page.patch.expression is not None, qapp)
+    menu = QMenu(page)
+    page._fill_footswitch_menu(menu, page.patch.blocks[0])
+    next(a for a in menu.actions() if a.text() == "Toe switch (expression pedal)").trigger()
+    assert wait_for(lambda: page.chain.tiles[0].footswitch == model.FS_TOE, qapp)
+    assert "TOE" in page.fs_overview.text()
+
+
+def test_firmware_without_footswitch_editing_only_shows_them(qapp):
+    fake = FakeOg()
+    fake.protocol = 3
+    fake.record[model.BLOCK_START + 1] |= model.FS_MINUS << 1           # assigned on the pedal itself
+    p = EditorPage(connector=fake.connector)
+    try:
+        p.show()
+        assert wait_for(lambda: p.patch is not None and p.names, qapp)
+        assert p.chain.tiles[0].footswitch == model.FS_MINUS and "Muff" in p.fs_overview.text()
+        assert not p.fs_btn.isEnabled() and "0.3.8" in p.message.text()
+        sent = len(fake.calls)
+        p._set_footswitch(p.patch.blocks[0], model.FS_PLUS)
+        wait_for(lambda: False, qapp, 200)
+        assert len(fake.calls) == sent
     finally:
         p.shutdown(); p.close()

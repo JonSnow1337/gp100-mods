@@ -521,6 +521,95 @@ static void test_unsaved_warning(void)
            value == 0);
 }
 
+/* Playing (stomps, toe switch, tap tempo) changes the working copy without marking it unsaved; edits still do. */
+static void test_performance_is_not_unsaved(void)
+{
+    static int32_t looper_storage[128];
+    patch_fixture_t fixture = {0};
+    gp100_settings_record_t settings;
+    gp100_patch_block_t stomp, linked;
+    empty_patch(&fixture.slots[0]);
+    empty_patch(&fixture.slots[1]);
+    assert(gp100_patch_insert(&fixture.slots[0], 0u, GP100_EFFECT_PRE_FX, 0u) == GP100_PATCH_OK);
+    assert(gp100_patch_insert(&fixture.slots[0], 1u, GP100_EFFECT_PRE_FX, 0u) == GP100_PATCH_OK);
+    assert(gp100_patch_insert(&fixture.slots[1], 0u, GP100_EFFECT_PRE_FX, 0u) == GP100_PATCH_OK);
+    assert(gp100_patch_block_at(&fixture.slots[0], 0u, &stomp));
+    stomp.footswitches = 1u;                                   /* footswitch - */
+    assert(gp100_patch_update(&fixture.slots[0], &stomp));
+    assert(gp100_patch_block_at(&fixture.slots[0], 1u, &linked));
+    assert(gp100_patch_expression_set(&fixture.slots[0], &(gp100_patch_expression_t){
+        .block_id = linked.id, .parameter = 0u, .heel = 0.0f, .toe = 99.0f}));
+    linked.footswitches = GP100_PATCH_FOOTSWITCH_EXP;          /* the toe switch bypasses it */
+    assert(gp100_patch_update(&fixture.slots[0], &linked));
+    assert(gp100_make_development_settings(&settings));
+    assert(gp100_settings_set_i16(&settings, GP100_SETTINGS_FOOTSWITCH_MODE, GP100_FOOTSWITCH_MODE_STOMP));
+    gp100_settings_update_crc(&settings);
+    assert(gp100_firmware_runtime_init(&fixture.runtime, 0u, &fixture.slots[0], &settings,
+                                       looper_storage, 128u, 0u, 239u));
+    gp100_firmware_runtime_t *runtime = &fixture.runtime;
+
+    /* Footswitch in Play: the block changes, nothing is "unsaved", PARA switches at once. */
+    button(&fixture, GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_RELEASE);
+    assert(gp100_patch_block_at(&runtime->preset, 0u, &stomp) && !stomp.enabled);
+    assert(!runtime->preset_modified && !fixture.event.preset_became_modified);
+    assert(!runtime->effects.slots[stomp.id].enabled);
+
+    /* Footswitch in Edit and Drum mode too. */
+    button(&fixture, GP100_BUTTON_EDIT, GP100_BUTTON_RELEASE);
+    button(&fixture, GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_RELEASE);
+    assert(gp100_patch_block_at(&runtime->preset, 0u, &stomp) && stomp.enabled);
+    assert(!runtime->preset_modified);
+    button(&fixture, GP100_BUTTON_EXIT, GP100_BUTTON_RELEASE);
+    assert(gp100_ui_runtime_set_mode(&runtime->ui, GP100_UI_MODE_DRUM, &runtime->preset, &runtime->settings));
+    button(&fixture, GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_RELEASE);
+    assert(gp100_patch_block_at(&runtime->preset, 0u, &stomp) && !stomp.enabled);
+    assert(!runtime->preset_modified);
+    assert(gp100_ui_runtime_set_mode(&runtime->ui, GP100_UI_MODE_PLAY, &runtime->preset, &runtime->settings));
+
+    /* Expression toe switch: flips the pedal's mode and the linked block. */
+    gp100_expression_pedal_target_t before_target, after_target;
+    assert(gp100_preset_expression_pedal_target(&runtime->preset, &before_target));
+    assert(gp100_patch_block_at(&runtime->preset, 1u, &linked));
+    const bool linked_before = linked.enabled;
+    dispatch(&fixture, GP100_EXPRESSION_ACTIVATE_EVENT_PREFIX | 250u);
+    assert(gp100_preset_expression_pedal_target(&runtime->preset, &after_target) && after_target != before_target);
+    assert(gp100_patch_block_at(&runtime->preset, 1u, &linked) && linked.enabled != linked_before);
+    assert(!runtime->preset_modified);
+    dispatch(&fixture, GP100_EXPRESSION_POSITION_EVENT_PREFIX | 100u);
+    assert(!runtime->preset_modified);
+
+    /* Tap tempo: hold footswitch - to turn it on, then tap. */
+    button(&fixture, GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_HOLD);
+    assert(runtime->ui.tap_tempo_enabled && !runtime->preset_modified);
+    button(&fixture, GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_RELEASE);   /* end of the hold */
+    button(&fixture, GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_RELEASE);
+    button(&fixture, GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_RELEASE);
+    assert(gp100_preset_tempo_bpm(&runtime->preset) == 250u && !runtime->preset_modified);
+    button(&fixture, GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_HOLD);
+    button(&fixture, GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_RELEASE);
+    assert(!runtime->ui.tap_tempo_enabled);
+
+    runtime->clock_ms = 2000u;
+    knob(&fixture, GP100_ENCODER_PARA, true);
+    assert(!runtime->ui.unsaved_warning && runtime->ui.logical_preset == 1u);
+    knob(&fixture, GP100_ENCODER_PARA, false);
+    assert(runtime->ui.logical_preset == 0u);
+    /* The stored preset is back: playing changes were never saved. */
+    assert(gp100_patch_block_at(&runtime->preset, 0u, &stomp) && stomp.enabled);
+
+    /* A real edit still warns, and playing afterwards does not clear the mark. */
+    button(&fixture, GP100_BUTTON_EDIT, GP100_BUTTON_RELEASE);
+    knob(&fixture, GP100_ENCODER_QUICK_2, true);
+    assert(runtime->preset_modified);
+    button(&fixture, GP100_BUTTON_EXIT, GP100_BUTTON_RELEASE);
+    button(&fixture, GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_RELEASE);
+    dispatch(&fixture, GP100_EXPRESSION_ACTIVATE_EVENT_PREFIX | 250u);
+    assert(runtime->preset_modified);
+    runtime->clock_ms = 4000u;
+    knob(&fixture, GP100_ENCODER_PARA, true);
+    assert(runtime->ui.unsaved_warning && runtime->ui.logical_preset == 0u);
+}
+
 static void test_stomp_thumbnails(void)
 {
     static uint16_t pixels[160u * 128u];
@@ -1385,6 +1474,7 @@ int main(void)
     test_hint_swap();
     test_clear_preset();
     test_unsaved_warning();
+    test_performance_is_not_unsaved();
     test_live_preview();
     test_picker_navigation();
     test_quick_remove_and_undo();

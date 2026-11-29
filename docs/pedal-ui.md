@@ -42,6 +42,8 @@ appear as white chips on the bottom line, for example `[PARA] keep  [EXIT] cance
 * A **\*** next to the preset number means unsaved edits. In Play, turning PARA with unsaved edits first shows **UNSAVED CHANGES**;
   turn PARA again to go on (the edits are lost) or press SAVE to keep them. The footswitches never ask, so switching presets on
   stage is always instant. The warning can be switched off in **GLOBAL > Editing** (Quick 3, "Unsaved": WARN / NO WARN).
+* Playing is not editing: switching effects on and off with the footswitches, the expression pedal's toe switch, tap tempo and
+  the same controls sent over MIDI do not count as unsaved edits. SAVE still stores the state you see.
 * On the Edit and Signal Chain screens the bottom line alternates between two hints every second or two (for example `[HOLD PARA] signal chain`).
   Touch any control and the first hint comes back.
 

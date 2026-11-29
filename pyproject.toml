@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "gp100-mods"
-version = "0.4.0"
+version = "0.4.1"
 description = "Tools and a desktop app for customising OpenGP100 firmware on the Valeton GP-100 (boot animations, ...)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -14,7 +14,9 @@ dependencies = ["Pillow>=10", "imageio-ffmpeg>=0.5", "numpy>=1.24"]
 [project.optional-dependencies]
 # python-rtmidi: USB MIDI on Windows and macOS (Linux reads the kernel's raw MIDI device files; WSL has no ALSA sequencer,
 # which rtmidi would need). 1.5.8 has ready-made packages up to Python 3.12.
-app = ["PySide6-Essentials>=6.6",
+# PySide6 below 6.12: in 6.12.0 on Python 3.10 and 3.11 every QPainter.setPen / setBrush loses a reference to None, which
+# ends in a crash ("deallocating None") after enough drawing. test_drawing_does_not_lose_references checks a newer one.
+app = ["PySide6-Essentials>=6.6,<6.12",
        "python-rtmidi>=1.5.8; sys_platform == 'win32' or sys_platform == 'darwin'"]
 dev = ["pytest", "unicorn", "pyelftools", "pyinstaller"]
 

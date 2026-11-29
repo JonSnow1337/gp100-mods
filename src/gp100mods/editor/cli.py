@@ -1,6 +1,6 @@
 """`python -m gp100mods edit ...` : try the live-edit protocol from the command line.
 
-Reads (hello, status, patch, names) only read. set/on/off/replace change the pedal's working copy of the current preset
+Reads (hello, status, patch, names) only read. set/on/off/footswitch/replace change the pedal's working copy of the current preset
 (not saved). save and recall are the only ones that matter for what is stored."""
 from __future__ import annotations
 
@@ -46,6 +46,8 @@ def main(argv=None):
     s.add_argument("block", type=int); s.add_argument("index", type=int); s.add_argument("value", type=float)
     for name in ("on", "off"):
         o = sub.add_parser(name); o.add_argument("block", type=int)
+    k = sub.add_parser("footswitch", help="what switches a block: BLOCK_ID VALUE (0 none, 1 -, 2 +, 3 both, 4 toe switch)")
+    k.add_argument("block", type=int); k.add_argument("value", type=int, choices=range(5))
     r = sub.add_parser("replace", help="change a block's effect: POSITION FAMILY ALGORITHM")
     r.add_argument("position", type=int); r.add_argument("family", type=int); r.add_argument("algorithm", type=int)
     i = sub.add_parser("insert", help="add an effect: POSITION FAMILY ALGORITHM")
@@ -73,6 +75,7 @@ def main(argv=None):
             elif a.cmd == "set": print("applied", client.set_param(a.block, a.index, a.value))
             elif a.cmd == "on": client.set_enabled(a.block, True)
             elif a.cmd == "off": client.set_enabled(a.block, False)
+            elif a.cmd == "footswitch": client.set_footswitch(a.block, a.value)
             elif a.cmd == "replace": client.replace_block(a.position, a.family, a.algorithm)
             elif a.cmd == "insert": client.insert_block(a.position, a.family, a.algorithm)
             elif a.cmd == "remove": client.remove_block(a.position)

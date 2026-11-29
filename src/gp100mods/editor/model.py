@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import struct
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -12,6 +12,9 @@ RECORD_BYTES = 0x30E
 NATIVE_MAGIC_AT = 0x308
 BLOCK_START, BLOCK_SIZE, MAX_BLOCKS = 0x20, 68, 8
 PARAMS_PER_BLOCK = 15
+
+# what switches a block on and off: bits for the two footswitches, or (only for the expression pedal's block) its toe switch
+FS_NONE, FS_MINUS, FS_PLUS, FS_BOTH, FS_TOE = 0, 1, 2, 3, 4
 
 
 @dataclass(frozen=True)
@@ -22,6 +25,15 @@ class Param:
     min: float
     max: float
     default: float
+    choices: tuple = ()              # a switch or list on the pedal: its text for min, min+1, ... max (() = a knob)
+    sync_slot: int | None = None     # a Sync switch in this slot turns the parameter into the note values below
+    sync_choices: tuple = ()
+    sync_default: float = 0.0
+
+    def synced(self) -> "Param":
+        """This parameter while its Sync switch is on: a list of note values."""
+        return replace(self, min=0.0, max=float(len(self.sync_choices) - 1), default=self.sync_default,
+                       choices=self.sync_choices)
 
     @property
     def step(self) -> float:
@@ -42,6 +54,14 @@ class Effect:
     params: tuple
 
 
+def _param(p: dict) -> Param:
+    sync = p.get("sync")
+    extra = {} if sync is None else {"sync_slot": sync["slot"], "sync_choices": tuple(sync["choices"]),
+                                     "sync_default": sync["default"]}
+    return Param(p["index"], p["slot"], p["name"] or f"Param {p['index']}", p["min"], p["max"], p["default"],
+                 tuple(p.get("choices", ())), **extra)
+
+
 class Catalog:
     def __init__(self, data: dict):
         self.families = [f["name"] for f in data["families"]]
@@ -50,8 +70,7 @@ class Catalog:
             for a in f["algorithms"]:
                 if not a["available"] or a["user_slot"]:
                     continue
-                params = tuple(Param(p["index"], p["slot"], p["name"] or f"Param {p['index']}", p["min"], p["max"], p["default"])
-                               for p in a["params"])
+                params = tuple(_param(p) for p in a["params"])
                 e = Effect(f["id"], a["index"], a["id"], a["name"], params)
                 self._by_index[(f["id"], a["index"])] = e
                 self._by_id[(f["id"], a["id"])] = e
@@ -77,13 +96,25 @@ class Block:
     enabled: bool
     values: list                       # 15 floats, by storage slot
     effect: Effect | None = None       # None = an effect this app does not know
+    footswitch: int = FS_NONE
 
     def value(self, param: Param) -> float:
         return self.values[param.slot]
 
+    def view(self, param: Param) -> Param:
+        """The parameter as it behaves right now (its range depends on the Sync switch, if it has one)."""
+        if param.sync_slot is not None and self.values[param.sync_slot] == 1.0:
+            return param.synced()
+        return param
+
+    def synced_by(self, param: Param) -> list:
+        """The parameters that change their meaning when `param` (a Sync switch) is flipped."""
+        return [p for p in self.effect.params if p.sync_slot == param.slot] if self.effect else []
+
 
 EXP_START = BLOCK_START + MAX_BLOCKS * BLOCK_SIZE
 EXP_TAG = 0xA1
+EXP_TOE_SWITCH = 3          # in the expression record: 1 = the toe switch also switches the linked effect on and off
 
 
 @dataclass
@@ -122,7 +153,12 @@ def parse_record(record: bytes, cat: Catalog | None = None) -> Patch:
         family, flags = record[o] - 1, record[o + 1]
         algorithm_id = struct.unpack_from("<I", record, o + 4)[0]
         values = list(struct.unpack_from("<15f", record, o + 8))
-        patch.blocks.append(Block(block_id, family, algorithm_id, bool(flags & 1), values, cat.by_id(family, algorithm_id)))
+        footswitch = flags >> 1
+        if (footswitch == FS_NONE and record[EXP_START] == EXP_TAG and record[EXP_START + 1] == block_id
+                and record[EXP_START + EXP_TOE_SWITCH] == 1):
+            footswitch = FS_TOE                          # the same rule as the firmware's read_block()
+        patch.blocks.append(Block(block_id, family, algorithm_id, bool(flags & 1), values, cat.by_id(family, algorithm_id),
+                                  footswitch))
     if record[EXP_START] == EXP_TAG:
         heel, toe = struct.unpack_from("<ff", record, EXP_START + 4)
         patch.expression = Expression(record[EXP_START + 1], record[EXP_START + 2], heel, toe)

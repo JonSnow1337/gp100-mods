@@ -30,7 +30,7 @@ class FakeOg:
         self.stored = presets or [make_record("WAH", [(1, muff.id, True, {0: 99, 1: 50, 2: 45}),
                                                       (2, amp.id, True, {0: 50, 1: 50, 2: 50})])] + [bytes(model.RECORD_BYTES)] * 98
         self.record = bytearray(self.stored[0])
-        self.position, self.modified, self.calls, self.protocol, self.cpu_limit = 0, False, [], 3, None
+        self.position, self.modified, self.calls, self.protocol, self.cpu_limit = 0, False, [], 4, None
 
     def _block(self, block_id):
         o = model.BLOCK_START + model.BLOCK_SIZE * block_id
@@ -60,8 +60,16 @@ class FakeOg:
             param = next((p for p in effect.params if p.index == raw[1]), None)
             if param is None:
                 return bytes([4])
-            v = max(param.min, min(param.max, struct.unpack("<f", raw[2:])[0]))
+            values = list(struct.unpack_from("<15f", self.record, o + 8))
+            current = model.Block(raw[0], family, algorithm_id, True, values, effect)
+            rule = current.view(param)
+            v = max(rule.min, min(rule.max, struct.unpack("<f", raw[2:])[0]))
+            changed = values[param.slot] != v
+            values[param.slot] = v
             struct.pack_into("<f", self.record, o + 8 + 4 * param.slot, v)
+            if changed:                                      # a Sync switch restarts what it re-purposes
+                for p in current.synced_by(param):
+                    struct.pack_into("<f", self.record, o + 8 + 4 * p.slot, current.view(p).default)
             self.modified = True
             return bytes([0]) + struct.pack("<f", v)
         if address == P.SET_ENABLED:
@@ -90,6 +98,22 @@ class FakeOg:
             return bytes([0])
         if not self.record[0x308:0x30A] == b"OG" and address not in (P.SAVE, P.RECALL):
             return bytes([2])
+        if address == P.SET_FOOTSWITCH:
+            if len(raw) != 2 or raw[1] > model.FS_TOE:
+                return bytes([1])
+            block = self._block(raw[0])
+            if block is None:
+                return bytes([3])
+            e = model.EXP_START
+            linked = self.record[e] == model.EXP_TAG and self.record[e + 1] == raw[0]
+            if raw[1] == model.FS_TOE and not linked:
+                return bytes([4])
+            o = block[0]
+            self.record[o + 1] = (self.record[o + 1] & 1) | ((raw[1] & 3) << 1)
+            if linked:
+                self.record[e + model.EXP_TOE_SWITCH] = int(raw[1] == model.FS_TOE)
+            self.modified = True
+            return bytes([0])
         if address == P.INSERT_BLOCK:
             position, family, algorithm = raw[0], raw[1], struct.unpack("<H", raw[2:])[0]
             effect = self.cat._by_index.get((family, algorithm))
@@ -149,8 +173,12 @@ class FakeOg:
                 if param is None:
                     return bytes([4])
                 heel, toe = struct.unpack("<ff", raw[2:10])
-                self.record[e:e + 12] = bytes([model.EXP_TAG, raw[0], raw[1], 0]) + struct.pack(
-                    "<ff", max(param.min, min(param.max, heel)), max(param.min, min(param.max, toe)))
+                values = list(struct.unpack_from("<15f", self.record, block[0] + 8))
+                rule = model.Block(raw[0], block[1], block[2], True, values, effect).view(param)
+                keep = int(self.record[e] == model.EXP_TAG and self.record[e + 1] == raw[0]    # the same effect keeps its
+                           and self.record[e + model.EXP_TOE_SWITCH] == 1)                     # toe switch, a new one does not
+                self.record[e:e + 12] = bytes([model.EXP_TAG, raw[0], raw[1], keep]) + struct.pack(
+                    "<ff", max(rule.min, min(rule.max, heel)), max(rule.min, min(rule.max, toe)))
             self.modified = True
             return bytes([0])
         if address == P.SET_FIELDS:

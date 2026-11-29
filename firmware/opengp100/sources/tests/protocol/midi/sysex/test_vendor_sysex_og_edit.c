@@ -142,6 +142,44 @@ int main(void)
     assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_ENABLED, bad_on, 2u, reply, &len, &res) ==
            GP100_SYSEX_LIVE_RESPONSE && reply[0] == GP100_OG_EDIT_BAD_REQUEST);
 
+    /* SET FOOTSWITCH: none / - / + / both; the toe switch only for the expression pedal's block */
+    {
+        const uint8_t id = block.id;
+        for (uint8_t value = 0u; value <= 3u; ++value) {
+            const uint8_t fs[2] = {id, value};
+            assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_FOOTSWITCH, fs, 2u, reply, &len, &res) ==
+                   GP100_SYSEX_LIVE_RESPONSE && reply[0] == 0u && res.preset_changed);
+            assert(gp100_patch_block_at(&rt.preset, 0u, &block) && block.footswitches == value && !block.enabled);
+            assert(gp100_patch_validate(&rt.preset));
+        }
+        const gp100_preset_record_t untouched = rt.preset;
+        const uint8_t toe[2] = {id, GP100_PATCH_FOOTSWITCH_EXP};
+        assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_FOOTSWITCH, toe, 2u, reply, &len, &res) ==
+               GP100_SYSEX_LIVE_RESPONSE && reply[0] == GP100_OG_EDIT_BAD_PARAMETER && !res.preset_changed);
+        const uint8_t too_big[2] = {id, GP100_PATCH_FOOTSWITCH_EXP + 1u};
+        assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_FOOTSWITCH, too_big, 2u, reply, &len, &res) ==
+               GP100_SYSEX_LIVE_RESPONSE && reply[0] == GP100_OG_EDIT_BAD_REQUEST);
+        const uint8_t nobody[2] = {7u, 1u};
+        assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_FOOTSWITCH, nobody, 2u, reply, &len, &res) ==
+               GP100_SYSEX_LIVE_RESPONSE && reply[0] == GP100_OG_EDIT_BAD_BLOCK);
+        assert(memcmp(&untouched, &rt.preset, sizeof(untouched)) == 0);
+
+        gp100_patch_expression_t link = {.block_id = id, .parameter = 0u};
+        assert(gp100_effect_parameter_rule(block.family, block.algorithm, 0u, block.parameters, &rule));
+        link.heel = rule.minimum;
+        link.toe = rule.maximum;
+        assert(gp100_patch_expression_set(&rt.preset, &link));
+        assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_FOOTSWITCH, toe, 2u, reply, &len, &res) ==
+               GP100_SYSEX_LIVE_RESPONSE && reply[0] == 0u);
+        assert(gp100_patch_block_at(&rt.preset, 0u, &block) &&
+               block.footswitches == GP100_PATCH_FOOTSWITCH_EXP && gp100_patch_validate(&rt.preset));
+        const uint8_t plus[2] = {id, 2u};
+        assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_FOOTSWITCH, plus, 2u, reply, &len, &res) ==
+               GP100_SYSEX_LIVE_RESPONSE && reply[0] == 0u);
+        assert(gp100_patch_block_at(&rt.preset, 0u, &block) && block.footswitches == 2u);
+        assert(gp100_patch_expression_set(&rt.preset, NULL));
+    }
+
     /* REPLACE BLOCK: another algorithm in the same family; bad algorithm rejected */
     const uint8_t replace[4] = {0u, (uint8_t)GP100_EFFECT_PRE_FX, 1u, 0u};
     assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_REPLACE_BLOCK, replace, 4u, reply, &len, &res) ==

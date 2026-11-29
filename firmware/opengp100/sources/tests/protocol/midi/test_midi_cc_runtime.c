@@ -163,6 +163,7 @@ static int test_preset_effect_and_expression(void)
     }
     if (!gp100_midi_cc_decode_and_apply(
             48u, 127u, &fixture.runtime, &result) ||
+        !result.performance ||
         fixture.effects.slots[GP100_EFFECT_PRE_FX].enabled ||
         result.effect_actions[GP100_EFFECT_PRE_FX] !=
             GP100_EFFECT_APPLY_DISABLE ||
@@ -266,6 +267,7 @@ static int test_system_and_tempos(void)
         !gp100_midi_cc_decode_and_apply(
             69u, 63u, &fixture.runtime, &result) ||
         (result.ui_updates & GP100_UI_UPDATE_PRESET) == 0u ||
+        result.performance ||
         !gp100_preset_volume_pedal_position(&fixture.preset, &position) ||
         position != GP100_VOLUME_PEDAL_PRE || fixture.preset.bytes[0x284] != 1u ||
         !gp100_midi_cc_decode_and_apply(
@@ -275,6 +277,7 @@ static int test_system_and_tempos(void)
         !field_is(&fixture, GP100_SETTINGS_USB_RECORD_SOURCE_LEFT, usb_source) ||
         !gp100_midi_cc_decode_and_apply(
             70u, 127u, &fixture.runtime, &result) ||
+        !result.performance ||
         gp100_preset_tempo_bpm(&fixture.preset) != 250u ||
         fixture.looper.tempo_bpm != 250u ||
         !gp100_midi_cc_decode_and_apply(

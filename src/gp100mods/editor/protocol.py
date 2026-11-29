@@ -13,11 +13,13 @@ import struct
 BASE = 0x4F470000
 HELLO, STATUS, READ_PATCH, READ_NAMES = BASE + 0x00, BASE + 0x01, BASE + 0x10, BASE + 0x12
 SET_PARAM, SET_ENABLED, REPLACE_BLOCK = BASE + 0x20, BASE + 0x21, BASE + 0x30
+SET_FOOTSWITCH = BASE + 0x22
 INSERT_BLOCK, REMOVE_BLOCK, MOVE_BLOCK, NEW_PATCH = BASE + 0x31, BASE + 0x32, BASE + 0x33, BASE + 0x34
 SET_EXPRESSION, SET_FIELDS = BASE + 0x40, BASE + 0x41
 SAVE, RECALL = BASE + 0x60, BASE + 0x62
 READ, WRITE = 0x11, 0x12
-PROTOCOL_VERSION = 3          # the newest this app speaks; the pedal may answer 1 (knobs only), 2 (+ chain, expression) or 3 (+ name, level, tempo)
+PROTOCOL_VERSION = 4          # the newest this app speaks; the pedal may answer 1 (knobs only), 2 (+ chain, expression),
+                              # 3 (+ name, level, tempo) or 4 (+ footswitches)
 NAME_BYTES, NAMES_MAX = 12, 8
 
 STATUS_TEXT = {1: "bad request", 2: "this preset is not a native OpenGP100 patch", 3: "no such block",
@@ -98,6 +100,10 @@ class Client:
 
     def set_enabled(self, block_id: int, on: bool):
         self._call(SET_ENABLED, WRITE, [block_id, 1 if on else 0])
+
+    def set_footswitch(self, block_id: int, value: int):
+        """model.FS_*: none, -, +, both, or the toe switch (only for the block the expression pedal is linked to)."""
+        self._call(SET_FOOTSWITCH, WRITE, [block_id, value])
 
     def replace_block(self, position: int, family: int, algorithm: int):
         self._call(REPLACE_BLOCK, WRITE, bytes([position, family]) + struct.pack("<H", algorithm))

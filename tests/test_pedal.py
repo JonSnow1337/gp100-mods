@@ -550,7 +550,7 @@ def test_editor_protocol_over_a_raw_midi_device_file(u, tmp_path):
         (device,) = u.discover()
         with u.Midi(device) as midi:
             client = protocol.Client(protocol.MidiTransport(u, midi, timeout=2))
-            assert client.hello()["protocol"] == 3
+            assert client.hello()["protocol"] == 4
             record = client.read_patch()                                # several messages, nibble coded, in order
             assert len(record) == 782 and record[2:5] == b"WAH"
             client.insert_block(1, 3, 0)
