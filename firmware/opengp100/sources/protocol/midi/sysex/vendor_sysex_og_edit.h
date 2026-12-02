@@ -17,7 +17,7 @@
 extern "C" {
 #endif
 
-#define GP100_OG_EDIT_PROTOCOL_VERSION 4u
+#define GP100_OG_EDIT_PROTOCOL_VERSION 5u
 #define GP100_OG_EDIT_BASE UINT32_C(0x4f470000)
 #define GP100_OG_EDIT_HELLO UINT32_C(0x4f470000)        /* read */
 #define GP100_OG_EDIT_STATUS UINT32_C(0x4f470001)       /* read */
@@ -36,6 +36,9 @@ extern "C" {
 #define GP100_OG_EDIT_SET_EXPRESSION UINT32_C(0x4f470040) /* write, raw [block id, parameter, heel f32, toe f32] or [0xff] = clear */
 #define GP100_OG_EDIT_SET_FIELDS UINT32_C(0x4f470041)   /* write, raw [name 12 bytes NUL padded, level u16 le, tempo u16 le] */
 #define GP100_OG_EDIT_SAVE UINT32_C(0x4f470060)         /* write, no payload: save current preset in place */
+/* write, raw [slot, name 12 bytes NUL padded]: store a COPY of the edit buffer under that name in another slot; the edit
+ * buffer, its name and its unsaved mark are left as they are (protocol 5) */
+#define GP100_OG_EDIT_SAVE_AS UINT32_C(0x4f470061)
 #define GP100_OG_EDIT_RECALL UINT32_C(0x4f470062)       /* write, raw [position]: load stored preset (also "discard") */
 
 #define GP100_OG_EDIT_CHUNK_BYTES 96u
@@ -64,6 +67,9 @@ typedef enum gp100_og_edit_result {
 typedef struct gp100_og_edit_effect {
     bool preset_changed;   /* edit buffer was modified: rebuild audio */
     bool save_requested;
+    bool save_as_requested;
+    uint16_t save_as_position;
+    char save_as_name[GP100_OG_EDIT_NAME_BYTES + 1u];
     bool recall_requested;
     uint16_t recall_position;
 } gp100_og_edit_effect_t;

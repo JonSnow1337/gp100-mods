@@ -1,12 +1,12 @@
 {
   "firmwares": [
     {
-      "id": "opengp100-0.3.8",
+      "id": "opengp100-0.3.9",
       "label": "OpenGP100",
-      "version": "0.3.8",
-      "file": "opengp100-0.3.8.sec0",
-      "sha256": "459a79feb8b2be62081a2c9370f982e4a0a32a13f6b8003296258c287ac1a811",
-      "notes": "The app's Editor can assign effects to the footswitches. Everything else as in 0.3.7.",
+      "version": "0.3.9",
+      "file": "opengp100-0.3.9.sec0",
+      "sha256": "aa3e3370d6daff83428af22ca38fb680a472b1d783b0ef6ddc90f1883281abe8",
+      "notes": "Editor: Save as... stores a copy of the preset in another slot and keeps the edited preset unsaved. Holding either footswitch switches Patch/Stomp (hold left no longer starts tap tempo).",
       "features": [],
       "fills": [
         {

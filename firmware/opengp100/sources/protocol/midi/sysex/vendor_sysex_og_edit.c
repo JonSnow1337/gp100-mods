@@ -181,6 +181,27 @@ gp100_og_edit_result_t gp100_og_edit_handle(
         effect->save_requested = true;
         return done(address, GP100_OG_EDIT_OK, response, capacity, length);
     }
+    if (address == GP100_OG_EDIT_SAVE_AS) {
+        gp100_og_edit_status_t status = GP100_OG_EDIT_BAD_REQUEST;
+        if (raw_length == 1u + GP100_PRESET_NAME_SIZE && raw[0] < GP100_PRESETS_PER_BANK &&
+            raw[0] != current_position && raw[GP100_PRESET_NAME_SIZE] == 0u && raw[1] != 0u) {
+            bool text_ok = true;
+            bool ended = false;
+            for (size_t i = 0u; i < GP100_PRESET_NAME_SIZE; ++i) {
+                const uint8_t c = raw[1u + i];
+                if (c == 0u) ended = true;
+                else if (ended || c < 0x20u || c > 0x7eu) text_ok = false;
+                effect->save_as_name[i] = (char)c;
+            }
+            effect->save_as_name[GP100_PRESET_NAME_SIZE] = '\0';
+            if (text_ok) {
+                effect->save_as_requested = true;
+                effect->save_as_position = raw[0];
+                status = GP100_OG_EDIT_OK;
+            }
+        }
+        return done(address, status, response, capacity, length);
+    }
     if (address == GP100_OG_EDIT_SET_PARAM) {
         float applied = 0.0f;
         gp100_og_edit_status_t status = GP100_OG_EDIT_BAD_REQUEST;

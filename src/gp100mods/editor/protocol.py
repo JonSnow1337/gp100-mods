@@ -16,10 +16,10 @@ SET_PARAM, SET_ENABLED, REPLACE_BLOCK = BASE + 0x20, BASE + 0x21, BASE + 0x30
 SET_FOOTSWITCH = BASE + 0x22
 INSERT_BLOCK, REMOVE_BLOCK, MOVE_BLOCK, NEW_PATCH = BASE + 0x31, BASE + 0x32, BASE + 0x33, BASE + 0x34
 SET_EXPRESSION, SET_FIELDS = BASE + 0x40, BASE + 0x41
-SAVE, RECALL = BASE + 0x60, BASE + 0x62
+SAVE, SAVE_AS, RECALL = BASE + 0x60, BASE + 0x61, BASE + 0x62
 READ, WRITE = 0x11, 0x12
-PROTOCOL_VERSION = 4          # the newest this app speaks; the pedal may answer 1 (knobs only), 2 (+ chain, expression),
-                              # 3 (+ name, level, tempo) or 4 (+ footswitches)
+PROTOCOL_VERSION = 5          # the newest this app speaks; the pedal may answer 1 (knobs only), 2 (+ chain, expression),
+                              # 3 (+ name, level, tempo), 4 (+ footswitches) or 5 (+ save as)
 NAME_BYTES, NAMES_MAX = 12, 8
 
 STATUS_TEXT = {1: "bad request", 2: "this preset is not a native OpenGP100 patch", 3: "no such block",
@@ -137,6 +137,14 @@ class Client:
     def save(self):
         """Save the current preset into its own slot (the only command that writes flash)."""
         self._call(SAVE, WRITE)
+
+    def save_as(self, slot: int, name: str):
+        """Store a copy of the current preset under `name` in another slot (protocol 5). The current preset keeps its name and
+        its unsaved changes."""
+        raw = name.encode("ascii", "replace")
+        if not raw or len(raw) > NAME_BYTES - 1:
+            raise ValueError("a preset name has 1 to 11 characters")
+        self._call(SAVE_AS, WRITE, bytes([slot]) + raw.ljust(NAME_BYTES, b"\0"))
 
     def recall(self, position: int):
         """Load a stored preset; with the current position this discards unsaved edits."""

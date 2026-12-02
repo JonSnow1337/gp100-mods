@@ -578,10 +578,8 @@ static void test_performance_is_not_unsaved(void)
     dispatch(&fixture, GP100_EXPRESSION_POSITION_EVENT_PREFIX | 100u);
     assert(!runtime->preset_modified);
 
-    /* Tap tempo: hold footswitch - to turn it on, then tap. */
-    button(&fixture, GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_HOLD);
-    assert(runtime->ui.tap_tempo_enabled && !runtime->preset_modified);
-    button(&fixture, GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_RELEASE);   /* end of the hold */
+    /* Tap tempo (no footswitch gesture starts it any more; a hold only leaves it): tap. */
+    runtime->ui.tap_tempo_enabled = true;
     button(&fixture, GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_RELEASE);
     button(&fixture, GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_RELEASE);
     assert(gp100_preset_tempo_bpm(&runtime->preset) == 250u && !runtime->preset_modified);

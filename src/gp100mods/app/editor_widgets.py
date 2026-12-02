@@ -3,8 +3,9 @@ numbers; a chain tile."""
 from __future__ import annotations
 
 import math
+import time
 
-from PySide6.QtCore import QMimeData, QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QMimeData, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QDoubleValidator, QDrag, QFont, QFontMetrics, QLinearGradient, QPainter, QPen
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QBoxLayout, QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QMenu, QVBoxLayout, QWidget)
@@ -46,6 +47,7 @@ class Control(QWidget):
         self.name, self.min, self.max, self.step, self.decimals, self.default = name, minimum, maximum, step, decimals, default
         self._value = minimum
         self.exp_state = None             # None = menu entry hidden, False = not linked, True = linked
+        self._last_user = 0.0             # time of the last change made by the user
         self.setFixedSize(self.W, self.H)
         self.setFocusPolicy(Qt.StrongFocus)
 
@@ -63,10 +65,16 @@ class Control(QWidget):
     def text(self, value: float | None = None) -> str:
         return f"{self._value if value is None else value:.{self.decimals}f}"
 
+    def busy(self) -> bool:
+        """True while the user is moving this control (or just did): values coming back from the pedal then are old echoes and
+        must not move it."""
+        return getattr(self, "_drag", None) is not None or time.monotonic() - self._last_user < 0.3
+
     def _user_set(self, v: float):
         v = round((min(self.max, max(self.min, v)) - self.min) / self.step) * self.step + self.min
         v = round(min(self.max, max(self.min, v)), 4)
         if v != self._value:
+            self._last_user = time.monotonic()
             self.set_value(v)
             self.valueChanged.emit(v)
 
@@ -111,6 +119,7 @@ class Knob(Control):
     # -- mouse / keyboard
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
+            self._finish_typing()
             self.setFocus()
             self._drag = (e.position().y(), self._value)
         e.accept()
@@ -123,6 +132,7 @@ class Knob(Control):
 
     def mouseReleaseEvent(self, e):
         self._drag = None
+        self._last_user = time.monotonic()
 
     def mouseDoubleClickEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -161,21 +171,40 @@ class Knob(Control):
         edit.setAlignment(Qt.AlignCenter)
         edit.setGeometry(self.width() // 2 - 30, 36, 60, 28)
         edit.selectAll()
-        edit.editingFinished.connect(self._finish_typing)
+        edit.editingFinished.connect(lambda: self._finish_typing(refocus=True))
         edit.show()
         edit.setFocus()
+        QApplication.instance().installEventFilter(self)
 
-    def _finish_typing(self):
+    def eventFilter(self, obj, e):
+        """While the number box is open: a click anywhere else, losing focus or Escape closes it (editingFinished alone does not
+        fire for clicks on empty background, or when the text is not a valid number)."""
+        edit = self._edit
+        if edit is not None:
+            if e.type() == QEvent.MouseButtonPress and obj is not edit and not edit.isAncestorOf(obj):
+                self._finish_typing()
+            elif e.type() == QEvent.FocusOut and obj is edit:
+                self._finish_typing()
+            elif e.type() == QEvent.KeyPress and obj is edit and e.key() == Qt.Key_Escape:
+                self._finish_typing(apply=False, refocus=True)
+                return True
+        return False
+
+    def _finish_typing(self, apply: bool = True, refocus: bool = False):
         edit, self._edit = self._edit, None
         if edit is None:
             return
+        QApplication.instance().removeEventFilter(self)
         text = edit.text().replace(",", ".")
+        edit.hide()
         edit.deleteLater()
-        try:
-            self._user_set(float(text))
-        except ValueError:
-            pass
-        self.setFocus()
+        if apply:
+            try:
+                self._user_set(float(text))
+            except ValueError:
+                pass
+        if refocus:
+            self.setFocus()
 
     # -- drawing
     def paintEvent(self, _):

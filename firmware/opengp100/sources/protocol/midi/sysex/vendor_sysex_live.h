@@ -44,6 +44,8 @@ typedef struct gp100_sysex_live_result {
     bool user_amp_reload_requested;
     uint8_t user_amp_index;
     uint16_t save_user_preset_index;
+    bool save_copy_requested;                 /* save_user_preset_* is a copy under save_copy_name; edit state untouched */
+    char save_copy_name[GP100_PRESET_NAME_SIZE + 1u];
 } gp100_sysex_live_result_t;
 
 typedef struct gp100_sysex_live_session {

@@ -271,6 +271,51 @@ int main(void)
            GP100_SYSEX_LIVE_RESPONSE && reply[0] == 0u);
     assert(res.save_user_preset_requested && res.save_user_preset_index == rt.ui.logical_preset);
 
+    /* SAVE AS stores a copy under a new name in ANOTHER slot; the edit buffer and its unsaved mark stay as they are */
+    {
+        uint8_t req[13];
+        char before[GP100_PRESET_NAME_SIZE + 1u], after[GP100_PRESET_NAME_SIZE + 1u];
+        const bool modified_before = rt.preset_modified;
+        const gp100_preset_record_t buffer_before = rt.preset;
+        gp100_preset_name(&rt.preset, before);
+
+        memset(req, 0, sizeof(req));
+        memcpy(&req[1], "Copy Name", 9u);
+        req[0] = (uint8_t)(rt.ui.logical_preset + 1u);
+        memset(&res, 0, sizeof(res));
+        assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SAVE_AS, req, sizeof(req), reply, &len, &res) ==
+               GP100_SYSEX_LIVE_RESPONSE && reply[0] == 0u);
+        assert(res.save_user_preset_requested && res.save_copy_requested &&
+               res.save_user_preset_index == rt.ui.logical_preset + 1u &&
+               strcmp(res.save_copy_name, "Copy Name") == 0);
+        assert(memcmp(&rt.preset, &buffer_before, sizeof(buffer_before)) == 0 &&
+               rt.preset_modified == modified_before);
+        gp100_preset_name(&rt.preset, after);
+        assert(strcmp(before, after) == 0);
+
+        /* same slot, slot out of range, empty or non-printable name: refused, nothing requested */
+        uint8_t bad[13];
+        memcpy(bad, req, sizeof(bad));
+        bad[0] = (uint8_t)rt.ui.logical_preset;
+        memset(&res, 0, sizeof(res));
+        assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SAVE_AS, bad, sizeof(bad), reply, &len, &res) ==
+               GP100_SYSEX_LIVE_RESPONSE && reply[0] == GP100_OG_EDIT_BAD_REQUEST &&
+               !res.save_user_preset_requested);
+        memcpy(bad, req, sizeof(bad));
+        bad[0] = GP100_PRESETS_PER_BANK;
+        assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SAVE_AS, bad, sizeof(bad), reply, &len, &res) ==
+               GP100_SYSEX_LIVE_RESPONSE && reply[0] == GP100_OG_EDIT_BAD_REQUEST);
+        memcpy(bad, req, sizeof(bad));
+        bad[1] = 0u;
+        assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SAVE_AS, bad, sizeof(bad), reply, &len, &res) ==
+               GP100_SYSEX_LIVE_RESPONSE && reply[0] == GP100_OG_EDIT_BAD_REQUEST);
+        memcpy(bad, req, sizeof(bad));
+        bad[2] = 0x07u;
+        assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SAVE_AS, bad, sizeof(bad), reply, &len, &res) ==
+               GP100_SYSEX_LIVE_RESPONSE && reply[0] == GP100_OG_EDIT_BAD_REQUEST);
+        assert(!res.save_user_preset_requested);
+    }
+
     /* a Valeton-format patch is refused with NOT_NATIVE and left untouched */
     {
         static gp100_firmware_runtime_t old;

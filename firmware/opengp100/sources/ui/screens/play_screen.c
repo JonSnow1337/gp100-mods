@@ -365,8 +365,10 @@ gp100_play_action_result_t gp100_play_footswitch_hold(
         footswitch >= GP100_PLAY_STOMP_SWITCH_COUNT) {
         return GP100_PLAY_ACTION_INVALID;
     }
-    if (footswitch == 0u) {
-        *tap_tempo_enabled = !*tap_tempo_enabled;
+    /* Holding either footswitch switches Patch/Stomp. The only exception is a tap-tempo mode that is
+     * already active: then a hold (either switch) just leaves it. */
+    if (*tap_tempo_enabled) {
+        *tap_tempo_enabled = false;
         *tap_count = 0u;
         *last_tap_tick = event_tick;
         return GP100_PLAY_ACTION_TAP_TEMPO_TOGGLED;
@@ -562,8 +564,7 @@ gp100_play_event_result_t gp100_play_handle_event(
             settings, tap_tempo_enabled, tap_count, last_tap_tick,
             decoded.control, event->value);
         if (action == GP100_PLAY_ACTION_SETTINGS_CHANGED ||
-            (action == GP100_PLAY_ACTION_TAP_TEMPO_TOGGLED &&
-             *tap_tempo_enabled)) {
+            action == GP100_PLAY_ACTION_TAP_TEMPO_TOGGLED) {
             *footswitch_release_pending = true;
         }
         return play_action_event_result(action);

@@ -391,6 +391,7 @@ int main(void)
     }
     event.code = gp100_button_event_code(
         GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_HOLD);
+    tap_tempo_enabled = true; /* an active tap mode is left by holding either footswitch */
     tap_count = 4u;
     last_tap_tick = 123u;
     event.value = 900u;
@@ -399,7 +400,7 @@ int main(void)
             &tap_tempo_enabled, &footswitch_release_pending,
             &tap_count, &last_tap_tick, &event, &next_mode) !=
             GP100_PLAY_EVENT_TAP_TEMPO_TOGGLED ||
-        !tap_tempo_enabled || tap_count != 0u || last_tap_tick != 900u) {
+        tap_tempo_enabled || tap_count != 0u || last_tap_tick != 900u) {
         return 23;
     }
     event.value = 1000u;
@@ -413,6 +414,7 @@ int main(void)
         footswitch_release_pending || tap_count != 0u || last_tap_tick != 900u) {
         return 25;
     }
+    tap_tempo_enabled = true; /* tap mode is no longer reachable by a hold; set it as MIDI/live would */
     event.value = 1100u;
     if (gp100_play_handle_event(
             &settings, &preset, &logical_preset, &drum_enabled,
@@ -438,6 +440,7 @@ int main(void)
         gp100_preset_tempo_bpm(&preset) != 100u) {
         return 27;
     }
+    tap_tempo_enabled = false;
     event.code = gp100_button_event_code(
         GP100_BUTTON_FOOTSWITCH_PLUS, GP100_BUTTON_HOLD);
     if (gp100_play_handle_event(
@@ -461,6 +464,74 @@ int main(void)
             &tap_count, &last_tap_tick, &event, &next_mode) != GP100_PLAY_EVENT_UNHANDLED ||
         footswitch_release_pending || last_tap_tick != 5601u) {
         return 24;
+    }
+    /* Bug: in Stomp, holding LEFT used to start tap tempo (BPM changes) instead of switching to Patch.
+     * Each footswitch hold must toggle Patch <-> Stomp, never enter tap tempo, and the release
+     * that ends the hold must not act as a click. */
+    for (size_t hold_switch = 0u; hold_switch < 2u; ++hold_switch) {
+        const uint16_t bpm_before = gp100_preset_tempo_bpm(&preset);
+        const uint8_t sw = hold_switch == 0u ? GP100_BUTTON_FOOTSWITCH_MINUS
+                                             : GP100_BUTTON_FOOTSWITCH_PLUS;
+        for (int round = 0; round < 2; ++round) {
+            const int16_t expect = round == 0 ? GP100_FOOTSWITCH_MODE_STOMP
+                                              : GP100_FOOTSWITCH_MODE_PATCH;
+            tap_tempo_enabled = false;
+            footswitch_release_pending = false;
+            event.value = 7000u;
+            event.code = gp100_button_event_code(sw, GP100_BUTTON_HOLD);
+            if (gp100_play_handle_event(
+                    &settings, &preset, &logical_preset, &drum_enabled,
+                    &tap_tempo_enabled, &footswitch_release_pending,
+                    &tap_count, &last_tap_tick, &event, &next_mode) !=
+                    GP100_PLAY_EVENT_SETTINGS_CHANGED ||
+                tap_tempo_enabled || !footswitch_release_pending ||
+                !gp100_settings_get_i16(
+                    &settings, GP100_SETTINGS_FOOTSWITCH_MODE, &footswitch_mode) ||
+                footswitch_mode != expect) {
+                return 30;
+            }
+            event.code = gp100_button_event_code(sw, GP100_BUTTON_RELEASE);
+            if (gp100_play_handle_event(
+                    &settings, &preset, &logical_preset, &drum_enabled,
+                    &tap_tempo_enabled, &footswitch_release_pending,
+                    &tap_count, &last_tap_tick, &event, &next_mode) !=
+                    GP100_PLAY_EVENT_UNHANDLED ||
+                footswitch_release_pending) {
+                return 31;
+            }
+        }
+        /* Back in Patch (2 holds from Patch): a click changes patch and never the tempo. */
+        event.code = gp100_button_event_code(sw, GP100_BUTTON_RELEASE);
+        if (gp100_play_handle_event(
+                &settings, &preset, &logical_preset, &drum_enabled,
+                &tap_tempo_enabled, &footswitch_release_pending,
+                &tap_count, &last_tap_tick, &event, &next_mode) !=
+                GP100_PLAY_EVENT_PRESET_SELECTED ||
+            tap_tempo_enabled || gp100_preset_tempo_bpm(&preset) != bpm_before) {
+            return 32;
+        }
+    }
+    /* Leaving an active tap mode by a hold must not also act as a click when the switch is released. */
+    tap_tempo_enabled = true;
+    footswitch_release_pending = false;
+    event.code = gp100_button_event_code(
+        GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_HOLD);
+    if (gp100_play_handle_event(
+            &settings, &preset, &logical_preset, &drum_enabled,
+            &tap_tempo_enabled, &footswitch_release_pending,
+            &tap_count, &last_tap_tick, &event, &next_mode) !=
+            GP100_PLAY_EVENT_TAP_TEMPO_TOGGLED ||
+        tap_tempo_enabled || !footswitch_release_pending) {
+        return 33;
+    }
+    event.code = gp100_button_event_code(
+        GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_RELEASE);
+    if (gp100_play_handle_event(
+            &settings, &preset, &logical_preset, &drum_enabled,
+            &tap_tempo_enabled, &footswitch_release_pending,
+            &tap_count, &last_tap_tick, &event, &next_mode) !=
+            GP100_PLAY_EVENT_UNHANDLED) {
+        return 34;
     }
     event.code = gp100_button_event_code(
         GP100_BUTTON_SAVE, GP100_BUTTON_RELEASE);

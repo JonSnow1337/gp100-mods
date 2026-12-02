@@ -43,7 +43,6 @@ int main(void)
     char saved_name[GP100_PRESET_NAME_SIZE + 1u];
     uint16_t positions[GP100_EFFECT_FAMILY_COUNT];
     uint32_t actions[GP100_EFFECT_FAMILY_COUNT];
-    float delay_time;
     size_t family;
 
     memset(&preset, 0, sizeof(preset));
@@ -136,33 +135,16 @@ int main(void)
         return 6;
     }
 
+    ui.tap_tempo_enabled = true; /* no footswitch hold starts tap tempo any more */
     event.value = 0u;
     event.code = gp100_button_event_code(
         GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_HOLD);
     if (!gp100_ui_live_handle_event(
             &ui, &preset, &settings, &looper, &chain, &effects,
             &output, &rhythm, 10u, 210u, &event, &result) ||
-        !ui.tap_tempo_enabled || !result.tap_tempo_changed ||
-        result.tap_tempo_sync_slots[GP100_EFFECT_PRE_FX] != 0u ||
-        result.tap_tempo_sync_slots[GP100_EFFECT_MODULATION] !=
-            UINT16_C(1) << 3 ||
-        result.tap_tempo_sync_slots[GP100_EFFECT_DELAY] !=
-            UINT16_C(1) << 3 ||
-        (result.ui_updates & GP100_UI_UPDATE_PRESET) == 0u ||
-        gp100_preset_validate(&preset) != GP100_PRESET_VALID ||
-        !gp100_preset_parameter(&preset, GP100_EFFECT_DELAY, 1u, &delay_time) ||
-        delay_time != 4.0f ||
-        effects.slots[GP100_EFFECT_DELAY].parameters[1] != 4.0f ||
-        effects.slots[GP100_EFFECT_DELAY].parameters[3] != 1.0f) {
-        return 19;
-    }
-    if (!gp100_ui_live_handle_event(
-            &ui, &preset, &settings, &looper, &chain, &effects,
-            &output, &rhythm, 10u, 210u, &event, &result) ||
         ui.tap_tempo_enabled || !result.tap_tempo_changed ||
         result.tap_tempo_sync_slots[GP100_EFFECT_MODULATION] != 0u ||
-        result.tap_tempo_sync_slots[GP100_EFFECT_DELAY] != 0u ||
-        effects.slots[GP100_EFFECT_DELAY].parameters[3] != 1.0f) {
+        result.tap_tempo_sync_slots[GP100_EFFECT_DELAY] != 0u) {
         return 20;
     }
 

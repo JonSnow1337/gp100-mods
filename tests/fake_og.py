@@ -30,7 +30,7 @@ class FakeOg:
         self.stored = presets or [make_record("WAH", [(1, muff.id, True, {0: 99, 1: 50, 2: 45}),
                                                       (2, amp.id, True, {0: 50, 1: 50, 2: 50})])] + [bytes(model.RECORD_BYTES)] * 98
         self.record = bytearray(self.stored[0])
-        self.position, self.modified, self.calls, self.protocol, self.cpu_limit = 0, False, [], 4, None
+        self.position, self.modified, self.calls, self.protocol, self.cpu_limit = 0, False, [], 5, None
 
     def _block(self, block_id):
         o = model.BLOCK_START + model.BLOCK_SIZE * block_id
@@ -96,7 +96,7 @@ class FakeOg:
             self.record[0x308:0x30A] = b"OG"
             self.modified = True
             return bytes([0])
-        if not self.record[0x308:0x30A] == b"OG" and address not in (P.SAVE, P.RECALL):
+        if not self.record[0x308:0x30A] == b"OG" and address not in (P.SAVE, P.SAVE_AS, P.RECALL):
             return bytes([2])
         if address == P.SET_FOOTSWITCH:
             if len(raw) != 2 or raw[1] > model.FS_TOE:
@@ -193,6 +193,15 @@ class FakeOg:
         if address == P.SAVE:
             self.stored[self.position] = bytes(self.record)
             self.modified = False
+            return bytes([0])
+        if address == P.SAVE_AS:
+            name = bytes(raw[1:13])
+            if (len(raw) != 13 or raw[0] >= len(self.stored) or raw[0] == self.position or name[0] == 0
+                    or not name.endswith(b"\0")):
+                return bytes([1])
+            copy = bytearray(self.record)
+            copy[2:14] = name
+            self.stored[raw[0]] = bytes(copy)         # the working copy and its unsaved mark are left alone
             return bytes([0])
         if address == P.RECALL:
             self.position, self.record, self.modified = raw[0], bytearray(self.stored[raw[0]]), False

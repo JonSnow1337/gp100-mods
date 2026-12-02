@@ -56,6 +56,7 @@ class EditorWorker(QObject):
     namesLoaded = Signal(object)          # list of 99 names
     applied = Signal(int, int, float)     # block id, parameter index, value the pedal applied
     saved = Signal()
+    savedAs = Signal(int, str)
     failed = Signal(str)
 
     def __init__(self, connector=real_connector):
@@ -171,6 +172,14 @@ class EditorWorker(QObject):
             time.sleep(0.4)                    # the pedal writes its flash after answering
             self._send_patch()
             self.saved.emit()
+
+    @Slot(int, str)
+    def save_as(self, slot, name):
+        """A copy goes to another slot; the working copy stays as it is (still unsaved)."""
+        if self._run(lambda: self.client.save_as(slot, name)):
+            time.sleep(0.4)                    # the pedal writes its flash after answering
+            self._run(lambda: self.namesLoaded.emit(self.client.names(0, 99)))
+            self.savedAs.emit(slot, name)
 
     @Slot(int)
     def recall(self, position):

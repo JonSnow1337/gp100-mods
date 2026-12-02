@@ -761,6 +761,13 @@ static gp100_sysex_live_status_t handle_write(
             *runtime = next;
             return GP100_SYSEX_LIVE_RESPONSE;
         }
+        if (effect.save_as_requested) {
+            result->save_user_preset_requested = true;
+            result->save_copy_requested = true;
+            result->save_user_preset_index = effect.save_as_position;
+            memcpy(result->save_copy_name, effect.save_as_name, sizeof(result->save_copy_name));
+            return GP100_SYSEX_LIVE_RESPONSE;
+        }
         if (effect.save_requested) {
             result->save_user_preset_requested = true;
             result->save_user_preset_index = runtime->ui.logical_preset;

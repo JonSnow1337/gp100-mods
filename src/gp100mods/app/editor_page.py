@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QSize, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QIcon
-from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu,
+from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu,
                                QMessageBox, QPushButton, QScrollArea, QSpinBox, QLineEdit, QVBoxLayout, QWidget)
 
 from gp100mods.editor import model
@@ -30,6 +30,7 @@ class EditorPage(QWidget):
     _setEnabled = Signal(int, bool)
     _replace = Signal(int, int, int)
     _save = Signal()
+    _saveAs = Signal(int, str)
     _recall = Signal(int)
     _insert = Signal(int, int, int)
     _remove = Signal(int)
@@ -63,7 +64,7 @@ class EditorPage(QWidget):
         for sig, slot in ((self._connect, self.worker.connect_pedal), (self._disconnect, self.worker.disconnect_pedal),
                           (self._refresh, self.worker.refresh), (self._setParams, self.worker.set_params),
                           (self._setEnabled, self.worker.set_enabled), (self._replace, self.worker.replace_block),
-                          (self._save, self.worker.save), (self._recall, self.worker.recall),
+                          (self._save, self.worker.save), (self._saveAs, self.worker.save_as), (self._recall, self.worker.recall),
                           (self._insert, self.worker.insert_block), (self._remove, self.worker.remove_block),
                           (self._move, self.worker.move_block), (self._newPatch, self.worker.new_patch),
                           (self._setExpression, self.worker.set_expression), (self._setFields, self.worker.set_fields),
@@ -79,6 +80,8 @@ class EditorPage(QWidget):
         w.applied.connect(self._on_applied)
         w.failed.connect(lambda m: self._say(m, bad=True))
         w.saved.connect(lambda: self._say("Saved to the pedal."))
+        w.savedAs.connect(lambda slot, name: self._say(
+            f"Saved a copy as \u201c{name}\u201d in slot {slot + 1:02d}." + (" This preset still has unsaved changes." if self.modified else "")))
         self.thread.start()
         QApplication.instance().aboutToQuit.connect(self.shutdown)
         self.timer = QTimer(self)
@@ -251,7 +254,11 @@ class EditorPage(QWidget):
         foot.addStretch(1)
         foot.addWidget(self.state_label)
         foot.addSpacing(6)
+        self.save_as_btn = QPushButton("Save as…")
+        self.save_as_btn.setToolTip("Store a copy under another name in another slot. This preset stays as it is, with its unsaved changes")
+        self.save_as_btn.clicked.connect(self._save_as)
         foot.addWidget(self.discard_btn)
+        foot.addWidget(self.save_as_btn)
         foot.addWidget(self.save_btn)
         outer.addWidget(self.footer)
         self._set_connected(False)
@@ -306,7 +313,7 @@ class EditorPage(QWidget):
         self.online.setVisible(ok)
         self.footer.setVisible(ok)
         self.offline.setVisible(not ok)
-        for b in (self.save_btn, self.discard_btn, self.refresh_btn, self.preset_list, self.panel):
+        for b in (self.save_btn, self.save_as_btn, self.discard_btn, self.refresh_btn, self.preset_list, self.panel):
             b.setEnabled(ok)
         self.live.setText(f'<span style="color:{C["ok"]}">●</span>  Live' if ok
                           else f'<span style="color:{C["muted"]}">●</span>  Not connected')
@@ -397,6 +404,7 @@ class EditorPage(QWidget):
         self.state_label.setText(f'<span style="color:{C["warn"]}">● Unsaved changes</span>' if self.modified
                                  else f'<span style="color:{C["muted"]}">All changes saved</span>')
         self.save_btn.setEnabled(self.connected_ok and self.patch is not None and self.modified)
+        self.save_as_btn.setEnabled(self.connected_ok and self.patch is not None and self.protocol >= self.SAVE_AS_PROTOCOL)
         self.discard_btn.setEnabled(self.connected_ok and self.modified)
 
     # ---------------------------------------------------------------- drawing the patch
@@ -584,6 +592,9 @@ class EditorPage(QWidget):
         block = self.patch.blocks[self.selected] if self.patch.blocks else None
         knob = self.knobs.get(index)
         if block and block.id == block_id and knob and abs(knob.value() - value) > 1e-6:
+            if knob.busy():       # being dragged: an old echo would pull it back (jerky); show the final one afterwards
+                QTimer.singleShot(350, lambda: self._on_applied(block_id, index, value))
+                return
             knob.set_value(value)
 
     def _toggle(self, block, on):
@@ -598,6 +609,49 @@ class EditorPage(QWidget):
         if block.effect and algorithm == block.effect.index:
             return
         self._replace.emit(self.selected, block.family, algorithm)
+
+    SAVE_AS_PROTOCOL = 5
+
+    def _save_as(self):
+        """Copy the working preset into another slot, under another name. This preset stays open and keeps its unsaved changes."""
+        if not self.patch:
+            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Save as")
+        lay = QVBoxLayout(dialog)
+        lay.addWidget(QLabel("Store a copy of this preset in another slot.\nThis preset stays open with its unsaved changes."))
+        name = QLineEdit(self.patch.name)
+        name.setMaxLength(11)
+        slots = QComboBox()
+        for i, n in enumerate(self.names):
+            if i != self.position:
+                slots.addItem(f"{i + 1:02d}    {n or '(empty)'}", i)
+        # the first empty slot after this one is a good default
+        empties = [r for r in range(slots.count()) if not self.names[slots.itemData(r)]]
+        later = [r for r in empties if slots.itemData(r) > self.position]
+        if later or empties:
+            slots.setCurrentIndex((later or empties)[0])
+        lay.addWidget(QLabel("Name"))
+        lay.addWidget(name)
+        lay.addWidget(QLabel("Slot"))
+        lay.addWidget(slots)
+        buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        lay.addWidget(buttons)
+        if dialog.exec() != QDialog.Accepted:
+            return
+        text, slot = name.text().strip(), slots.currentData()
+        if not text or slot is None:
+            self._say("Give the copy a name (1 to 11 characters).", bad=True)
+            return
+        if self.names[slot]:
+            ask = QMessageBox(QMessageBox.Question, "Overwrite preset",
+                              f"Slot {slot + 1:02d} holds \u201c{self.names[slot]}\u201d. Replace it with this copy?",
+                              QMessageBox.Yes | QMessageBox.Cancel, self)
+            if ask.exec() != QMessageBox.Yes:
+                return
+        self._saveAs.emit(slot, text)
 
     def _confirm_discard(self) -> bool:
         if not self.modified:

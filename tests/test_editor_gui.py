@@ -8,6 +8,7 @@ from PySide6.QtCore import QEvent, QObject
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from fake_og import FakeOg, make_record
+from gp100mods.app import editor_page
 from gp100mods.app.editor_page import EditorPage
 from gp100mods.editor import model
 
@@ -596,3 +597,84 @@ def test_firmware_without_footswitch_editing_only_shows_them(qapp):
         assert len(fake.calls) == sent
     finally:
         p.shutdown(); p.close()
+
+
+def test_save_as_keeps_the_original_modified(page, qapp, monkeypatch):
+    """Edit a preset, store a copy under a new name in another slot: the original stays open and unsaved."""
+    page.knobs[0]._user_set(33)
+    assert wait_for(lambda: page.fake.modified, qapp)       # the edit reached the pedal
+    original_name = page.patch.name
+
+    class Fake(editor_page.QDialog):
+        def exec(self):
+            self.findChildren(editor_page.QLineEdit)[0].setText("Copy 1")
+            combo = self.findChildren(editor_page.QComboBox)[0]
+            combo.setCurrentIndex(combo.findData(5))
+            return editor_page.QDialog.Accepted
+    monkeypatch.setattr(editor_page, "QDialog", Fake)
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: QMessageBox.Yes)
+    page.save_as_btn.click()
+    assert wait_for(lambda: bytes(page.fake.stored[5][2:14]).startswith(b"Copy 1\0"), qapp)
+    stored_copy = page.fake.stored[5]
+    assert struct.unpack_from("<f", stored_copy, model.BLOCK_START + 8)[0] == 33.0    # the edited value is in the copy
+    assert wait_for(lambda: page.names[5] == "Copy 1", qapp)
+    # the original: same slot, same name, still modified (on the pedal and in the window), stored slot untouched
+    assert page.fake.modified and page.modified and page.position == 0 and page.patch.name == original_name
+    assert struct.unpack_from("<f", page.fake.stored[0], model.BLOCK_START + 8)[0] != 33.0
+    # and leaving it still warns
+    asked = []
+    monkeypatch.setattr(QMessageBox, "exec", lambda self: asked.append(1) or QMessageBox.Cancel)
+    page._preset_clicked(page.preset_list.item(1))
+    assert asked and page.position == 0
+
+
+def test_save_as_needs_protocol_5(page, qapp):
+    page.protocol = 4
+    page._update_state()
+    assert not page.save_as_btn.isEnabled()
+
+
+def test_knob_ignores_pedal_echoes_while_dragging(qapp):
+    from gp100mods.app.editor_widgets import Knob
+    k = Knob("Gain", 0, 100, 1, 0, 50)
+    k.set_value(50)
+    k._drag = (0.0, 50.0)                       # a drag is in progress
+    assert k.busy()
+    k._drag = None
+    k._user_set(60)
+    assert k.busy()                              # just moved by the user: echoes are still old
+    k._last_user -= 1.0
+    assert not k.busy()
+
+
+def test_typing_box_closes_on_click_elsewhere(qapp):
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtWidgets import QLineEdit
+    from gp100mods.app.editor_widgets import Knob
+    host = QWidget()
+    k = Knob("Gain", 0, 100, 1, 0, 50)
+    other = QWidget(host)
+    k.setParent(host)
+    host.resize(400, 200)
+    host.show()
+    k.start_typing()
+    edit = k._edit
+    assert edit is not None and edit.isVisible()
+    press = QMouseEvent(QEvent.MouseButtonPress, QPointF(5, 5), Qt.LeftButton, Qt.LeftButton, Qt.NoModifier)
+    qapp.sendEvent(other, press)                 # a click on the empty background
+    assert k._edit is None and not edit.isVisible()
+    # an invalid text must not leave it open either
+    k.start_typing()
+    edit = k._edit
+    edit.setText("")
+    qapp.sendEvent(other, press)
+    assert k._edit is None
+    # Escape cancels without changing the value
+    k.start_typing()
+    edit = k._edit
+    edit.setText("77")
+    from PySide6.QtGui import QKeyEvent
+    qapp.sendEvent(edit, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
+    assert k._edit is None and k.value() != 77
+    host.close()

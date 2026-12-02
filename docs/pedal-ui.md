@@ -38,6 +38,7 @@ appear as white chips on the bottom line, for example `[PARA] keep  [EXIT] cance
 
 * **EXIT** goes back one step (effect list > signal chain > edit > play). It never keeps a change.
 * **PARA press** confirms or acts on the selection. **PARA turn** moves the selection.
+* **Hold either footswitch** switches between PATCH and STOMP.
 * **Hold PARA** switches between Edit and Signal Chain. **Hold GLOBAL** opens the guide for the current screen.
 * A **\*** next to the preset number means unsaved edits. In Play, turning PARA with unsaved edits first shows **UNSAVED CHANGES**;
   turn PARA again to go on (the edits are lost) or press SAVE to keep them. The footswitches never ask, so switching presets on

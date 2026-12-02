@@ -118,19 +118,12 @@ int main(void)
         return 2;
     }
 
-    event.code = gp100_button_event_code(
-        GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_HOLD);
-    runtime.tap_count = 7u;
-    runtime.last_tap_tick = 400u;
+    /* No footswitch hold starts tap tempo any more; set the state a MIDI/live source would. */
+    runtime.tap_tempo_enabled = true;
+    runtime.play_footswitch_release_pending = true;
+    runtime.tap_count = 0u;
+    runtime.last_tap_tick = 500u;
     event.value = 500u;
-    if (!gp100_ui_runtime_handle_event(
-            &runtime, &preset, &settings, &looper, &event, &updates) ||
-        !runtime.tap_tempo_enabled || runtime.tap_count != 0u ||
-        runtime.last_tap_tick != 500u ||
-        updates != (GP100_UI_UPDATE_REDRAW |
-                    GP100_UI_UPDATE_TAP_TEMPO)) {
-        return 17;
-    }
     event.value = 700u;
     event.code = gp100_button_event_code(
         GP100_BUTTON_FOOTSWITCH_MINUS, GP100_BUTTON_RELEASE);
@@ -157,6 +150,7 @@ int main(void)
                     GP100_UI_UPDATE_PRESET)) {
         return 20;
     }
+    runtime.tap_tempo_enabled = false;
     event.code = gp100_button_event_code(
         GP100_BUTTON_FOOTSWITCH_PLUS, GP100_BUTTON_HOLD);
     if (!gp100_ui_runtime_handle_event(

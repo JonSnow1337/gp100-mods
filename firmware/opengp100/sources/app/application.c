@@ -92,6 +92,8 @@ GP100_SDRAM_BSS_SECTION_ALIGN(
 static uint32_t s_sysexUiUpdates;
 static uint16_t s_sysexSaveUserIndex;
 static bool s_sysexSavePending;
+static bool s_sysexSaveCopy;                          /* save under another name, leave the edit state alone */
+static char s_sysexSaveCopyName[GP100_PRESET_NAME_SIZE + 1u];
 static bool s_sysexGenrePending;
 static bool s_factoryResetPending;
 static bool s_stockRecoveryAvailable;
@@ -248,6 +250,14 @@ static bool GP100_ApplicationSaveSysExPreset(uint16_t userIndex)
         return false;
     }
     record = s_runtime.preset;
+    if (s_sysexSaveCopy)
+    {
+        if (!gp100_preset_set_name(&record, s_sysexSaveCopyName))
+        {
+            return false;
+        }
+        gp100_preset_update_crc(&record);
+    }
     if (!gp100_patch_validate(&record))
     {
         return false;
@@ -569,6 +579,8 @@ static bool GP100_ApplicationHandleSysEx(
         {
             s_sysexSaveUserIndex = result.save_user_preset_index;
             s_sysexSavePending = true;
+            s_sysexSaveCopy = result.save_copy_requested;
+            memcpy(s_sysexSaveCopyName, result.save_copy_name, sizeof(s_sysexSaveCopyName));
         }
         if (result.preset_changed)
         {
@@ -625,6 +637,7 @@ static bool GP100_ApplicationHandleSysEx(
         {
             s_sysexSaveUserIndex = result.save_user_preset_index;
             s_sysexSavePending = true;
+            s_sysexSaveCopy = false;
             return true;
         }
         if (result.factory_reset_requested)
