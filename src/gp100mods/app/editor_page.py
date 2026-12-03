@@ -2,12 +2,16 @@
 only stored in its memory when you press "Save to pedal" (or thrown away with "Discard changes")."""
 from __future__ import annotations
 
+import time
+from dataclasses import replace
+
 from PySide6.QtCore import QSize, QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QMenu,
                                QMessageBox, QPushButton, QScrollArea, QSpinBox, QLineEdit, QVBoxLayout, QWidget)
 
 from gp100mods.editor import model
+from gp100mods.editor.protocol import CAPTURE_PROTOCOL
 
 from . import effect_icons
 from .look import nav_icon
@@ -16,9 +20,12 @@ from .add_effect_dialog import AddEffectDialog
 from .editor_widgets import (FOOTSWITCH_NAMES, FOOTSWITCH_TAGS, AddTile, ChainStrip, ExpressionBox, FootswitchLine, KnobGrid,
                              Tile, make_control, release_focus)
 from .editor_worker import EditorWorker, real_connector
+from .power import PowerCard
 from .widgets import Card, label
 
 SEND_INTERVAL_MS = 25          # knob changes are merged and sent at most this often
+STATE_MS = 1000                # how often the pedal's on/off states are read back
+POWER_MS = 3000                # how often the measured load is asked for
 RETRY_MS = 1500                # while the pedal is not found, look again this often
 
 
@@ -39,6 +46,14 @@ class EditorPage(QWidget):
     _setExpression = Signal(object, bool)
     _setFields = Signal(str, int, int)
     _setFootswitch = Signal(int, int)
+    _loadCaptures = Signal()
+    _loadDiagnostics = Signal()
+    _pollState = Signal()
+    _addCapture = Signal(int, str, str)
+    _deleteCapture = Signal(int)
+    _loadCabs = Signal()
+    _addCab = Signal(int, str, str)
+    _renameCab = Signal(int, str)
 
     def __init__(self, connector=real_connector):
         super().__init__()
@@ -56,6 +71,7 @@ class EditorPage(QWidget):
         self.retry = True                   # keep looking for the pedal while this tab is shown
         self.pending_exp = None
         self.exp_knobs = ()
+        self.capture_names = None           # the pedal's 10 NAM capture slots: name or None (None list = not read yet)
 
         # -- thread
         self.thread = QThread(self)
@@ -68,10 +84,16 @@ class EditorPage(QWidget):
                           (self._insert, self.worker.insert_block), (self._remove, self.worker.remove_block),
                           (self._move, self.worker.move_block), (self._newPatch, self.worker.new_patch),
                           (self._setExpression, self.worker.set_expression), (self._setFields, self.worker.set_fields),
-                          (self._setFootswitch, self.worker.set_footswitch)):
+                          (self._setFootswitch, self.worker.set_footswitch), (self._loadCaptures, self.worker.load_captures), (self._loadDiagnostics, self.worker.load_diagnostics), (self._pollState, self.worker.poll_state),
+                          (self._addCapture, self.worker.add_capture), (self._deleteCapture, self.worker.delete_capture),
+                          (self._loadCabs, self.worker.load_cabs), (self._addCab, self.worker.add_cab), (self._renameCab, self.worker.rename_cab)):
             sig.connect(slot)
         w = self.worker
         w.connected.connect(self._on_connected)
+        w.capturesLoaded.connect(self.captures_changed)
+        w.cabsLoaded.connect(self.cabs_changed)
+        w.diagnosticsLoaded.connect(self._on_diagnostics)
+        w.stateLoaded.connect(self._on_state_poll)
         w.disconnected.connect(self._on_disconnected)
         w.searching.connect(self._on_searching)
         w.unavailable.connect(self._on_unavailable)
@@ -88,6 +110,14 @@ class EditorPage(QWidget):
         self.timer.setSingleShot(True)
         self.timer.setInterval(SEND_INTERVAL_MS)
         self.timer.timeout.connect(self._flush)
+        self.state_timer = QTimer(self)                      # the pedal's patch, read every second: footswitch presses show up here
+        self.state_timer.setInterval(STATE_MS)
+        self.state_timer.timeout.connect(self._poll_state)
+        self.poll_sent = 0.0                                 # when the last poll was asked for and not yet answered (0 = none)
+        self.last_edit = 0.0                                 # when this page last sent a change (a poll answer from before it is stale)
+        self.power_timer = QTimer(self)                      # the pedal's measured load, read every few seconds while connected
+        self.power_timer.setInterval(POWER_MS)
+        self.power_timer.timeout.connect(self._loadDiagnostics)
         self.retry_timer = QTimer(self)
         self.retry_timer.setInterval(RETRY_MS)
         self.retry_timer.timeout.connect(self._try_connect)
@@ -115,7 +145,7 @@ class EditorPage(QWidget):
         self.name_edit.setToolTip("Click to rename: up to 11 letters, digits and symbols")
         fr.addWidget(self.name_edit, 1)
         fr.addStretch(1)
-        fr.addWidget(label("LEVEL", role="caps", wrap=False))
+        fr.addWidget(label("P-VOL", role="caps", wrap=False))
         self.level_spin = QSpinBox()
         self.level_spin.setRange(0, 100)
         self.level_spin.setFixedWidth(74)
@@ -135,7 +165,7 @@ class EditorPage(QWidget):
         self.fields_timer.timeout.connect(self._send_fields)
         self.name_edit.textEdited.connect(lambda _: self.fields_timer.start())
         self.name_edit.editingFinished.connect(self._send_fields_now)
-        self.level_spin.valueChanged.connect(lambda _: self.fields_timer.start())
+        self.level_spin.valueChanged.connect(self._level_changed)
         self.tempo_spin.valueChanged.connect(lambda _: self.fields_timer.start())
         self.fields_row.hide()
         head.addWidget(self.title)
@@ -187,6 +217,8 @@ class EditorPage(QWidget):
         self.fs_overview = FootswitchLine()                 # what each footswitch switches, like the pedal's STOMP screen
         chain_card.body.addWidget(self.fs_overview)
         right.addWidget(chain_card)
+        self.power = PowerCard()                             # what the chain uses of the pedal's power, between chain and knobs
+        right.addWidget(self.power)
         self.empty_btn = QPushButton("Start an empty OpenGP100 preset in this slot")
         self.empty_btn.setToolTip("Replaces the working copy of this slot (nothing is stored until you press Save to pedal)")
         self.empty_btn.clicked.connect(self._start_empty)
@@ -250,7 +282,15 @@ class EditorPage(QWidget):
         self.save_btn = QPushButton("Save to pedal")
         self.save_btn.setProperty("primary", True)
         self.save_btn.clicked.connect(self._save.emit)
+        self.captures_btn = QPushButton("NAM captures…")
+        self.captures_btn.setToolTip("Load your own Neural Amp Modeler captures (.nam files) onto the pedal")
+        self.captures_btn.clicked.connect(self._open_captures)
         foot.addWidget(self.refresh_btn)
+        self.cabs_btn = QPushButton("Cab IRs…")
+        self.cabs_btn.setToolTip("Load your own cabinet impulse responses (.wav files) onto the pedal")
+        self.cabs_btn.clicked.connect(self._open_cabs)
+        foot.addWidget(self.captures_btn)
+        foot.addWidget(self.cabs_btn)
         foot.addStretch(1)
         foot.addWidget(self.state_label)
         foot.addSpacing(6)
@@ -275,6 +315,8 @@ class EditorPage(QWidget):
     def hideEvent(self, e):
         super().hideEvent(e)
         self.retry_timer.stop()
+        self.power_timer.stop()
+        self.state_timer.stop()
         self._disconnect.emit()              # always: a connect that is still running would otherwise keep the port after we hide
                                              # (the worker handles this after any running connect, in order)
 
@@ -302,6 +344,8 @@ class EditorPage(QWidget):
 
     def shutdown(self):
         self.retry_timer.stop()
+        self.power_timer.stop()
+        self.state_timer.stop()
         if self.thread.isRunning():
             self._disconnect.emit()
             self.thread.quit()
@@ -313,11 +357,16 @@ class EditorPage(QWidget):
         self.online.setVisible(ok)
         self.footer.setVisible(ok)
         self.offline.setVisible(not ok)
-        for b in (self.save_btn, self.save_as_btn, self.discard_btn, self.refresh_btn, self.preset_list, self.panel):
+        for b in (self.save_btn, self.save_as_btn, self.discard_btn, self.refresh_btn, self.preset_list, self.panel,
+                  self.captures_btn, self.cabs_btn):
             b.setEnabled(ok)
         self.live.setText(f'<span style="color:{C["ok"]}">●</span>  Live' if ok
                           else f'<span style="color:{C["muted"]}">●</span>  Not connected')
         self.live.setToolTip("Changes play on the pedal at once" if ok else "")
+        if not ok:
+            self.power_timer.stop()
+            self.state_timer.stop()
+            self.power.set_measured(None)
         named = ok and self.patch is not None               # the preset name replaces the page title
         self.title.setVisible(not named)
         self.fields_row.setVisible(named)
@@ -331,6 +380,17 @@ class EditorPage(QWidget):
             return
         self.protocol = hello["protocol"]
         self._set_connected(True)
+        self.captures_btn.setEnabled(self.protocol >= CAPTURE_PROTOCOL)
+        self.captures_btn.setToolTip("Load your own Neural Amp Modeler captures (.nam files) onto the pedal" if self.protocol >= CAPTURE_PROTOCOL
+                                     else "Needs the newest OpenGP100 firmware (Update pedal tab)")
+        self.capture_names = None
+        self.cat.cab_names = {}
+        self._loadCabs.emit()
+        self._loadDiagnostics.emit()
+        self.power_timer.start()
+        self.state_timer.start()
+        if self.protocol >= CAPTURE_PROTOCOL:
+            self._loadCaptures.emit()
 
         self._say("")
 
@@ -357,6 +417,76 @@ class EditorPage(QWidget):
             text, bad = old.get(self.protocol, self.OLD_NOTE_3), True                     # stays until the pedal is updated
         self.message.setText(text)
         self.message.setStyleSheet(f"color:{C['danger']}" if bad else "")
+
+    # ---------------------------------------------------------------- NAM captures
+    def _open_captures(self):
+        from .captures_dialog import CapturesDialog
+        CapturesDialog(self).exec()
+
+    def _open_cabs(self):
+        from .cabs_dialog import CabsDialog
+        CabsDialog(self).exec()
+
+    def cabs_changed(self, slots):
+        """The pedal's user cab slots were read: "User 01".. show the stored names."""
+        names = {i: s["name"] for i, s in enumerate(slots, 1) if s}
+        changed, self.cat.cab_names = names != self.cat.cab_names, names
+        if changed and self.patch and any(b.effect and b.family == 4 and b.effect.name.startswith("User ") for b in self.patch.blocks):
+            self._rebuild()
+            self._show_block()
+
+    def _poll_state(self):
+        if self.connected_ok and self.patch is not None and not self.pending and not self.pending_exp:
+            if self.poll_sent and time.monotonic() - self.poll_sent < 5.0:
+                return                                       # the last one is still queued (the worker is busy, e.g. a capture upload)
+            self.poll_sent = time.monotonic()
+            self._pollState.emit()
+
+    def _on_state_poll(self, record, status):
+        """The pedal's patch as it is now. Footswitch presses change a block's on/off state on the pedal alone: show it. If the
+        pedal switched to another preset or changed the chain, load it as a whole."""
+        self.poll_sent = 0.0
+        if self.patch is None or self.pending or time.monotonic() - self.last_edit < 1.5:
+            return                                           # an answer that may predate our own change
+        try:
+            now = model.parse_record(record, self.cat)
+        except (model.NotNative, ValueError):
+            return
+        same = (status["position"] == self.position and len(now.blocks) == len(self.patch.blocks)
+                and all((a.id, a.family, a.algorithm_id) == (b.id, b.family, b.algorithm_id)
+                        for a, b in zip(now.blocks, self.patch.blocks)))
+        if not same:
+            self._on_patch(record, status)
+            return
+        for block, new, tile in zip(self.patch.blocks, now.blocks, self.chain.tiles):
+            if block.enabled != new.enabled:
+                block.enabled = new.enabled
+                tile.switch.blockSignals(True)
+                tile.switch.setChecked(new.enabled)
+                tile.switch.blockSignals(False)
+                tile.update()
+        if status["modified"] != self.modified:
+            self.modified = status["modified"]
+            self._update_state()
+
+    def _on_diagnostics(self, info):
+        """The pedal's own load numbers (None: this firmware does not have them, so stop asking)."""
+        if info is None:
+            self.power_timer.stop()
+        self.power.set_measured(info)
+
+    def captures_changed(self, slots):
+        """The pedal's capture slots were read: the NAM block's Capture knob shows their names."""
+        self.capture_names = [s["name"] if s else None for s in slots]
+        if self.patch:
+            self._show_block()
+
+    def _capture_view(self, block, view):
+        """The NAM effect's Capture knob lists the stored capture names (slots 1 to 10) instead of the built-in generic labels."""
+        if self.capture_names is None or block.effect is None or block.effect.name != "NAM" or view.index != 0:
+            return view
+        labels = tuple(n if n else f"Empty {i}" for i, n in enumerate(self.capture_names, 1))
+        return replace(view, choices=labels, max=view.min + len(labels) - 1)
 
     # ---------------------------------------------------------------- data from the pedal
     def _on_names(self, names):
@@ -418,7 +548,7 @@ class EditorPage(QWidget):
         self.slot_badge.setText(f"P{self.position + 1:02d}")
         self.empty_btn.setVisible(self.patch is None and self.connected_ok and self.protocol >= 2)
         self._show_fields()
-        for w in (self.chain_card, self.panel):             # nothing to show for a slot without an OpenGP100 preset
+        for w in (self.chain_card, self.power, self.panel):             # nothing to show for a slot without an OpenGP100 preset
             w.setVisible(self.patch is not None)
         if self.patch is None:
             self._clear_knobs()
@@ -427,11 +557,12 @@ class EditorPage(QWidget):
             self.panel.setEnabled(False)
             return
         self.panel.setEnabled(self.connected_ok)
+        self.power.set_chain(self.patch.blocks, self.cat)
         exp = self.patch.expression
         for i, b in enumerate(self.patch.blocks):
             family = self.cat.families[b.family] if b.family < len(self.cat.families) else "?"
             pic = effect_icons.pixmap(b.family, b.effect.index if b.effect else None, 2)
-            tile = Tile(family, b.effect.name if b.effect else "Unknown", b.enabled, i == self.selected, pic, i,
+            tile = Tile(family, self.cat.label(b.effect) if b.effect else "Unknown", b.enabled, i == self.selected, pic, i,
                         exp=bool(exp and exp.block_id == b.id), color=family_color(b.family), footswitch=b.footswitch)
             tile.clicked.connect(lambda i=i: self._select(i))
             tile.toggled.connect(lambda on, b=b: self._toggle(b, on))
@@ -451,7 +582,7 @@ class EditorPage(QWidget):
         groups = []
         for tag, values in (("−", (model.FS_MINUS, model.FS_BOTH)), ("+", (model.FS_PLUS, model.FS_BOTH)),
                             (FOOTSWITCH_TAGS[model.FS_TOE][0], (model.FS_TOE,))):
-            names = [b.effect.name if b.effect else "Unknown" for b in self.patch.blocks if b.footswitch in values]
+            names = [self.cat.label(b.effect) if b.effect else "Unknown" for b in self.patch.blocks if b.footswitch in values]
             if names:
                 groups.append((tag, names))
         self.fs_overview.set_groups(groups)
@@ -464,7 +595,7 @@ class EditorPage(QWidget):
             self.name_edit.setToolTip("Renaming needs pedal firmware 0.3.6 or newer (Update pedal tab)")
         if self.patch is None:
             return
-        for w, v in ((self.name_edit, self.patch.name), (self.level_spin, self.patch.level), (self.tempo_spin, self.patch.tempo)):
+        for w, v in ((self.name_edit, self.patch.name), (self.level_spin, min(self.patch.level, 99)), (self.tempo_spin, self.patch.tempo)):
             w.blockSignals(True)
             if w is self.name_edit:
                 if not w.hasFocus():
@@ -472,6 +603,12 @@ class EditorPage(QWidget):
             else:
                 w.setValue(v)
             w.blockSignals(False)
+
+    def _level_changed(self, value):
+        if value > 99:                                      # the pedal's P-VOL knob stops working at 100, so 99 is the top
+            self.level_spin.setValue(99)                    # (re-enters here with 99)
+            return
+        self.fields_timer.start()
 
     def _send_fields_now(self):
         if self.fields_timer.isActive():
@@ -514,11 +651,12 @@ class EditorPage(QWidget):
             self.effect_combo.blockSignals(False)
             return
         fam = self.cat.families[block.family]
-        self.effect_title.setText(fam.upper())
+        own = block.effect is not None and any((block.family, block.effect.index) == (e.family, e.index) for e in self.cat.og_effects())
+        self.effect_title.setText("OPENGP100" if own else fam.upper())       # OpenGP100's own effects are not a stock family
         self.effect_title.setStyleSheet(f"color:{family_color(block.family)}")
         effects = self.cat.effects(block.family)
         for e in effects:
-            self.effect_combo.addItem(effect_icons.icon(block.family, e.index), e.name, e.index)
+            self.effect_combo.addItem(effect_icons.icon(block.family, e.index), self.cat.label(e), e.index)
         if block.effect:
             self.effect_combo.setCurrentIndex(next(i for i, e in enumerate(effects) if e.index == block.effect.index))
         else:
@@ -529,7 +667,7 @@ class EditorPage(QWidget):
             return
         exp = self.patch.expression
         for p in block.effect.params:
-            k = make_control(block.view(p))
+            k = make_control(self._capture_view(block, block.view(p)))
             k.accent = family_color(block.family)
             k.set_value(block.value(p))
             k.valueChanged.connect(lambda v, b=block, p=p: self._knob_changed(b, p, v))
@@ -577,6 +715,7 @@ class EditorPage(QWidget):
             self.knobs[param.index].setFocus()              # the panel was rebuilt: keep the keyboard on the switch
 
     def _flush(self):
+        self.last_edit = time.monotonic()
         if self.pending_exp:
             link, self.pending_exp = self.pending_exp, None
             self._setExpression.emit(link, False)
@@ -598,6 +737,7 @@ class EditorPage(QWidget):
             knob.set_value(value)
 
     def _toggle(self, block, on):
+        self.last_edit = time.monotonic()
         block.enabled = on
         self.modified = True
         self._update_state()
@@ -754,7 +894,7 @@ class EditorPage(QWidget):
             return
         block = self.patch.blocks[self.selected]
         menu = QMenu(self)
-        menu.addAction(f"Footswitch for {block.effect.name if block.effect else 'this effect'}:").setEnabled(False)
+        menu.addAction(f"Footswitch for {self.cat.label(block.effect) if block.effect else 'this effect'}:").setEnabled(False)
         self._fill_footswitch_menu(menu, block)
         menu.exec(self.fs_btn.mapToGlobal(self.fs_btn.rect().bottomLeft()))
 

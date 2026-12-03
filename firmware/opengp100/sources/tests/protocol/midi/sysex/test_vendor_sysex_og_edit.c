@@ -1,6 +1,10 @@
+#define TEST_CAPTURE_SCALE 0.15f
+#include "../../../audio/effects/nam/test_capture.h"
 #include "audio/effects/effect_catalog.h"
 #include "protocol/midi/sysex/vendor_sysex_live.h"
 #include "protocol/midi/sysex/vendor_sysex_og_edit.h"
+#include "audio/effects/nam/nam.h"
+#include "storage/capture_store.h"
 #include "storage/patch_chain.h"
 
 #include <assert.h>
@@ -29,7 +33,7 @@ static gp100_sysex_live_status_t send(
     uint8_t cls, uint32_t address, const uint8_t *raw, size_t raw_length,
     uint8_t *reply_raw, size_t *reply_length, gp100_sysex_live_result_t *result)
 {
-    uint8_t payload[64], message[128], response[GP100_SYSEX_FACTORY_MAX_MESSAGE_BYTES];
+    uint8_t payload[160], message[256], response[GP100_SYSEX_FACTORY_MAX_MESSAGE_BYTES];
     size_t payload_length = 0u, message_length = 0u, response_length = 0u;
     gp100_sysex_view_t view;
     gp100_sysex_live_status_t status;
@@ -51,6 +55,17 @@ static gp100_sysex_live_status_t send(
 
 static uint32_t f2u(float v) { uint32_t u; memcpy(&u, &v, 4); return u; }
 
+static bool g_diag_reset;
+static size_t fake_diagnostics(uint8_t *out, size_t capacity, bool reset_peaks)
+{
+    assert(capacity >= 45u);
+    memset(out, 0, 45u);
+    out[0] = 1u;
+    out[1] = 0x5c;   /* budget, little-endian */
+    g_diag_reset = reset_peaks;
+    return 45u;
+}
+
 static void set_param(gp100_firmware_runtime_t *rt, uint8_t id, uint8_t index, float value,
                       uint8_t *reply, size_t *len, gp100_sysex_live_result_t *res)
 {
@@ -59,6 +74,103 @@ static void set_param(gp100_firmware_runtime_t *rt, uint8_t id, uint8_t index, f
                             (uint8_t)(b >> 24)};
     assert(send(rt, NULL, GP100_SYSEX_REQUEST_CLASS + 1u, GP100_OG_EDIT_SET_PARAM, raw, 6u,
                 reply, len, res) == GP100_SYSEX_LIVE_RESPONSE);
+}
+
+/* What the application's flash holds for the capture slots in this test */
+static uint8_t g_flash[GP100_CAPTURE_SLOT_COUNT][GP100_CAPTURE_SLOT_BYTES];
+static const uint8_t *fake_reader(uint8_t slot, size_t *size)
+{
+    *size = GP100_CAPTURE_SLOT_BYTES;
+    return slot < GP100_CAPTURE_SLOT_COUNT ? g_flash[slot] : NULL;
+}
+
+static void test_capture_commands(gp100_firmware_runtime_t *rt)
+{
+    gp100_sysex_live_result_t res;
+    uint8_t reply[256];
+    size_t len, size = 0u;
+    gp100_og_edit_capture_job_t job;
+    const uint8_t *demo = test_capture(&size);
+    const uint32_t W = GP100_SYSEX_REQUEST_CLASS + 1u;
+
+    memset(g_flash, 0xff, sizeof(g_flash));
+    gp100_og_edit_set_capture_reader(fake_reader);
+    gp100_nam_set_user_capture_reader(fake_reader);
+
+    /* empty slot */
+    uint8_t slot = 3u;
+    assert(send(rt, NULL, 0x11, GP100_OG_EDIT_CAPTURE_LIST, &slot, 1u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+    assert(len == 33u && reply[0] == 0u && reply[1] == 3u && reply[2] == 0u);
+    slot = 10u;
+    assert(send(rt, NULL, 0x11, GP100_OG_EDIT_CAPTURE_LIST, &slot, 1u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE &&
+           reply[0] == GP100_OG_EDIT_BAD_REQUEST);
+
+    /* data before begin, bad begin */
+    uint8_t piece[3u + GP100_OG_EDIT_CAPTURE_PIECE] = {0, 0};
+    assert(send(rt, NULL, W, GP100_OG_EDIT_CAPTURE_DATA, piece, 5u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE &&
+           reply[0] == GP100_OG_EDIT_BAD_REQUEST);
+    uint8_t bad_begin[3] = {0, 0xff, 0xff};
+    assert(send(rt, NULL, W, GP100_OG_EDIT_CAPTURE_BEGIN, bad_begin, 3u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE &&
+           reply[0] == GP100_OG_EDIT_BAD_REQUEST);
+
+    /* a corrupted file is refused at commit and queues nothing */
+    uint8_t begin[3] = {2u, (uint8_t)size, (uint8_t)(size >> 8)};
+    for (int round = 0; round < 2; ++round) {
+        assert(send(rt, NULL, W, GP100_OG_EDIT_CAPTURE_BEGIN, begin, 3u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE &&
+               reply[0] == 0u);
+        for (size_t offset = 0u; offset < size; offset += GP100_OG_EDIT_CAPTURE_PIECE) {
+            size_t n = size - offset < GP100_OG_EDIT_CAPTURE_PIECE ? size - offset : GP100_OG_EDIT_CAPTURE_PIECE;
+            piece[0] = (uint8_t)offset;
+            piece[1] = (uint8_t)(offset >> 8);
+            memcpy(&piece[2], demo + offset, n);
+            if (round == 0 && offset == 640u) piece[2] ^= 1u;   /* flip a bit */
+            assert(send(rt, NULL, W, GP100_OG_EDIT_CAPTURE_DATA, piece, 2u + n, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE &&
+                   reply[0] == 0u);
+            if (offset == 128u) {   /* a resent piece is fine, a gap is not */
+                assert(send(rt, NULL, W, GP100_OG_EDIT_CAPTURE_DATA, piece, 2u + n, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE &&
+                       reply[0] == 0u);
+                piece[0] = 0xffu;
+                assert(send(rt, NULL, W, GP100_OG_EDIT_CAPTURE_DATA, piece, 2u + n, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE &&
+                       reply[0] == GP100_OG_EDIT_BAD_REQUEST);
+            }
+        }
+        slot = 2u;
+        assert(send(rt, NULL, W, GP100_OG_EDIT_CAPTURE_COMMIT, &slot, 1u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+        if (round == 0) {
+            assert(reply[0] == GP100_OG_EDIT_BAD_PARAMETER && !gp100_og_edit_take_capture_job(&job));
+        } else {
+            assert(reply[0] == 0u && gp100_og_edit_take_capture_job(&job));
+            assert(job.slot == 2u && !job.erase && job.size == GP100_CAPTURE_SLOT_BYTES && memcmp(job.data, demo, size) == 0);
+            assert(job.data[size] == 0xffu && !gp100_og_edit_take_capture_job(&job));
+            memcpy(g_flash[2], job.data, job.size);   /* what the application does */
+        }
+    }
+    /* now the slot is listed and the NAM block can name and load it */
+    slot = 2u;
+    assert(send(rt, NULL, 0x11, GP100_OG_EDIT_CAPTURE_LIST, &slot, 1u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+    assert(reply[2] == 1u && (reply[3] | reply[4] << 8) == (int)size && memcmp(&reply[9], demo + 44, 24) == 0);
+    assert(strcmp(gp100_nam_capture_label(3u), (const char *)demo + 44) == 0);
+    assert(strcmp(gp100_nam_capture_label(1u), "Empty 1") == 0);
+    assert(gp100_nam_capture_label(11u) == NULL);
+    {
+        gp100_nam_t nam;
+        const float controls[GP100_NAM_CONTROL_COUNT] = {3.0f, 0.0f, 0.0f};
+        gp100_nam_chain_reset();
+        assert(gp100_nam_reset(&nam, controls) && nam.loaded);
+        const float empty[GP100_NAM_CONTROL_COUNT] = {1.0f, 0.0f, 0.0f};
+        gp100_nam_chain_reset();
+        assert(!gp100_nam_reset(&nam, empty));
+        gp100_nam_chain_reset();
+    }
+
+    /* delete */
+    slot = 2u;
+    assert(send(rt, NULL, W, GP100_OG_EDIT_CAPTURE_DELETE, &slot, 1u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE &&
+           reply[0] == 0u);
+    assert(gp100_og_edit_take_capture_job(&job) && job.erase && job.slot == 2u);
+    assert(job.data[0] == 0xffu && job.data[GP100_CAPTURE_SLOT_BYTES - 1u] == 0xffu);
+    gp100_og_edit_set_capture_reader(NULL);
+    gp100_nam_set_user_capture_reader(NULL);
 }
 
 int main(void)
@@ -74,6 +186,7 @@ int main(void)
     assert(gp100_sysex_domain_for_address(UINT32_C(0x4f47ffff)) == GP100_SYSEX_DOMAIN_OG_EDIT);
     assert(gp100_sysex_domain_for_address(UINT32_C(0x12002000)) != GP100_SYSEX_DOMAIN_OG_EDIT);
     init(&rt);
+    test_capture_commands(&rt);
 
     /* HELLO + STATUS */
     assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_HELLO, NULL, 0u, reply, &len, &res) ==
@@ -83,6 +196,22 @@ int main(void)
     assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_STATUS, NULL, 0u, reply, &len, &res) ==
            GP100_SYSEX_LIVE_RESPONSE);
     assert(reply[0] == 0u && reply[3] == 0u && reply[4] == 1u);
+
+    /* DIAGNOSTICS: bad request without a reader; with one, its bytes after the status; [1] restarts the peaks */
+    assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_DIAGNOSTICS, NULL, 0u, reply, &len, &res) ==
+           GP100_SYSEX_LIVE_RESPONSE && reply[0] == GP100_OG_EDIT_BAD_REQUEST);
+    gp100_og_edit_set_diagnostics_reader(fake_diagnostics);
+    assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_DIAGNOSTICS, NULL, 0u, reply, &len, &res) ==
+           GP100_SYSEX_LIVE_RESPONSE);
+    assert(len == 46u && reply[0] == 0u && reply[1] == 1u && reply[2] == 0x5c && !g_diag_reset);
+    {
+        const uint8_t reset = 1u, bad = 2u;
+        assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_DIAGNOSTICS, &reset, 1u, reply, &len, &res) ==
+               GP100_SYSEX_LIVE_RESPONSE && reply[0] == 0u && g_diag_reset);
+        assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_DIAGNOSTICS, &bad, 1u, reply, &len, &res) ==
+               GP100_SYSEX_LIVE_RESPONSE && reply[0] == GP100_OG_EDIT_BAD_REQUEST);
+    }
+    gp100_og_edit_set_diagnostics_reader(NULL);
 
     /* READ PATCH: chunks reassemble to the record */
     uint8_t record[GP100_PRESET_RECORD_SIZE + GP100_OG_EDIT_CHUNK_BYTES];

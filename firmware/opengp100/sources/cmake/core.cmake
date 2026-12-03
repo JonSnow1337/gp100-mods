@@ -175,6 +175,7 @@ add_library(gp100_core STATIC
     audio/effects/amp/solo100_od_amplifier.c
     audio/effects/wah/step_filter.c
     audio/effects/dynamics/studio_comp.c
+    audio/effects/nam/nam.c
     audio/effects/amp/supdual_od_amplifier.c
     audio/effects/drive/super_overdrive.c
     audio/effects/delay/sweep_echo.c
@@ -224,6 +225,19 @@ add_library(gp100_core STATIC
     audio/effects/drive/yellow_overdrive.c)
 
 target_include_directories(gp100_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}" "${GP100_GENERATED_DIR}")
+
+# NAM block kernel: tone3000's float32 Cortex-M7 engine (audio/effects/nam/t3k/), built the way tone3000 verifies it.
+target_sources(gp100_core PRIVATE
+    audio/effects/nam/a2f_blob.c
+    audio/effects/nam/t3k/nam_a2lite.c)
+# Test builds only: several NAM blocks, none refused for CPU (see audio/effects/nam/nam.h). Off for real firmware.
+option(GP100_NAM_UNLIMITED "Allow any number of NAM blocks (up to 4 networks), charge them no CPU" OFF)
+if(GP100_NAM_UNLIMITED)
+    target_compile_definitions(gp100_core PUBLIC GP100_NAM_UNLIMITED=1)
+    message(STATUS "NAM: UNLIMITED test build")
+endif()
+set_source_files_properties(audio/effects/nam/t3k/nam_a2lite.c
+    PROPERTIES COMPILE_OPTIONS "-O2;-ffast-math;-w")
 
 target_compile_features(gp100_core PUBLIC c_std_11)
 target_link_libraries(gp100_core PUBLIC m)

@@ -16,3 +16,6 @@ dist/
 
 # The bundled OpenGP100 build (blanked of Valeton data, see docs/legal.md) IS committed.
 !src/gp100mods/data/firmware/*.sec0
+
+# release notes are kept locally, not in the repo
+docs/release-notes*.md

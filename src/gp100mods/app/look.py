@@ -174,3 +174,28 @@ def nav_icon(kind: str) -> QIcon:
         p.end()
         icon.addPixmap(pm, QIcon.Normal, state)
     return icon
+
+
+def app_icon() -> QIcon:
+    """The window icon: a "GP" monogram with an orange underline, drawn at several sizes."""
+    icon = QIcon()
+    for s in (16, 24, 32, 48, 64, 128, 256):
+        pm = QPixmap(s, s)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(C["card"]))
+        p.drawRoundedRect(QRectF(0, 0, s, s), s * .22, s * .22)
+        f = QFont("Inter")
+        f.setBold(True)
+        f.setPixelSize(int(s * .46))
+        p.setFont(f)
+        p.setPen(QColor(C["text"]))
+        p.drawText(QRectF(0, 0, s, s * .84), Qt.AlignCenter, "GP")
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(C["accent"]))
+        p.drawRoundedRect(QRectF(s * .22, s * .74, s * .56, s * .07), s * .035, s * .035)
+        p.end()
+        icon.addPixmap(pm)
+    return icon

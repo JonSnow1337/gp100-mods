@@ -19,6 +19,21 @@ typedef void (*gp100_audio_block_callback_t)(
  * remain stopped until GP100_AudioTransportStart() is called explicitly. */
 void GP100_AudioTransportInit(void);
 
+/* How long the audio interrupt takes per 64-frame block, in core cycles (the block lasts budget_cycles).
+ * peak_cycles is the worst block since the last GP100_AudioTransportResetPeak(). All zero when the cycle
+ * counter is unavailable. */
+typedef struct gp100_audio_load
+{
+    uint32_t budget_cycles;
+    uint32_t last_cycles;
+    uint32_t peak_cycles;
+    uint32_t over_budget_blocks;
+    uint32_t late_tx_blocks;
+} gp100_audio_load_t;
+
+void GP100_AudioTransportGetLoad(gp100_audio_load_t *load);
+void GP100_AudioTransportResetPeak(void);
+
 bool GP100_AudioTransportStart(void);
 void GP100_AudioTransportStop(void);
 bool GP100_AudioTransportIsRunning(void);

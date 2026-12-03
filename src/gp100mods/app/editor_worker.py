@@ -57,6 +57,12 @@ class EditorWorker(QObject):
     applied = Signal(int, int, float)     # block id, parameter index, value the pedal applied
     saved = Signal()
     savedAs = Signal(int, str)
+    capturesLoaded = Signal(object)       # list of 10: {"name", "length", "crc"} or None for an empty slot
+    captureStage = Signal(str, int, int)  # what is going on ("Converting", "Sending", ...), sent bytes, total (0 = unknown)
+    cabsLoaded = Signal(object)           # list of 20: {"name", ...} or None for an empty user cab slot
+    captureFinished = Signal()            # an add / delete ended (the slots were re-read, or `failed` said why)
+    stateLoaded = Signal(bytes, object)   # a poll: the pedal's current record and status (footswitches change it by themselves)
+    diagnosticsLoaded = Signal(object)    # the pedal's own load numbers (dict), or None if this firmware cannot tell
     failed = Signal(str)
 
     def __init__(self, connector=real_connector):
@@ -180,6 +186,100 @@ class EditorWorker(QObject):
             time.sleep(0.4)                    # the pedal writes its flash after answering
             self._run(lambda: self.namesLoaded.emit(self.client.names(0, 99)))
             self.savedAs.emit(slot, name)
+
+    @Slot()
+    def poll_state(self):
+        """Ask for the patch again so the Editor follows footswitch presses on the pedal. Quiet: a failed poll is not an error."""
+        if self.client is None:
+            return
+        try:
+            self.stateLoaded.emit(self.client.read_patch(), self.client.status())
+        except protocol.PedalError:
+            pass
+        except (TimeoutError, OSError, RuntimeError) as e:
+            self._lost(e)
+
+    @Slot()
+    def load_diagnostics(self):
+        """How busy the pedal really is. Quiet on purpose: an older firmware just does not know the question."""
+        if self.client is None:
+            return
+        try:
+            self.diagnosticsLoaded.emit(self.client.diagnostics())
+        except protocol.PedalError:
+            self.diagnosticsLoaded.emit(None)
+        except (TimeoutError, OSError, RuntimeError) as e:
+            self._lost(e)
+
+    @Slot()
+    def load_captures(self):
+        self._run(lambda: self.capturesLoaded.emit(self.client.captures()))
+
+    @Slot(int, str, str)
+    def add_capture(self, slot, path, name):
+        """Convert a .nam file (slow, a few seconds) and store it in capture slot `slot` (0-9)."""
+        from pathlib import Path
+        from gp100mods.nam.convert import convert_nam
+        self.captureStage.emit("Converting the capture (a few seconds)...", 0, 0)
+        try:
+            blob = convert_nam(Path(path).read_bytes(), name)
+        except OSError as e:
+            self.failed.emit(f"Cannot read that file: {e}")
+            self.captureFinished.emit()
+            return
+        except ValueError as e:
+            self.failed.emit(str(e))
+            self.captureFinished.emit()
+            return
+        def go():
+            self.captureStage.emit("Sending to the pedal...", 0, len(blob))
+            self.client.capture_upload(slot, blob, lambda sent, total: self.captureStage.emit("Sending to the pedal...", sent, total))
+            self.capturesLoaded.emit(self.client.captures())
+        self._run(go)
+        self.captureFinished.emit()
+
+    @Slot(int)
+    def delete_capture(self, slot):
+        def go():
+            self.client.capture_delete(slot)
+            self.capturesLoaded.emit(self.client.captures())
+        self._run(go)
+        self.captureFinished.emit()
+
+    @Slot()
+    def load_cabs(self):
+        self._run(lambda: self.cabsLoaded.emit([i if i["name"] else None for i in self.client.cabs()]))
+
+    @Slot(int, str, str)
+    def add_cab(self, slot, path, name):
+        """Convert an impulse-response .wav and store it in user cab slot `slot` (0-19). Uses the capture dialog's signals."""
+        from pathlib import Path
+        from gp100mods.cab.convert import convert_wav
+        self.captureStage.emit("Converting...", 0, 0)
+        try:
+            record = convert_wav(Path(path).read_bytes(), name)
+        except OSError as e:
+            self.failed.emit(f"Cannot read that file: {e}")
+            self.captureFinished.emit()
+            return
+        except ValueError as e:
+            self.failed.emit(str(e))
+            self.captureFinished.emit()
+            return
+        def go():
+            self.captureStage.emit("Sending to the pedal...", 0, 295)
+            self.client.cab_upload(slot, record, lambda sent, total: self.captureStage.emit("Sending to the pedal...", sent, total))
+            self.cabsLoaded.emit([i if i["name"] else None for i in self.client.cabs()])
+        self._run(go)
+        self.captureFinished.emit()
+
+    @Slot(int, str)
+    def rename_cab(self, slot, name):
+        def go():
+            self.client.cab_rename(slot, name)
+            self.cabsLoaded.emit([i if i["name"] else None for i in self.client.cabs()])
+        self._run(go)
+        self.captureFinished.emit()
 
     @Slot(int)
     def recall(self, position):

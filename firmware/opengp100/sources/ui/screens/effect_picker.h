@@ -11,6 +11,7 @@ typedef enum gp100_effect_group {
     GP100_EFFECT_GROUP_TONE,
     GP100_EFFECT_GROUP_MODULATION,
     GP100_EFFECT_GROUP_AMP,
+    GP100_EFFECT_GROUP_OG100,   /* OpenGP100 own effects: NAM and the extras (the extras are also in their old groups) */
     GP100_EFFECT_GROUP_CAB,
     GP100_EFFECT_GROUP_DELAY,
     GP100_EFFECT_GROUP_REVERB,

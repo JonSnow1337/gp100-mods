@@ -75,6 +75,12 @@ static bool render_play(
                &runtime->preset, &runtime->settings,
                runtime->preset_modified, runtime->ui.drum_enabled);
     snapshot.unsaved_warning = runtime->ui.unsaved_warning && runtime->preset_modified;
+    snapshot.locked = runtime->ui.locked;
+    snapshot.lock_notice = runtime->ui.locked && runtime->ui.lock_notice;
+    snapshot.lock_progress = runtime->ui.lock_progress;
+    snapshot.lock_progress_percent = (uint8_t)(runtime->ui.lock_progress_ms >= GP100_LOCK_HOLD_MS
+                                                   ? 100u
+                                                   : runtime->ui.lock_progress_ms * 100u / GP100_LOCK_HOLD_MS);
     return built &&
            gp100_play_screen_render(
                canvas, &snapshot, &renderer->play);

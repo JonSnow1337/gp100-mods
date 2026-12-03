@@ -285,7 +285,7 @@ static void test_native_render(void)
 static void test_effect_picker_groups(void)
 {
     const char *const names[] = {
-        "Dynamics", "Drive", "Wah", "Pitch", "Tone", "Modulation", "AMP", "Cab", "Delay", "Reverb"
+        "Dynamics", "Drive", "Wah", "Pitch", "Tone", "Modulation", "AMP", "OG100", "Cab", "Delay", "Reverb"
     };
     size_t choices = 0u;
     for (gp100_effect_group_t group = 0; group < GP100_EFFECT_GROUP_COUNT; ++group) {
@@ -301,10 +301,11 @@ static void test_effect_picker_groups(void)
             assert(gp100_effect_picker_at(group, i, &effect));
             assert(gp100_effect_algorithm_id(effect.family, effect.algorithm, &model));
             assert(gp100_effect_picker_find(effect, &found_group, &found_index));
-            assert(found_group == group && found_index == i);
+            /* The OG100 extras are listed twice; the old group is found first. NAM is only in OG100. */
+            assert((found_group == group && found_index == i) || group == GP100_EFFECT_GROUP_OG100);
         }
     }
-    assert(choices + 2u == GP100_TOTAL_EFFECT_ALGORITHMS);
+    assert(choices == GP100_TOTAL_EFFECT_ALGORITHMS - 2u + 6u);   /* two boosts shared, six extras listed twice */
     for (gp100_effect_family_t family = 0; family < GP100_EFFECT_FAMILY_COUNT; ++family) {
         for (size_t i = 0u; i < gp100_effect_algorithm_count(family); ++i) {
             gp100_effect_group_t group;
@@ -426,6 +427,101 @@ static void test_hint_swap(void)
     button(&fixture, GP100_BUTTON_EDIT, GP100_BUTTON_RELEASE);
     button(&fixture, GP100_BUTTON_EDIT, GP100_BUTTON_RELEASE);
     assert(!gp100_patch_editor_hint_swap(&runtime->ui.patch_editor, runtime->ui.mode, &runtime->preset));
+}
+
+/* Knob lock: hold PARA in Play locks PARA, the Quick knobs and all buttons except the footswitches. */
+static void test_knob_lock(void)
+{
+    static int32_t looper_storage[128];
+    patch_fixture_t fixture = {0};
+    gp100_settings_record_t settings;
+    empty_patch(&fixture.slots[0]);
+    empty_patch(&fixture.slots[1]);
+    assert(gp100_patch_insert(&fixture.slots[0], 0u, GP100_EFFECT_PRE_FX, 0u) == GP100_PATCH_OK);
+    assert(gp100_patch_insert(&fixture.slots[1], 0u, GP100_EFFECT_PRE_FX, 0u) == GP100_PATCH_OK);
+    assert(gp100_make_development_settings(&settings));
+    assert(gp100_firmware_runtime_init(&fixture.runtime, 0u, &fixture.slots[0], &settings,
+                                       looper_storage, 128u, 0u, 239u));
+    gp100_firmware_runtime_t *runtime = &fixture.runtime;
+
+    /* Power-up is unlocked: a PARA release opens Edit as before. */
+    runtime->clock_ms = 10000u;
+    assert(!runtime->ui.locked);
+
+    /* A "hold" right after a PARA turn is the push-encoder being turned, not a hold. */
+    knob(&fixture, GP100_ENCODER_PARA, true);
+    assert(runtime->ui.logical_preset == 1u);
+    runtime->clock_ms = 10100u;
+    button(&fixture, GP100_BUTTON_PARA, GP100_BUTTON_HOLD);
+    assert(!runtime->ui.locked);
+    knob(&fixture, GP100_ENCODER_PARA, false);
+    assert(runtime->ui.logical_preset == 0u);
+
+    /* Hold PARA in Play: locked, and the release that follows does not open Edit. */
+    runtime->clock_ms = 20000u;
+    button(&fixture, GP100_BUTTON_PARA, GP100_BUTTON_HOLD);
+    /* the hold only starts the LOCKING screen; letting go early changes nothing */
+    assert(!runtime->ui.locked && runtime->ui.lock_progress && runtime->ui.mode == GP100_UI_MODE_PLAY);
+    assert((fixture.event.live.ui_updates & GP100_UI_UPDATE_REDRAW) != 0u);
+    assert(!gp100_firmware_runtime_lock_tick(runtime, 20010u));
+    assert(gp100_firmware_runtime_lock_tick(runtime, 20500u) && runtime->ui.lock_progress_ms == 500u);
+    assert(!gp100_firmware_runtime_lock_tick(runtime, 20510u));
+    button(&fixture, GP100_BUTTON_PARA, GP100_BUTTON_RELEASE);
+    assert(!runtime->ui.locked && !runtime->ui.lock_progress && runtime->ui.mode == GP100_UI_MODE_PLAY);
+    assert(!gp100_firmware_runtime_lock_tick(runtime, 22000u));
+    /* held for the whole time: locked, auto-repeat is swallowed, and the release does not open Edit */
+    runtime->clock_ms = 25000u;
+    button(&fixture, GP100_BUTTON_PARA, GP100_BUTTON_HOLD);
+    assert(runtime->ui.lock_progress);
+    assert(gp100_firmware_runtime_lock_tick(runtime, 25000u + GP100_LOCK_HOLD_MS - 1u));
+    assert(!runtime->ui.locked);
+    runtime->clock_ms = 25000u + GP100_LOCK_HOLD_MS - 1u;
+    button(&fixture, GP100_BUTTON_PARA, GP100_BUTTON_REPEAT);
+    assert(runtime->ui.lock_progress && runtime->ui.mode == GP100_UI_MODE_PLAY);
+    assert(gp100_firmware_runtime_lock_tick(runtime, 25000u + GP100_LOCK_HOLD_MS));
+    assert(runtime->ui.locked && !runtime->ui.lock_progress && !runtime->ui.lock_notice);
+    button(&fixture, GP100_BUTTON_PARA, GP100_BUTTON_RELEASE);
+    assert(runtime->ui.locked && runtime->ui.mode == GP100_UI_MODE_PLAY);
+
+    /* Touching PARA shows the notice and changes nothing. */
+    runtime->clock_ms = 21000u;
+    knob(&fixture, GP100_ENCODER_PARA, true);
+    assert(runtime->ui.logical_preset == 0u && runtime->ui.lock_notice && runtime->ui.lock_notice_ms == 21000u);
+    assert((fixture.event.live.ui_updates & GP100_UI_UPDATE_REDRAW) != 0u);
+    runtime->ui.lock_notice = false;
+
+    /* Quick knobs and every other button are ignored. */
+    knob(&fixture, GP100_ENCODER_QUICK_1, true);
+    knob(&fixture, GP100_ENCODER_QUICK_2, false);
+    knob(&fixture, GP100_ENCODER_QUICK_3, true);
+    assert(!runtime->preset_modified && runtime->ui.lock_notice);
+    static const uint8_t buttons[] = {GP100_BUTTON_EDIT, GP100_BUTTON_EXIT, GP100_BUTTON_SAVE,
+                                      GP100_BUTTON_GLOBAL, GP100_BUTTON_DRUM, GP100_BUTTON_PARA};
+    for (size_t i = 0u; i < sizeof(buttons); ++i) {
+        button(&fixture, buttons[i], GP100_BUTTON_PRESS);
+        button(&fixture, buttons[i], GP100_BUTTON_RELEASE);
+        assert(runtime->ui.mode == GP100_UI_MODE_PLAY && runtime->ui.locked);
+    }
+    assert(!runtime->ui.drum_enabled && runtime->ui.logical_preset == 0u);
+
+    /* Footswitches and the expression pedal keep working. */
+    button(&fixture, GP100_BUTTON_FOOTSWITCH_PLUS, GP100_BUTTON_RELEASE);
+    assert(runtime->ui.logical_preset == 1u && runtime->ui.locked);
+    dispatch(&fixture, GP100_EXPRESSION_POSITION_EVENT_PREFIX | 1500u);
+    assert(runtime->ui.locked);
+
+    /* Hold PARA again: unlocked, and again the release does not open Edit. */
+    runtime->clock_ms = 30000u;
+    button(&fixture, GP100_BUTTON_PARA, GP100_BUTTON_HOLD);
+    assert(runtime->ui.locked && runtime->ui.lock_progress);   /* "UNLOCKING" */
+    assert(gp100_firmware_runtime_lock_tick(runtime, 30000u + GP100_LOCK_HOLD_MS));
+    assert(!runtime->ui.locked && !runtime->ui.lock_notice);
+    button(&fixture, GP100_BUTTON_PARA, GP100_BUTTON_RELEASE);
+    assert(runtime->ui.mode == GP100_UI_MODE_PLAY);
+    knob(&fixture, GP100_ENCODER_PARA, false);
+    assert(runtime->ui.logical_preset == 0u);
+    button(&fixture, GP100_BUTTON_EDIT, GP100_BUTTON_RELEASE);
+    assert(runtime->ui.mode == GP100_UI_MODE_EDIT);
 }
 
 /* Turning PARA in Play with unsaved edits warns first; footswitches never do. */
@@ -1471,6 +1567,7 @@ int main(void)
     test_picker_wraps_in_group();
     test_hint_swap();
     test_clear_preset();
+    test_knob_lock();
     test_unsaved_warning();
     test_performance_is_not_unsaved();
     test_live_preview();

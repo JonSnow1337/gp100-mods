@@ -1,4 +1,5 @@
 #include "audio_transport.h"
+#include "audio/effects/nam/nam.h"
 
 #include "board/board.h"
 #include "board/peripherals.h"
@@ -105,6 +106,24 @@ static void GP100_AudioClearDmaStatus(uint32_t channel)
     EDMA_ClearChannelStatusFlags(DMA0, channel,
                                  kEDMA_DoneFlag | kEDMA_ErrorFlag |
                                      kEDMA_InterruptFlag);
+}
+
+void GP100_AudioTransportGetLoad(gp100_audio_load_t *load)
+{
+    if (load == NULL)
+    {
+        return;
+    }
+    load->budget_cycles = s_timing.block_budget_cycles;
+    load->last_cycles = s_timing.last_block_cycles;
+    load->peak_cycles = s_timing.peak_block_cycles;
+    load->over_budget_blocks = s_timing.over_budget_blocks;
+    load->late_tx_blocks = s_timing.late_tx_blocks;
+}
+
+void GP100_AudioTransportResetPeak(void)
+{
+    s_timing.peak_block_cycles = 0u;
 }
 
 static void GP100_AudioResetTiming(void)
@@ -411,6 +430,7 @@ void DMA3_DMA19_IRQHandler(void)
         const uint32_t cycles = DWT->CYCCNT - start;
 
         s_timing.last_block_cycles = cycles;
+        gp100_nam_guard_observe(cycles, budget);
         if (cycles > s_timing.peak_block_cycles)
         {
             s_timing.peak_block_cycles = cycles;

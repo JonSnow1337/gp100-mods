@@ -52,6 +52,7 @@ class Effect:
     id: int
     name: str
     params: tuple
+    cost: int = 0        # what the pedal charges this effect against the chain's budget (see Catalog.cpu_budget)
 
 
 def _param(p: dict) -> Param:
@@ -65,21 +66,62 @@ def _param(p: dict) -> Param:
 class Catalog:
     def __init__(self, data: dict):
         self.families = [f["name"] for f in data["families"]]
+        self.cpu_budget = data.get("cpu_budget", 72)           # the pedal's limit for one chain, in the same units as Effect.cost
+        self.groups = [(g["name"], [(e["family"], e["index"]) for e in g["effects"]]) for g in data.get("groups", [])]
         self._by_index, self._by_id = {}, {}
+        self.cab_names = {}              # user cab slot (1-20) -> name stored on the pedal; see label()
         for f in data["families"]:
+            first_user = None
             for a in f["algorithms"]:
-                if not a["available"] or a["user_slot"]:
-                    continue
+                if not a["available"] or (a["user_slot"] and f["name"] != "Cabinet"):
+                    continue             # user amps (SnapTone) are not supported
+                name = a["name"]
+                if a["user_slot"]:       # user cab slot: "User 01".."User 20", like the pedal
+                    first_user = a["index"] if first_user is None else first_user
+                    name = f"User {a['index'] - first_user + 1:02d}"
                 params = tuple(_param(p) for p in a["params"])
-                e = Effect(f["id"], a["index"], a["id"], a["name"], params)
+                e = Effect(f["id"], a["index"], a["id"], name, params, a.get("cost", 0))
                 self._by_index[(f["id"], a["index"])] = e
                 self._by_id[(f["id"], a["id"])] = e
+
+    def label(self, effect) -> str:
+        """What to show for an effect: a user cab slot shows the name of the impulse response stored in it."""
+        if effect.family == 4 and effect.name.startswith("User "):
+            return self.cab_names.get(int(effect.name[5:])) or effect.name
+        return effect.name
 
     def by_id(self, family: int, algorithm_id: int) -> Effect | None:
         return self._by_id.get((family, algorithm_id))
 
     def effects(self, family: int) -> list:
         return sorted((e for (f, _), e in self._by_index.items() if f == family), key=lambda e: e.index)
+
+    def og_effects(self) -> list:
+        """The pedal's OG100 group (OpenGP100's own effects), in the pedal's order. Shown to the user as "OpenGP100"."""
+        group = next((members for name, members in self.groups if name == "OG100"), [])
+        return [self._by_index[m] for m in group if m in self._by_index]
+
+    def family_effects(self, family: int) -> list:
+        """`effects(family)` without the ones that live in the OpenGP100 group only (NAM)."""
+        others = {m for name, members in self.groups if name != "OG100" for m in members}
+        og = {(e.family, e.index) for e in self.og_effects()}
+        return [e for e in self.effects(family) if (e.family, e.index) not in og or (e.family, e.index) in others]
+
+    def percent(self, cost: int) -> int:
+        """A cost as a share of the chain's budget, for people (100 = the pedal is full)."""
+        return round(100 * cost / self.cpu_budget) if self.cpu_budget else 0
+
+    def chain_cost(self, effects) -> int:
+        """What the pedal charges for a chain of these effects (None = an unknown effect, charged nothing here).
+        A second NAM is charged the whole budget, like the firmware does: only one NAM can run."""
+        total, nam_seen = 0, False
+        for e in effects:
+            if e is None:
+                continue
+            is_nam = e.family == 0 and e.name == "NAM"
+            total += self.cpu_budget if is_nam and nam_seen else e.cost
+            nam_seen |= is_nam
+        return total
 
 
 @lru_cache(maxsize=1)

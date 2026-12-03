@@ -29,6 +29,7 @@ keep the credit in `data/drums/CREDITS.md` (the app shows a short version next t
 **Font (committed, `src/gp100mods/data/fonts/`):** Inter by The Inter Project Authors, SIL Open Font License 1.1, unmodified.
 Anyone distributing the app must keep `data/fonts/LICENSE.txt` with it.
 
-**Never committed (git-ignored):** firmware images (`*.bin`, `*.frmw`), captures (`*.pcapng`), user-data backups
-(`*.ogpbackup`). NXP SDK is fetched at build
-time under its own license.
+**NAM block (committed):** the network code is tone3000/embedded (MIT, TONE3000); the capture converter in the app is adapted from
+the tools of OpenGP5/NAM-Loader (MIT). Names, links and
+licence texts are in `firmware/opengp100/sources/audio/effects/nam/NOTICE-NAM.md`, and a copy ships with the app
+(`src/gp100mods/data/NOTICE-NAM.md`). Anyone distributing the firmware or the app must keep it.

@@ -17,10 +17,13 @@
 extern "C" {
 #endif
 
-#define GP100_OG_EDIT_PROTOCOL_VERSION 5u
+#define GP100_OG_EDIT_PROTOCOL_VERSION 6u
 #define GP100_OG_EDIT_BASE UINT32_C(0x4f470000)
 #define GP100_OG_EDIT_HELLO UINT32_C(0x4f470000)        /* read */
 #define GP100_OG_EDIT_STATUS UINT32_C(0x4f470001)       /* read */
+/* read, raw [] or [1] = also restart the peak values: [OK, then the bytes the firmware's diagnostics reader
+ * writes (gp100_og_edit_set_diagnostics_reader; layout in app/application.c)]. BAD_REQUEST when there is none. */
+#define GP100_OG_EDIT_DIAGNOSTICS UINT32_C(0x4f470002)
 #define GP100_OG_EDIT_READ_PATCH UINT32_C(0x4f470010)   /* read, raw [chunk] */
 #define GP100_OG_EDIT_READ_NAMES UINT32_C(0x4f470012)   /* read, raw [start, count] */
 #define GP100_OG_EDIT_SET_PARAM UINT32_C(0x4f470020)    /* write, raw [block id, index, f32 le] */
@@ -40,6 +43,22 @@ extern "C" {
  * buffer, its name and its unsaved mark are left as they are (protocol 5) */
 #define GP100_OG_EDIT_SAVE_AS UINT32_C(0x4f470061)
 #define GP100_OG_EDIT_RECALL UINT32_C(0x4f470062)       /* write, raw [position]: load stored preset (also "discard") */
+
+/* NAM capture store (protocol 6). A capture file (a2f_blob.h) is sent in pieces into a staging buffer, then committed
+ * into one of GP100_CAPTURE_SLOT_COUNT flash slots; slot numbers are 0-based here (the NAM block's Capture control
+ * shows them as 1..n). Commit and delete are done by the main loop after the reply, so the
+ * client reads CAPTURE_LIST to see the result. */
+/* read, raw [slot]: [OK, slot, present, length u16 le, crc u32 le, name 24 bytes NUL padded] */
+#define GP100_OG_EDIT_CAPTURE_LIST UINT32_C(0x4f470070)
+/* write, raw [slot, length u16 le]: start a new transfer (forgets an unfinished one) */
+#define GP100_OG_EDIT_CAPTURE_BEGIN UINT32_C(0x4f470071)
+/* write, raw [offset u16 le, up to GP100_OG_EDIT_CAPTURE_PIECE bytes]: offset must not leave a gap */
+#define GP100_OG_EDIT_CAPTURE_DATA UINT32_C(0x4f470072)
+/* write, raw [slot]: check the whole file (header, length, checksum, shape) and store it in the slot */
+#define GP100_OG_EDIT_CAPTURE_COMMIT UINT32_C(0x4f470073)
+/* write, raw [slot]: erase the slot */
+#define GP100_OG_EDIT_CAPTURE_DELETE UINT32_C(0x4f470074)
+#define GP100_OG_EDIT_CAPTURE_PIECE 64u
 
 #define GP100_OG_EDIT_CHUNK_BYTES 96u
 #define GP100_OG_EDIT_CHUNK_COUNT \
@@ -75,6 +94,25 @@ typedef struct gp100_og_edit_effect {
 } gp100_og_edit_effect_t;
 
 bool gp100_og_edit_is_address(uint32_t address);
+
+/* What the capture commands left for the main loop to do (flash writes cannot happen inside the SysEx handler).
+ * Returns true once per job; for a store job data points at the staged file (valid until the next BEGIN). */
+typedef struct gp100_og_edit_capture_job {
+    uint8_t slot;
+    bool erase;
+    const uint8_t *data;
+    size_t size;
+} gp100_og_edit_capture_job_t;
+bool gp100_og_edit_take_capture_job(gp100_og_edit_capture_job_t *job);
+
+/* Reports a stored capture (NULL data = empty slot); set by the application. */
+typedef const uint8_t *(*gp100_og_edit_capture_reader_t)(uint8_t slot, size_t *size);
+void gp100_og_edit_set_capture_reader(gp100_og_edit_capture_reader_t reader);
+
+/* Fills out (at most capacity bytes) with the firmware's load/health numbers, returns the length written;
+ * reset_peaks restarts the peak values after reading them. */
+typedef size_t (*gp100_og_edit_diagnostics_reader_t)(uint8_t *out, size_t capacity, bool reset_peaks);
+void gp100_og_edit_set_diagnostics_reader(gp100_og_edit_diagnostics_reader_t reader);
 
 /* Handles every command that needs only the edit buffer. `preset` is edited
  * in place (pass a copy); `effect` tells the caller what else to do. */

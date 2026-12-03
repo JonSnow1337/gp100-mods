@@ -10,7 +10,7 @@ from pathlib import Path
 import threading
 
 from PySide6.QtCore import QSettings, QThreadPool, QTimer, Qt, Signal
-from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar,
+from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from gp100mods import pedal
@@ -128,7 +128,7 @@ class UpdatePage(QWidget):
         self.progress_card.hide()
         lv.addWidget(self.progress_card)
 
-        c = Card("Your data and Valeton firmware")
+        c = Card("Back up your OpenGP100 data")
         row = QHBoxLayout()
         row.addWidget(self._two_lines("Back up and restore", "Presets, settings, user cabinets and amps. Needs 0.3.3 or newer; "
                                       "save preset edits first."), 1)
@@ -139,11 +139,11 @@ class UpdatePage(QWidget):
         row.addWidget(self.backup_btn)
         row.addWidget(self.restore_btn)
         c.body.addLayout(row)
-        line = QFrame()
-        line.setObjectName("divider")
-        c.body.addWidget(line)
+        lv.addWidget(c)
+
+        c = Card("Return to Valeton firmware")
         row = QHBoxLayout()
-        row.addWidget(self._two_lines("Go back to Valeton firmware", "Installs V2.1 and wipes ALL user data. Back it up first."), 1)
+        row.addWidget(self._two_lines("Install Valeton V2.1", "Replaces OpenGP100 and wipes ALL user data. Back it up first."), 1)
         self.valeton_btn = QPushButton("Restore Valeton…")
         self.valeton_btn.clicked.connect(self.restore_valeton)
         row.addWidget(self.valeton_btn)

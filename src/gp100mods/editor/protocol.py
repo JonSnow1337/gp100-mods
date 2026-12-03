@@ -9,22 +9,32 @@ Only talk to a pedal whose USB product string is OpenGP100 (see gp100mods.pedal.
 from __future__ import annotations
 
 import struct
+import time
+import zlib
 
 BASE = 0x4F470000
 HELLO, STATUS, READ_PATCH, READ_NAMES = BASE + 0x00, BASE + 0x01, BASE + 0x10, BASE + 0x12
+DIAGNOSTICS = BASE + 0x02
 SET_PARAM, SET_ENABLED, REPLACE_BLOCK = BASE + 0x20, BASE + 0x21, BASE + 0x30
 SET_FOOTSWITCH = BASE + 0x22
 INSERT_BLOCK, REMOVE_BLOCK, MOVE_BLOCK, NEW_PATCH = BASE + 0x31, BASE + 0x32, BASE + 0x33, BASE + 0x34
 SET_EXPRESSION, SET_FIELDS = BASE + 0x40, BASE + 0x41
 SAVE, SAVE_AS, RECALL = BASE + 0x60, BASE + 0x61, BASE + 0x62
+CAPTURE_LIST, CAPTURE_BEGIN, CAPTURE_DATA = BASE + 0x70, BASE + 0x71, BASE + 0x72
+CAPTURE_COMMIT, CAPTURE_DELETE = BASE + 0x73, BASE + 0x74
+CAPTURE_SLOTS, CAPTURE_PIECE = 10, 64      # user capture slots on the pedal; bytes per CAPTURE_DATA message
+CAPTURE_PROTOCOL = 6                       # the first protocol that has capture commands
 READ, WRITE = 0x11, 0x12
-PROTOCOL_VERSION = 5          # the newest this app speaks; the pedal may answer 1 (knobs only), 2 (+ chain, expression),
-                              # 3 (+ name, level, tempo), 4 (+ footswitches) or 5 (+ save as)
+PROTOCOL_VERSION = 6          # the newest this app speaks; the pedal may answer 1 (knobs only), 2 (+ chain, expression),
+                              # 3 (+ name, level, tempo), 4 (+ footswitches) 5 (+ save as) or 6 (+ NAM captures)
 NAME_BYTES, NAMES_MAX = 12, 8
+# Valeton's own user cab commands (class 0x12 = write, 0x11 = read); payloads are raw, not nibble coded here
+CAB_RENAME, CAB_RESET, CAB_DATA = 0x12001000, 0x12001001, 0x12001002
+CAB_SLOTS, CAB_RECORD, CAB_CHUNKS, CAB_CHUNK_NIBBLES = 20, 0x1020, 295, 28
 
-STATUS_TEXT = {1: "bad request", 2: "this preset is not a native OpenGP100 patch", 3: "no such block",
+STATUS_TEXT = {10: "the pedal did not accept the impulse response (try again)", 1: "bad request", 2: "this preset is not a native OpenGP100 patch", 3: "no such block",
                4: "no such parameter or bad value", 5: "the pedal does not have enough processing power for that effect in this preset. Remove or change another effect first",
-               6: "the pedal does not have enough memory for that effect in this preset. Remove or change another effect first", 7: "a preset holds at most 8 effects", 8: "the pedal refused it"}
+               9: "the pedal did not store the capture (check it is an A2-Lite capture and try again)", 6: "the pedal does not have enough memory for that effect in this preset. Remove or change another effect first", 7: "a preset holds at most 8 effects", 8: "the pedal refused it"}
 
 
 class PedalError(Exception):
@@ -42,6 +52,13 @@ class MidiTransport:
     def exchange(self, address: int, message_class: int, raw: bytes) -> bytes:
         reply = self.u.vendor_reply(self.midi, address, message_class, self.u.encode(raw), timeout=self.timeout)
         return self.u.decode(reply)
+
+    def raw_exchange(self, address: int, message_class: int, payload: bytes, reply: bool = True) -> bytes:
+        """Valeton's own commands: the payload goes out as it is and the reply comes back as it is."""
+        if not reply:
+            self.midi.send(self.u.vendor_message(address, message_class, payload))
+            return b""
+        return self.u.vendor_reply(self.midi, address, message_class, payload, timeout=self.timeout)
 
 
 class Client:
@@ -68,6 +85,27 @@ class Client:
         r = self._call(STATUS, READ)
         return {"position": struct.unpack("<H", r[0:2])[0], "modified": bool(r[2]),
                 "blocks": None if r[3] == 0xFF else r[3]}      # None = not a native patch
+
+    def diagnostics(self, reset_peaks: bool = False) -> dict:
+        """Load and health numbers (firmware with NAM support; older firmware answers 'bad request').
+        Percentages are of one 64-frame audio block."""
+        r = self._call(DIAGNOSTICS, READ, [1] if reset_peaks else [])
+        if len(r) < 45 or r[0] != 1:
+            raise PedalError(1)
+        (budget, last, peak, nam_peak, over, late, ms, loops, blocks, errors) = struct.unpack_from("<10I", r, 1)
+        pct = (lambda v: round(100.0 * v / budget, 1)) if budget else (lambda v: 0.0)
+        out = {"cpu_last": pct(last), "cpu_peak": pct(peak), "nam_peak": pct(nam_peak), "over_budget_blocks": over,
+                "late_tx_blocks": late, "uptime_ms": ms, "main_loops": loops, "audio_blocks": blocks,
+                "audio_errors": errors, "nam_guard_tripped": bool(r[41]), "nam_trip_percent": r[42],
+                "nam_loaded": r[43], "nam_running": bool(r[44]), "budget_cycles": budget,
+                "nam_in_peak": round(struct.unpack_from("<f", r, 45)[0], 6) if len(r) >= 53 else None,
+                "nam_out_peak": round(struct.unpack_from("<f", r, 49)[0], 6) if len(r) >= 53 else None}
+        if len(r) >= 72:
+            errors, fault, init = struct.unpack_from("<3I", r, 53)
+            out.update({"peripheral_errors": hex(errors), "fault": fault, "initialized": hex(init),
+                        "app_audio_running": bool(r[65]), "binding_running": bool(r[66]), "mpu_regions": r[67],
+                        "mpu_r8_rasr": hex(struct.unpack_from("<I", r, 68)[0])})
+        return out
 
     def read_patch(self) -> bytes:
         info = self.hello(cached=True)
@@ -149,3 +187,105 @@ class Client:
     def recall(self, position: int):
         """Load a stored preset; with the current position this discards unsaved edits."""
         self._call(RECALL, WRITE, [position])
+
+    # -- NAM captures (protocol 6)
+    def capture_info(self, slot: int):
+        """What slot `slot` (0-9) holds: {"name", "length", "crc"}, or None when it is empty."""
+        r = self._call(CAPTURE_LIST, READ, [slot])
+        if len(r) < 32 or r[0] != slot:
+            raise PedalError(1)
+        if not r[1]:
+            return None
+        length, crc = struct.unpack("<HI", r[2:8])
+        return {"name": r[8:32].split(b"\0")[0].decode("utf-8", "replace"), "length": length, "crc": crc}
+
+    def captures(self) -> list:
+        return [self.capture_info(i) for i in range(CAPTURE_SLOTS)]
+
+    def capture_upload(self, slot: int, blob: bytes, progress=None):
+        """Send a capture file (gp100mods.nam.convert_nam) into slot 0-9 and check the pedal stored it.
+        progress(sent, total) is called after every piece."""
+        if not 0 <= slot < CAPTURE_SLOTS or not 68 <= len(blob) <= 0x2000 or blob[:4] != b"A2F1":
+            raise ValueError("not a capture file")
+        self._call(CAPTURE_BEGIN, WRITE, bytes([slot]) + struct.pack("<H", len(blob)))
+        for offset in range(0, len(blob), CAPTURE_PIECE):
+            self._call(CAPTURE_DATA, WRITE, struct.pack("<H", offset) + blob[offset:offset + CAPTURE_PIECE])
+            if progress:
+                progress(min(offset + CAPTURE_PIECE, len(blob)), len(blob))
+        self._call(CAPTURE_COMMIT, WRITE, [slot])
+        crc = struct.unpack_from("<I", blob, 8)[0]
+        for _ in range(40):                    # the pedal writes its flash after answering
+            time.sleep(0.1)
+            info = self.capture_info(slot)
+            if info and info["crc"] == crc and info["length"] == len(blob):
+                return
+        raise PedalError(9)
+
+    def capture_delete(self, slot: int):
+        self._call(CAPTURE_DELETE, WRITE, [slot])
+        for _ in range(40):
+            time.sleep(0.1)
+            if self.capture_info(slot) is None:
+                return
+        raise PedalError(9)
+
+    # -- user cab IRs (Valeton's commands, also on stock firmware)
+    def cab_info(self, slot: int):
+        """What user cab slot `slot` (0-19) holds: {"name", "checksum", "metadata"}, or None when it has no name."""
+        r = self.t.raw_exchange(CAB_DATA, READ, bytes([slot]))
+        if len(r) != 75 or r[0] != slot or any(b > 15 for b in r[1:]):
+            raise PedalError(1)
+        crc = struct.unpack("<I", bytes(r[67 + 2 * i] << 4 | r[68 + 2 * i] for i in range(4)))[0]
+        if crc != zlib.crc32(r[:67]):
+            raise PedalError(1)
+        meta = bytes(r[1 + 2 * i] << 4 | r[2 + 2 * i] for i in range(32))
+        checksum = r[65] << 4 | r[66]
+        if meta == bytes(32) or meta == b"\xff" * 32:
+            return {"name": None, "checksum": checksum, "metadata": meta}
+        return {"name": meta[:16].split(b"\0")[0].decode("ascii", "replace"), "checksum": checksum, "metadata": meta}
+
+    def cabs(self) -> list:
+        return [self.cab_info(i) for i in range(CAB_SLOTS)]
+
+    def cab_upload(self, slot: int, record: bytes, progress=None):
+        """Send a cab record (gp100mods.cab.convert_wav) into user slot 0-19 and wait until the pedal reports it stored."""
+        if not 0 <= slot < CAB_SLOTS or len(record) != CAB_RECORD:
+            raise ValueError("not a cab record")
+        nibbles = bytearray()
+        for b in record:
+            nibbles += bytes([b >> 4, b & 15])
+        nibbles += bytes([15]) * (CAB_CHUNKS * CAB_CHUNK_NIBBLES - len(nibbles))
+        for chunk in range(CAB_CHUNKS):
+            part = bytes(nibbles[chunk * CAB_CHUNK_NIBBLES:(chunk + 1) * CAB_CHUNK_NIBBLES])
+            total = sum(part) & 0xFF
+            payload = bytes([slot, chunk >> 7, chunk & 0x7F]) + part + bytes([total >> 4, total & 15])
+            ack = self.t.raw_exchange(CAB_DATA, WRITE, payload)
+            if ack != payload[:3] + b"\x01":
+                raise PedalError(10)
+            if progress:
+                progress(chunk + 1, CAB_CHUNKS)
+        want = sum((b >> 4) + (b & 15) for b in record[32:]) & 0xFF
+        self._wait_cab(slot, lambda info: info["checksum"] == want and info["metadata"] == record[:32])
+
+    def _wait_cab(self, slot, done):
+        for _ in range(40):                    # the pedal writes its flash after answering
+            time.sleep(0.1)
+            if done(self.cab_info(slot)):
+                return
+        raise PedalError(9)
+
+    def cab_rename(self, slot: int, name: str):
+        if not 0 <= slot < CAB_SLOTS:
+            raise ValueError("no such cab slot")
+        raw = name.encode("ascii", "replace")
+        if not raw or len(raw) > 16:
+            raise ValueError("a cab name has 1 to 16 letters")
+        old = self.cab_info(slot)["metadata"]
+        meta = raw.ljust(16, b"\0") + (old[16:] if old != b"\xff" * 32 else bytes(16))
+        meta = meta[:16] + bytes(b & 0x7F for b in meta[16:])
+        self.t.raw_exchange(CAB_RENAME, WRITE, nibble(struct.pack("<H", slot)) + meta, reply=False)
+        self._wait_cab(slot, lambda info: info["metadata"] == meta)
+
+
+def nibble(data: bytes) -> bytes:
+    return b"".join(bytes([b >> 4, b & 15]) for b in data)

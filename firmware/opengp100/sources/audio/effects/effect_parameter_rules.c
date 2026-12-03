@@ -2,6 +2,7 @@
 
 #include "audio/effects/dynamics/output_limiter.h"
 #include "audio/effects/dynamics/studio_comp.h"
+#include "audio/effects/nam/nam.h"
 #include "audio/effects/pitch/octb.h"
 
 /*
@@ -67,7 +68,10 @@ static const parameter_range_t parameter_ranges[] = {
     {0.0f, GP100_STUDIO_COMP_MAX_KNEE_DB, 0.0f},                            /* 38 */
     {0.0f, GP100_OCTB_MAX_LEVEL, GP100_OCTB_UNITY_LEVEL},            /* 39 */
     {0.0f, GP100_OCTB_MAX_LEVEL, 50.0f},                               /* 40 */
-    {0.0f, GP100_OCTB_MAX_LEVEL, 20.0f}                                /* 41 */
+    {0.0f, GP100_OCTB_MAX_LEVEL, 20.0f},                               /* 41 */
+    {1.0f, (float)(GP100_NAM_CAPTURE_COUNT - 1u), 1.0f},               /* 42 NAM capture */
+    {GP100_NAM_MIN_INPUT_DB, GP100_NAM_MAX_INPUT_DB, 0.0f},            /* 43 NAM input */
+    {GP100_NAM_MIN_OUTPUT_DB, GP100_NAM_MAX_OUTPUT_DB, 0.0f}           /* 44 NAM output */
 };
 
 static const uint8_t pre_fx_rule_codes[] = {
@@ -91,7 +95,8 @@ static const uint8_t pre_fx_rule_codes[] = {
     39, 40, 41, 22, /* OCTB */
     2, /* Balls */
     1, 1, 1, 1, 1, /* Envelope */
-    32, 33, 34, 35, 36, 37, 38 /* Studio Comp */
+    32, 33, 34, 35, 36, 37, 38, /* Studio Comp */
+    42, 43, 44 /* NAM */
 };
 
 static const uint8_t distortion_rule_codes[] = {
@@ -236,9 +241,9 @@ static const uint8_t reverb_rule_codes[] = {
 
 #define ARRAY_COUNT(values) (sizeof(values) / sizeof((values)[0]))
 
-_Static_assert(ARRAY_COUNT(parameter_ranges) == 42u,
+_Static_assert(ARRAY_COUNT(parameter_ranges) == 45u,
                "parameter range dictionary must be complete");
-_Static_assert(ARRAY_COUNT(pre_fx_rule_codes) == 82u,
+_Static_assert(ARRAY_COUNT(pre_fx_rule_codes) == 85u,
                "Pre FX rule table must be complete");
 _Static_assert(ARRAY_COUNT(distortion_rule_codes) == 64u,
                "distortion rule table must be complete");
@@ -256,7 +261,7 @@ _Static_assert(ARRAY_COUNT(delay_rule_codes) == 69u,
                "delay rule table must be complete");
 _Static_assert(ARRAY_COUNT(reverb_rule_codes) == 41u,
                "reverb rule table must be complete");
-_Static_assert(82u + 64u + 281u + 4u + 60u + 17u + 44u + 69u + 41u ==
+_Static_assert(85u + 64u + 281u + 4u + 60u + 17u + 44u + 69u + 41u ==
                    GP100_TOTAL_EFFECT_PARAMETERS,
                "all logical parameters must have a rule");
 

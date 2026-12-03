@@ -117,6 +117,7 @@
 #include "audio/effects/amp/bog_bluev_amplifier.h"
 #include "audio/effects/amp/bog_redm_amplifier.h"
 #include "audio/effects/amp/uk900_amplifier.h"
+#include "audio/effects/nam/nam.h"
 #include "audio/effects/amp/classic_bass_amplifier.h"
 #include "audio/effects/amp/bass_pre_amplifier.h"
 #include "audio/effects/amp/mini_bass_amplifier.h"
@@ -357,6 +358,8 @@ void gp100_effect_processor_reset(
 /* Attach caller-owned state for one family. Each native block binds
  * independent state, even when several blocks use the same family. */
 size_t gp100_effect_processor_state_size(gp100_effect_family_t family);
+/* Same, for a given algorithm (at least the family's size; the NAM block binds a gp100_nam_t). */
+size_t gp100_effect_processor_state_size_for(gp100_effect_family_t family, size_t algorithm_index);
 bool gp100_effect_processor_bind(gp100_effect_processor_t *processor,
                                  gp100_effect_family_t family,
                                  void *state);

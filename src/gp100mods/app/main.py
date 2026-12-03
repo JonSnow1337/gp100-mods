@@ -14,7 +14,7 @@ from gp100mods import __version__, pedal, valeton
 from gp100mods.bundle import load_manifest
 
 from . import theme
-from .look import help_button, nav_icon
+from .look import app_icon, help_button, nav_icon
 from .pages import OpenGP100Page, StockPage
 from .editor_page import EditorPage
 from .update_page import UpdatePage
@@ -208,6 +208,8 @@ def run(argv=None):
     _ARGV = [a for a in argv if a != "--selftest"]        # Qt keeps pointers into argv: it must outlive the app
     app = QApplication(_ARGV)
     theme.apply(app, Path(tempfile.mkdtemp(prefix="gp100mods-theme-")))
+    app.setDesktopFileName("GP100FirmwareBuilder")   # Wayland matches the icon through the .desktop file of this name
+    app.setWindowIcon(app_icon())                      # every window and dialog inherits it
     w = MainWindow()
     w.show()
     if selftest:                                       # used by the packaging CI: window builds, encoder imports, exit 0

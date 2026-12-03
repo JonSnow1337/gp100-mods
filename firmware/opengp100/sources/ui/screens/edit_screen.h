@@ -195,10 +195,16 @@ bool gp100_edit_screen_fill_parameter(
     size_t parameter_index,
     const float stored[GP100_PARAMETERS_PER_FAMILY]);
 
-/* Name a catalog model or number its user asset slot. */
+#define GP100_EDIT_SCREEN_USER_NAME_BYTES 20u
+
+/* Gives the name stored with user cab slot `slot` (0..19) as plain text, or false when it has none. */
+typedef bool (*gp100_edit_screen_user_cab_name_fn)(unsigned slot, char name[17]);
+void gp100_edit_screen_set_user_cab_names(gp100_edit_screen_user_cab_name_fn provider);
+
+/* Name a catalog model, or a user cab slot by its stored name (else "User NN"). */
 const char *gp100_edit_screen_model_name(gp100_effect_family_t family,
                                          size_t algorithm,
-                                         char user_name[8]);
+                                         char user_name[GP100_EDIT_SCREEN_USER_NAME_BYTES]);
 
 bool gp100_edit_screen_default_theme(
     gp100_edit_screen_theme_t *theme,

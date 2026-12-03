@@ -42,6 +42,16 @@ typedef struct gp100_ui_runtime {
     bool play_footswitch_release_pending;
     bool unsaved_warning;          /* Play: PARA was turned with unsaved edits; turn again to go on */
     uint32_t unsaved_warning_ms;   /* clock_ms when the warning appeared */
+    /* Knob lock (hold PARA in Play): PARA, the Quick knobs and every button except the footswitches are
+     * ignored. The footswitches and the expression pedal keep working. Not saved: power-up is unlocked. */
+    bool locked;
+    bool lock_notice;              /* "Locked - hold PARA to unlock" is on screen */
+    bool lock_release_pending;     /* the PARA release that follows the locking/unlocking hold is swallowed */
+    uint32_t lock_notice_ms;       /* clock_ms when the notice appeared */
+    bool lock_progress;            /* PARA is held: the LOCKING / UNLOCKING screen with its progress bar is shown */
+    uint32_t lock_progress_start_ms;   /* clock_ms when the bar started (the hold was recognised) */
+    uint32_t lock_progress_ms;     /* how far the bar has come, kept up to date by gp100_firmware_runtime_lock_tick */
+    uint32_t lock_para_turn_ms;    /* clock_ms of the last PARA turn (a hold during a spin is not a hold) */
     uint32_t tap_count;
     uint32_t last_tap_tick;
     bool looper_pair_release_guard;

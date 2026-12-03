@@ -35,6 +35,12 @@ typedef struct gp100_firmware_runtime {
     uint32_t clock_ms;      /* millisecond clock, kept current by the application before each event */
 } gp100_firmware_runtime_t;
 
+/* How long the "hold PARA to unlock" notice stays on screen after the last touch. */
+#define GP100_LOCK_NOTICE_MS 2500u
+/* Locking and unlocking: the button's hold is recognised after 0.5 s, then the progress screen runs for this long
+ * before the lock changes (so 1.5 s of holding PARA in all). Letting go earlier cancels. */
+#define GP100_LOCK_HOLD_MS 1000u
+
 typedef struct gp100_firmware_runtime_result {
     gp100_ui_live_result_t live;
     bool preset_became_modified;
@@ -80,6 +86,10 @@ bool gp100_firmware_runtime_handle_event(
     gp100_preset_loader_t loader,
     void *loader_context,
     gp100_firmware_runtime_result_t *result);
+
+/* Call often with the millisecond clock: moves the lock progress bar and completes the lock or unlock when the hold
+ * has lasted long enough. Returns true when the screen must be redrawn. */
+bool gp100_firmware_runtime_lock_tick(gp100_firmware_runtime_t *runtime, uint32_t now_ms);
 
 /* Publish the mapped 0..100 volume-pedal result and PRE/POST placement. */
 bool gp100_firmware_runtime_set_volume_pedal(

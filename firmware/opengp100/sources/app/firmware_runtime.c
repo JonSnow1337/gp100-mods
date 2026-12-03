@@ -3,6 +3,10 @@
 #include <string.h>
 
 #define GP100_UNSAVED_WARNING_GUARD_MS 400u
+/* A PARA "hold" reported within this time of a PARA turn comes from turning the push-encoder, not from a person
+ * holding it down. */
+#define GP100_LOCK_TURN_GUARD_MS 600u
+#define GP100_LOCK_REDRAW_MS 50u   /* how often the progress bar moves */
 
 typedef struct setting_default {
     gp100_settings_field_t field;
@@ -296,6 +300,74 @@ static bool is_performance_control(const gp100_event_t *event)
              decoded.control <= GP100_BUTTON_FOOTSWITCH_PLUS));
 }
 
+/* Knob lock. Returns true when the event was used up here (locked, locked/unlocked, or ignored while locked). */
+static bool lock_consumes_event(gp100_firmware_runtime_t *runtime, const gp100_event_t *event,
+                                gp100_firmware_runtime_result_t *result)
+{
+    gp100_ui_control_event_t decoded;
+    if (runtime->ui.mode != GP100_UI_MODE_PLAY || !gp100_decode_ui_control_event(event, &decoded)) {
+        return false;
+    }
+    const bool encoder = decoded.kind == GP100_UI_CONTROL_ENCODER;
+    const bool button = decoded.kind == GP100_UI_CONTROL_BUTTON;
+    const bool footswitch = button && decoded.control <= GP100_BUTTON_FOOTSWITCH_PLUS;
+    const bool para_button = button && decoded.control == GP100_BUTTON_PARA;
+    if (encoder && decoded.control == GP100_ENCODER_PARA) {
+        runtime->ui.lock_para_turn_ms = runtime->clock_ms;
+    }
+    if (para_button && decoded.action == GP100_BUTTON_HOLD &&
+        (uint32_t)(runtime->clock_ms - runtime->ui.lock_para_turn_ms) >= GP100_LOCK_TURN_GUARD_MS) {
+        /* Start of the lock (or unlock): show the progress screen; the tick completes it. */
+        runtime->ui.lock_progress = true;
+        runtime->ui.lock_progress_start_ms = runtime->clock_ms;
+        runtime->ui.lock_progress_ms = 0u;
+        runtime->ui.lock_notice = false;
+        runtime->ui.lock_release_pending = true;
+        result->live.ui_updates = GP100_UI_UPDATE_REDRAW;
+        return true;
+    }
+    if (para_button && decoded.action == GP100_BUTTON_RELEASE && runtime->ui.lock_release_pending) {
+        runtime->ui.lock_release_pending = false;
+        if (runtime->ui.lock_progress) {   /* let go too early: nothing changes */
+            runtime->ui.lock_progress = false;
+            result->live.ui_updates = GP100_UI_UPDATE_REDRAW;
+        }
+        return true;
+    }
+    if (para_button && runtime->ui.lock_progress) {
+        return true;   /* the held button's auto-repeat */
+    }
+    if (!runtime->ui.locked || footswitch || !(encoder || button)) {
+        return false;
+    }
+    /* Locked: a knob or button was touched. Tell the player how to unlock. */
+    if (!runtime->ui.lock_notice) {
+        result->live.ui_updates = GP100_UI_UPDATE_REDRAW;
+    }
+    runtime->ui.lock_notice = true;
+    runtime->ui.lock_notice_ms = runtime->clock_ms;
+    return true;
+}
+
+bool gp100_firmware_runtime_lock_tick(gp100_firmware_runtime_t *runtime, uint32_t now_ms)
+{
+    if (runtime == NULL || !runtime->ui.lock_progress) {
+        return false;
+    }
+    const uint32_t elapsed = (uint32_t)(now_ms - runtime->ui.lock_progress_start_ms);
+    if (elapsed >= GP100_LOCK_HOLD_MS) {
+        runtime->ui.locked = !runtime->ui.locked;
+        runtime->ui.lock_notice = false;
+        runtime->ui.lock_progress = false;
+        return true;
+    }
+    if (elapsed - runtime->ui.lock_progress_ms >= GP100_LOCK_REDRAW_MS) {
+        runtime->ui.lock_progress_ms = elapsed;
+        return true;
+    }
+    return false;
+}
+
 bool gp100_firmware_runtime_handle_event(
     gp100_firmware_runtime_t *runtime,
     const gp100_event_t *event,
@@ -312,6 +384,10 @@ bool gp100_firmware_runtime_handle_event(
         return false;
     }
     memset(&next_result, 0, sizeof(next_result));
+    if (lock_consumes_event(runtime, event, &next_result)) {
+        *result = next_result;
+        return true;
+    }
     /* Unsaved-changes warning (Play mode only, PARA only; the footswitches never warn so a
      * preset change on stage is always instant). First PARA turn with unsaved edits shows the
      * warning, the next one goes on and discards them. Turns within the guard time of the warning

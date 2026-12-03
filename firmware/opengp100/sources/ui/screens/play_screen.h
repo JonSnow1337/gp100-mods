@@ -85,6 +85,10 @@ typedef struct gp100_play_screen_snapshot {
     bool preset_modified;
     bool drum_enabled;
     bool unsaved_warning;      /* runtime state: shown over the footswitch area */
+    bool locked;               /* runtime state: knob lock is on ("LOCKED" tag) */
+    bool lock_progress;        /* runtime state: the whole screen is the LOCKING / UNLOCKING progress screen */
+    uint8_t lock_progress_percent;   /* 0..100 */
+    bool lock_notice;          /* runtime state: "hold PARA to unlock" over the footswitch area */
 } gp100_play_screen_snapshot_t;
 
 typedef struct gp100_play_screen_theme {

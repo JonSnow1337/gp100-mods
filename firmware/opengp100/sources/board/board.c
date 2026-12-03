@@ -183,8 +183,8 @@ void BOARD_ConfigMPU(void)
     MPU->RBAR = ARM_MPU_RBAR(2, 0x20000000u);
     MPU->RASR = ARM_MPU_RASR(0, ARM_MPU_AP_FULL, 0, 0, 1, 1, 0, ARM_MPU_REGION_SIZE_128KB);
 
-    /* The linker reserves OCRAM for .ncache and .ncache.init. CPU reads
-     * and writes must see the same storage as the DMA controllers. */
+    /* The linker puts .ncache and .ncache.init in the first 64 KiB of OCRAM. CPU
+     * reads and writes there must see the same storage as the DMA controllers. */
     MPU->RBAR = ARM_MPU_RBAR(3, 0x20200000u);
     MPU->RASR = ARM_MPU_RASR(1, ARM_MPU_AP_FULL, 1, 1, 0, 0, 0, ARM_MPU_REGION_SIZE_256KB);
 
@@ -202,6 +202,11 @@ void BOARD_ConfigMPU(void)
     MPU->RBAR = ARM_MPU_RBAR(7, 0x00200000u);
     MPU->RASR = ARM_MPU_RASR(0, ARM_MPU_AP_RO, 0, 0, 1, 0, 0xc0u,
                             ARM_MPU_REGION_SIZE_128KB);
+
+    /* OCRAM above the first 64 KiB (subregions 0 and 1 of 32 KiB stay with region 3, non-cacheable) is
+     * normal write-back, write-allocate memory for CPU-only data: the linker's .ocram_cached (NAM network). */
+    MPU->RBAR = ARM_MPU_RBAR(8, 0x20200000u);
+    MPU->RASR = ARM_MPU_RASR(1, ARM_MPU_AP_FULL, 1, 0, 1, 1, 0x03u, ARM_MPU_REGION_SIZE_256KB);
 
     ARM_MPU_Enable(MPU_CTRL_PRIVDEFENA_Msk);
     SCB_EnableDCache();

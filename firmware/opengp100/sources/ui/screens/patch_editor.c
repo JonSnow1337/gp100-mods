@@ -768,7 +768,7 @@ bool gp100_patch_editor_render(
         };
     }
 
-    char user_name[8];
+    char user_name[GP100_EDIT_SCREEN_USER_NAME_BYTES];
     char position[16];
     char clear_text[32];
     gp100_patch_block_t selected;

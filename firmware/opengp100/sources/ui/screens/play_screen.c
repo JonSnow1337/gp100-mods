@@ -6,6 +6,7 @@
 #include "storage/patch_chain.h"
 
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 enum {
@@ -917,31 +918,128 @@ static bool draw_controls(
                      theme->foreground_rgb565, theme->bottom_rgb565);
 }
 
-/* Shown after PARA was turned with unsaved edits: covers the footswitch area. */
+/* A filled box with a two-pixel frame, as wide as the middle area. */
+static void draw_framed_box(gp100_display_canvas_t *canvas, const gp100_play_screen_theme_t *theme,
+                            uint16_t frame_rgb565, int32_t y, int32_t height)
+{
+    (void)gp100_display_fill_rect(canvas, kMiddleX, y, kMiddleWidth, (uint32_t)height, theme->middle_rgb565);
+    for (int32_t inset = 0; inset < 2; ++inset) {
+        (void)gp100_display_draw_line(canvas, kMiddleX + inset, y + inset,
+                                      kMiddleX + kMiddleWidth - 1 - inset, y + inset, frame_rgb565);
+        (void)gp100_display_draw_line(canvas, kMiddleX + inset, y + height - 1 - inset,
+                                      kMiddleX + kMiddleWidth - 1 - inset, y + height - 1 - inset, frame_rgb565);
+        (void)gp100_display_draw_line(canvas, kMiddleX + inset, y + inset,
+                                      kMiddleX + inset, y + height - 1 - inset, frame_rgb565);
+        (void)gp100_display_draw_line(canvas, kMiddleX + kMiddleWidth - 1 - inset, y + inset,
+                                      kMiddleX + kMiddleWidth - 1 - inset, y + height - 1 - inset, frame_rgb565);
+    }
+}
+
+/* A framed message over the footswitch area. */
+static bool draw_overlay(gp100_display_canvas_t *canvas, const gp100_play_screen_theme_t *theme,
+                         uint16_t frame_rgb565, const char *title, const char *line_1, const char *line_2)
+{
+    const int32_t y = kMiddleY;
+    draw_framed_box(canvas, theme, frame_rgb565, y, kMiddleHeight);
+    return draw_text(canvas, theme->small_font, 80, y + 4, title,
+                     GP100_TEXT_ALIGN_CENTER, frame_rgb565, theme->middle_rgb565) &&
+           draw_text(canvas, theme->small_font, 80, y + 15, line_1,
+                     GP100_TEXT_ALIGN_CENTER, theme->foreground_rgb565, theme->middle_rgb565) &&
+           draw_text(canvas, theme->small_font, 80, y + 25, line_2,
+                     GP100_TEXT_ALIGN_CENTER, theme->disabled_rgb565, theme->middle_rgb565);
+}
+
+/* Shown after PARA was turned with unsaved edits. A tall box over the middle and the knobs (the knobs are drawn first,
+ * the box is drawn last) so it can also say where the warning is turned off. */
 static bool draw_unsaved_warning(gp100_display_canvas_t *canvas,
                                  const gp100_play_screen_theme_t *theme)
 {
-    const int32_t y = kMiddleY;
-    (void)gp100_display_fill_rect(canvas, kMiddleX, y, kMiddleWidth, kMiddleHeight,
-                                  theme->middle_rgb565);
-    for (int32_t inset = 0; inset < 2; ++inset) {
-        (void)gp100_display_draw_line(canvas, kMiddleX + inset, y + inset,
-                                      kMiddleX + kMiddleWidth - 1 - inset, y + inset, GP100_UI_DANGER);
-        (void)gp100_display_draw_line(canvas, kMiddleX + inset, y + kMiddleHeight - 1 - inset,
-                                      kMiddleX + kMiddleWidth - 1 - inset,
-                                      y + kMiddleHeight - 1 - inset, GP100_UI_DANGER);
-        (void)gp100_display_draw_line(canvas, kMiddleX + inset, y + inset,
-                                      kMiddleX + inset, y + kMiddleHeight - 1 - inset, GP100_UI_DANGER);
-        (void)gp100_display_draw_line(canvas, kMiddleX + kMiddleWidth - 1 - inset, y + inset,
-                                      kMiddleX + kMiddleWidth - 1 - inset,
-                                      y + kMiddleHeight - 1 - inset, GP100_UI_DANGER);
-    }
-    return draw_text(canvas, theme->small_font, 80, y + 4, "UNSAVED CHANGES",
+    enum { kTop = 32, kHeight = 76, kTitleY = kTop + 5, kLineY = kTop + 20, kLineStep = 12, kHintY = kTop + 50 };
+    draw_framed_box(canvas, theme, GP100_UI_DANGER, kTop, kHeight);
+    return draw_text(canvas, theme->small_font, 80, kTitleY, "UNSAVED CHANGES",
                      GP100_TEXT_ALIGN_CENTER, GP100_UI_DANGER, theme->middle_rgb565) &&
-           draw_text(canvas, theme->small_font, 80, y + 15, "Turn PARA again to go on",
+           draw_text(canvas, theme->small_font, 80, kLineY, "Turn PARA again to go on",
                      GP100_TEXT_ALIGN_CENTER, theme->foreground_rgb565, theme->middle_rgb565) &&
-           draw_text(canvas, theme->small_font, 80, y + 25, "edits lost unless SAVE",
+           draw_text(canvas, theme->small_font, 80, kLineY + kLineStep, "edits lost unless SAVE",
+                     GP100_TEXT_ALIGN_CENTER, theme->foreground_rgb565, theme->middle_rgb565) &&
+           draw_text(canvas, theme->small_font, 80, kHintY, "To stop this warning:",
+                     GP100_TEXT_ALIGN_CENTER, theme->disabled_rgb565, theme->middle_rgb565) &&
+           draw_text(canvas, theme->small_font, 80, kHintY + kLineStep, "Global>Editing>Unsaved",
                      GP100_TEXT_ALIGN_CENTER, theme->disabled_rgb565, theme->middle_rgb565);
+}
+
+/* Shown when a knob or button is touched while the knob lock is on. */
+static bool draw_lock_notice(gp100_display_canvas_t *canvas,
+                             const gp100_play_screen_theme_t *theme)
+{
+    return draw_overlay(canvas, theme, GP100_UI_DANGER, "LOCKED",
+                        "Hold PARA to unlock", "footswitches still work");
+}
+
+/* A padlock, 9 x 11 pixels: shackle on top, body with a keyhole below. */
+static void draw_padlock(gp100_display_canvas_t *canvas, int32_t x, int32_t y,
+                         uint16_t colour, uint16_t keyhole)
+{
+    (void)gp100_display_fill_rect(canvas, x + 2, y, 2u, 6u, colour);
+    (void)gp100_display_fill_rect(canvas, x + 5, y, 2u, 6u, colour);
+    (void)gp100_display_fill_rect(canvas, x + 2, y, 5u, 2u, colour);
+    (void)gp100_display_fill_rect(canvas, x, y + 5, 9u, 6u, colour);
+    (void)gp100_display_fill_rect(canvas, x + 4, y + 7, 1u, 3u, keyhole);
+}
+
+/* Knob lock indicator. It takes the top-left slot (the expression pedal's icon is there when one is assigned,
+ * then the padlock sits beside that icon, without the word). */
+static bool draw_lock_tag(gp100_display_canvas_t *canvas, const gp100_play_screen_snapshot_t *snapshot,
+                          const gp100_play_screen_theme_t *theme)
+{
+    if (snapshot->expression_active) {
+        draw_padlock(canvas, 36, 8, theme->accent_rgb565, theme->top_rgb565);
+        return true;
+    }
+    draw_padlock(canvas, 17, 6, theme->accent_rgb565, theme->top_rgb565);
+    return draw_text(canvas, theme->small_font, 22, 19, "LOCKED", GP100_TEXT_ALIGN_CENTER,
+                     theme->accent_rgb565, theme->top_rgb565);
+}
+
+/* The whole screen while PARA is held to lock or unlock: a padlock, the word, and a bar that fills until the lock
+ * changes. Locked now = unlocking. */
+static bool draw_lock_progress(gp100_display_canvas_t *canvas, const gp100_play_screen_snapshot_t *snapshot,
+                               const gp100_play_screen_theme_t *theme)
+{
+    enum { kBarX = 20, kBarY = 84, kBarWidth = 120, kBarHeight = 14 };
+    const bool unlocking = snapshot->locked;
+    const uint32_t percent = snapshot->lock_progress_percent > 100u ? 100u : snapshot->lock_progress_percent;
+    const uint32_t filled = (uint32_t)(kBarWidth - 4) * percent / 100u;
+    char count[8];
+
+    (void)gp100_display_fill_rect(canvas, 0, 0, GP100_UI_LOGICAL_WIDTH, GP100_UI_LOGICAL_HEIGHT,
+                                  theme->background_rgb565);
+    /* padlock at three times the size (27 x 33 pixels) */
+    {
+        const int32_t x = 67, y = 8;
+        const uint16_t c = theme->accent_rgb565;
+        (void)gp100_display_fill_rect(canvas, x + 6, y, 6u, 18u, c);
+        (void)gp100_display_fill_rect(canvas, x + 15, y, 6u, 18u, c);
+        (void)gp100_display_fill_rect(canvas, x + 6, y, 15u, 6u, c);
+        (void)gp100_display_fill_rect(canvas, x, y + 15, 27u, 18u, c);
+        (void)gp100_display_fill_rect(canvas, x + 12, y + 21, 3u, 9u, theme->background_rgb565);
+    }
+    if (!draw_text(canvas, theme->large_font, 80, 46, unlocking ? "UNLOCKING" : "LOCKING",
+                   GP100_TEXT_ALIGN_CENTER, theme->foreground_rgb565, theme->background_rgb565)) {
+        return false;
+    }
+    (void)gp100_display_fill_rect(canvas, kBarX, kBarY, kBarWidth, kBarHeight, theme->accent_rgb565);
+    (void)gp100_display_fill_rect(canvas, kBarX + 2, kBarY + 2, kBarWidth - 4, kBarHeight - 4,
+                                  theme->background_rgb565);
+    if (filled != 0u) {
+        (void)gp100_display_fill_rect(canvas, kBarX + 2, kBarY + 2, filled, kBarHeight - 4,
+                                      theme->accent_rgb565);
+    }
+    (void)snprintf(count, sizeof(count), "%u%%", (unsigned)percent);
+    return draw_text(canvas, theme->regular_font, 80, 104, count, GP100_TEXT_ALIGN_CENTER,
+                     theme->foreground_rgb565, theme->background_rgb565) &&
+           draw_text(canvas, theme->small_font, 80, 117, "Keep holding PARA", GP100_TEXT_ALIGN_CENTER,
+                     theme->disabled_rgb565, theme->background_rgb565);
 }
 
 /* GP100_UI_ASSET_REPLACEMENT: screen composition and widget geometry. */
@@ -960,6 +1058,9 @@ bool gp100_play_screen_render(
         !gp100_play_screen_patch_code(
             snapshot->logical_preset, patch_code)) {
         return false;
+    }
+    if (snapshot->lock_progress) {
+        return draw_lock_progress(canvas, snapshot, theme);
     }
     (void)gp100_display_fill_rect(
         canvas, 0, 0, GP100_UI_LOGICAL_WIDTH,
@@ -1005,8 +1106,17 @@ bool gp100_play_screen_render(
     } else if (!draw_stomp_mode(canvas, snapshot, theme)) {
         return false;
     }
-    if (snapshot->unsaved_warning && !draw_unsaved_warning(canvas, theme)) {
+    if (snapshot->lock_notice) {
+        if (!draw_lock_notice(canvas, theme)) {
+            return false;
+        }
+    }
+    if (snapshot->locked && !draw_lock_tag(canvas, snapshot, theme)) {
         return false;
     }
-    return draw_controls(canvas, snapshot, theme);
+    if (!draw_controls(canvas, snapshot, theme)) {
+        return false;
+    }
+    /* The unsaved-changes box covers the controls, so it is drawn after them (never together with the lock notice). */
+    return snapshot->lock_notice || !snapshot->unsaved_warning || draw_unsaved_warning(canvas, theme);
 }

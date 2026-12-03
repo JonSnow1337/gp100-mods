@@ -48,6 +48,16 @@ appear as white chips on the bottom line, for example `[PARA] keep  [EXIT] cance
 * On the Edit and Signal Chain screens the bottom line alternates between two hints every second or two (for example `[HOLD PARA] signal chain`).
   Touch any control and the first hint comes back.
 
+## Knob lock (Play)
+
+**Hold PARA in Play** to lock the pedal. A padlock and **LOCKED** then appear in the top left corner.
+
+* While locked, **PARA** (turn and press), the **Q1 to Q3** knobs and **every button** (EDIT, EXIT, SAVE, GLOBAL, DRUM) do nothing.
+* Touching any of them shows **LOCKED, Hold PARA to unlock** for a moment.
+* The **footswitches** and the **expression pedal** keep working, so you can still change presets or stomp effects.
+* **Hold PARA again** to unlock: the same screen says **UNLOCKING**. The lock is not saved: the pedal starts unlocked after a power cycle.
+* A "hold" that the push-encoder reports while you are turning PARA is ignored, so turning the knob never locks the pedal by accident.
+
 ## Change an effect (Edit screen)
 
 1. Turn PARA to select the effect in the chain.
@@ -58,6 +68,8 @@ appear as white chips on the bottom line, for example `[PARA] keep  [EXIT] cance
    Q1 is what changes the group.
 4. The highlighted effect **plays while you scroll** (live preview). **PARA** keeps it, **EXIT** puts the old one back. Preview off
    (Q3) goes back to the sound from before and loads nothing while you browse; PARA still keeps the highlighted effect.
+
+Cabinets **User 01** to **User 20** show the name of the impulse response you loaded from the app ([cab IRs](user-irs.md)).
 
 Parameters: press **PARA** for the next page (`PAGE 1/2`), turn Q1 to Q3 to change values.
 

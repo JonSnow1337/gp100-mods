@@ -43,7 +43,11 @@ static const guide_page_t pages[GP100_GUIDE_PAGE_COUNT] = {
       "with {1})", "Hold both: looper", NULL, NULL}},
     {"Drums",
      {"DRUM: drums on / off", "Hold DRUM: drum settings",
-      "EXIT: back to playing", NULL, NULL, NULL, NULL, NULL}}
+      "EXIT: back to playing", NULL, NULL, NULL, NULL, NULL}},
+    {"Knob lock",
+     {"Hold PARA in Play to lock", "the knobs and buttons.",
+      "Hold PARA again to unlock.", "",
+      "Footswitches still work.", NULL, NULL, NULL}}
 };
 
 size_t gp100_guide_page_for_mode(gp100_ui_mode_t mode, bool picker_open)

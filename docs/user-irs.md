@@ -1,0 +1,24 @@
+# Your own cabinet IRs
+
+The pedal has 20 user cab slots, **User 01** to **User 20**, in every Cabinet effect's list. Load your own impulse responses
+(`.wav`) into them from the app. A slot without an IR is called User NN.
+
+## Load an IR
+
+1. Connect the pedal (it must run OpenGP100), open the app's **Editor** tab and press **Cab IRs...** at the bottom.
+2. Pick a slot, press **Upload .wav file...**, choose the file and name it (up to 16 letters). Pick a slot first to choose where it
+   goes; an occupied slot asks before it is replaced. **Rename** changes the name only.
+3. In a preset, add a **Cab** effect and choose your IR by its name, in the app and on the pedal. If the slot is the one playing, the sound changes at once.
+
+Any sample rate and mono or stereo files work (16, 24 and 32-bit, integer or float). The pedal uses the first 23 ms of the IR and
+sets its level like the built-in cabs.
+
+An empty slot is silent. A factory reset erases your IRs. Backups (`.ogpbackup`) keep them.
+
+## Command line
+
+```sh
+python -m gp100mods edit cabs                          # list the 20 slots
+python -m gp100mods edit cab-add 1 my-cab.wav --name "My cab"
+python -m gp100mods edit cab-rename 1 "Better name"
+```

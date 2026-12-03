@@ -1,6 +1,6 @@
 # New effects in OpenGP100
 
-Six effects were added since the previous release (the effect catalog went from 185 to 191 models). They are in the effect list on the pedal
+Seven effects were added to the stock list. They are in the effect list on the pedal
 under the group shown in the table. Descriptions follow the OpenGP100 author's documentation.
 
 | Effect | Group | What it is |
@@ -8,9 +8,16 @@ under the group shown in the table. Descriptions follow the OpenGP100 author's d
 | [Studio Comp](#studio-comp) | Dynamics | Parallel compressor with separate Wet and Dry levels |
 | [Limitter](#limitter) | Dynamics | A limiter you can place anywhere in the chain |
 | [Muff](#muff) | Drive | 1974 "White Can" Big Muff fuzz |
-| [OCTB](#octb) | Pitch | Analog-style single-note octaver (was Octaver2) |
+| [OCTB](#octb) | Pitch | Analog-style single-note octaver |
 | [Balls](#balls) | Wah | Clean twin envelope filter |
 | [Envelope](#envelope) | Wah | M82-inspired envelope filter |
+| [NAM](nam.md) | OG100 | Plays your own Neural Amp Modeler amp captures |
+
+All of them are together in their own group: **OG100** on the pedal, **OpenGP100** in the app's Add screen. The six non-NAM effects stay in
+the groups above as well.
+
+In the app, each effect in the Add screen shows how much of the pedal's processing power it uses ("uses 8%"), and the Editor has a
+**Pedal power** strip under the signal chain: the chain's expected use, and the load the pedal measures while you play. At 100% the pedal is full.
 
 Also new, but not an effect in the chain: **Global > Output Limiter**, a brickwall limiter on the final stereo output
 (PARA switches it on and off; Q1 Threshold, Q2 Ceiling, Q3 Release; off by default).

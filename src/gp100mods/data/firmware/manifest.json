@@ -1,12 +1,12 @@
 {
   "firmwares": [
     {
-      "id": "opengp100-0.3.9",
+      "id": "opengp100-0.5.0",
       "label": "OpenGP100",
-      "version": "0.3.9",
-      "file": "opengp100-0.3.9.sec0",
-      "sha256": "aa3e3370d6daff83428af22ca38fb680a472b1d783b0ef6ddc90f1883281abe8",
-      "notes": "Editor: Save as... stores a copy of the preset in another slot and keeps the edited preset unsaved. Holding either footswitch switches Patch/Stomp (hold left no longer starts tap tempo).",
+      "version": "0.5.0",
+      "file": "opengp100-0.5.0.sec0",
+      "sha256": "57a7ee3be14f1eaa2ea4548c1bc58ed44834906bf2e173e40e374e790c0eaf43",
+      "notes": "NAM amp captures: load your own .nam files in the Editor. New OG100 group with the extra effects. Hold PARA in Play to lock the knobs. Editor: Save as, and a Pedal power strip. Holding either footswitch switches Patch/Stomp.",
       "features": [],
       "fills": [
         {

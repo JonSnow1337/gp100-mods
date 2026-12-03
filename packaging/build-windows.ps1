@@ -38,7 +38,7 @@ $py = ".\$venv\Scripts\python.exe"
 & $py -m pip install pyinstaller
 $env:QT_QPA_PLATFORM = "offscreen"
 & $py -m pytest -q
-& $py -m PyInstaller --noconfirm --windowed --name GP100FirmwareBuilder `
+& $py -m PyInstaller --noconfirm --windowed --name GP100FirmwareBuilder --icon packaging\gp100.ico `
     --collect-all imageio_ffmpeg --add-data "src\gp100mods\data;gp100mods\data" --paths src `
     --paths firmware\opengp100\sources\tools --hidden-import stock_usb_update --exclude-module tkinter `
     --add-data "firmware\opengp100\sources\tools\*.py;opengp100\tools" `

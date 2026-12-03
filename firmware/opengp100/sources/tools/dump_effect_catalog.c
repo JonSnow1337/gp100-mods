@@ -1,10 +1,15 @@
 /* Host tool: prints every effect family, algorithm and parameter (index, storage slot, name, range) as JSON. Parameters that
  * are a switch or a list on the pedal also get "choices" (the pedal's own texts, one per value from min to max), and
  * parameters that turn into note values when a Sync switch is on get "sync": {that switch's slot, the note values}.
+ * Every algorithm also gets "cost" (what the pedal charges it against "cpu_budget", the chain limit) and the picker's groups are
+ * listed under "groups" (the pedal's own shelves, in its order, each effect as {family, index}).
  * The Editor tab uses this (src/gp100mods/data/opengp100_params.json) so its labels come from the firmware itself.
  * Build and run (from sources/, after a host build that made libgp100_core.a):
  *   gcc -I. tools/dump_effect_catalog.c <host-build>/libgp100_core.a -lm -o dump_effect_catalog && ./dump_effect_catalog */
 #include "audio/effects/effect_catalog.h"
+#include "audio/effects/nam/nam.h"
+#include "storage/patch_chain.h"
+#include "ui/screens/effect_picker.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -38,6 +43,7 @@ static void choices(gp100_effect_family_t family, size_t a, size_t p, const gp10
 /* A list on the pedal: a few whole numbers that it shows as words rather than as the numbers themselves. */
 static bool is_list(gp100_effect_family_t family, size_t a, size_t p, const gp100_parameter_rule_t *rule)
 {
+    if (family == GP100_EFFECT_PRE_FX && a == GP100_PRE_FX_NAM && p == GP100_NAM_CAPTURE) return true;   /* names, not units */
     char text[32], number[32];
     if (rule->minimum != (float)(long)rule->minimum || rule->maximum != (float)(long)rule->maximum ||
         rule->maximum - rule->minimum > MAX_LIST_SPAN) return false;
@@ -64,7 +70,19 @@ static void tempo_sync(gp100_effect_family_t family, size_t a, size_t p, const g
 
 int main(void)
 {
-    printf("{\"families\":[");
+    printf("{\"cpu_budget\":%u,\"groups\":[", gp100_patch_cpu_budget());
+    for (size_t g = 0; g < GP100_EFFECT_GROUP_COUNT; ++g) {
+        printf("%s{\"name\":", g ? "," : "");
+        quote(gp100_effect_picker_group_name((gp100_effect_group_t)g));
+        printf(",\"effects\":[");
+        for (size_t i = 0; i < gp100_effect_picker_count((gp100_effect_group_t)g); ++i) {
+            gp100_picker_effect_t e;
+            (void)gp100_effect_picker_at((gp100_effect_group_t)g, i, &e);
+            printf("%s{\"family\":%d,\"index\":%u}", i ? "," : "", (int)e.family, (unsigned)e.algorithm);
+        }
+        printf("]}");
+    }
+    printf("],\"families\":[");
     for (size_t f = 0; f < GP100_EFFECT_FAMILY_COUNT; ++f) {
         const gp100_effect_family_t family = (gp100_effect_family_t)f;
         printf("%s{\"id\":%zu,\"name\":", f ? "," : "", f);
@@ -75,7 +93,8 @@ int main(void)
             (void)gp100_effect_algorithm_id(family, a, &id);
             printf("%s{\"index\":%zu,\"id\":%u,\"name\":", a ? "," : "", a, id);
             quote(gp100_effect_algorithm_name(family, a));
-            printf(",\"available\":%s,\"user_slot\":%s,\"params\":[",
+            printf(",\"cost\":%u,\"available\":%s,\"user_slot\":%s,\"params\":[",
+                   gp100_patch_effect_cpu_cost(family, a),
                    gp100_effect_available(family, a) ? "true" : "false",
                    gp100_effect_algorithm_is_user_slot(family, a) ? "true" : "false");
             for (size_t p = 0; p < gp100_effect_parameter_count(family, a); ++p) {

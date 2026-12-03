@@ -38,6 +38,8 @@ typedef enum gp100_patch_result {
 void gp100_patch_init(gp100_preset_record_t *preset);
 bool gp100_patch_is_native(const gp100_preset_record_t *preset);
 bool gp100_patch_validate(const gp100_preset_record_t *preset);
+/* Like gp100_patch_validate, but a chain over the CPU budget is accepted (loading and saving stored presets). */
+bool gp100_patch_validate_stored(const gp100_preset_record_t *preset);
 size_t gp100_patch_count(const gp100_preset_record_t *preset);
 bool gp100_patch_block_at(const gp100_preset_record_t *preset, size_t position,
                           gp100_patch_block_t *block);
@@ -51,7 +53,10 @@ bool gp100_patch_expression_set(gp100_preset_record_t *preset,
 /* Update the active mode and flip the linked pedal when its footswitch is EXP. */
 bool gp100_patch_expression_set_mode(gp100_preset_record_t *preset,
                                       gp100_expression_pedal_target_t mode);
-size_t gp100_patch_state_bytes(gp100_effect_family_t family);
+/* The CPU budget of a chain and what one effect is charged against it (units of 10,000 cycles per 64-frame block). */
+unsigned gp100_patch_cpu_budget(void);
+unsigned gp100_patch_effect_cpu_cost(gp100_effect_family_t family, size_t algorithm);
+size_t gp100_patch_state_bytes(gp100_effect_family_t family, size_t algorithm);
 
 gp100_patch_result_t gp100_patch_insert(gp100_preset_record_t *preset,
                                         size_t position,

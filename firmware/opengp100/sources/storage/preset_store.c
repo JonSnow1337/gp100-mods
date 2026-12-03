@@ -50,7 +50,7 @@ bool gp100_preset_store_load(const uint8_t *region, const uint8_t *legacy,
         ? legacy + slot * GP100_PRESET_RECORD_SIZE
         : group + (slot % GP100_PRESET_STORE_GROUP_SIZE) * GP100_PRESET_RECORD_SIZE;
     memcpy(record->bytes, source, sizeof(record->bytes));
-    return gp100_patch_validate(record);
+    return gp100_patch_validate_stored(record);
 }
 
 bool gp100_preset_store_save(const uint8_t *region, const uint8_t *legacy,
@@ -64,7 +64,7 @@ bool gp100_preset_store_save(const uint8_t *region, const uint8_t *legacy,
         hooks->read == NULL || hooks->erase_sector == NULL ||
         hooks->program_page == NULL ||
         workspace == NULL || slot >= GP100_PRESETS_PER_BANK ||
-        !gp100_patch_validate(record)) {
+        !gp100_patch_validate_stored(record)) {
         return false;
     }
     const size_t group_index = slot / GP100_PRESET_STORE_GROUP_SIZE;

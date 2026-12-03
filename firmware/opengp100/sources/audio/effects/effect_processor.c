@@ -12,6 +12,12 @@
 #define GP100_EFFECT_CASE(family, index) \
     case index: if (!GP100_EFFECT_INCLUDED(family, index)) return false;
 
+/* The NAM block's pool state is a gp100_nam_t (gp100_effect_processor_state_size_for); its network lives in nam.c. */
+static gp100_nam_t *nam_state(gp100_effect_processor_t *processor)
+{
+    return (gp100_nam_t *)(void *)processor->pre_fx;
+}
+
 static uint8_t control_u8(float value);
 static int8_t control_i8(float value);
 static bool control_bool(float value);
@@ -491,6 +497,10 @@ static bool reset_pre_fx(gp100_effect_processor_t *processor,
     GP100_EFFECT_CASE(PRE_FX, GP100_PRE_FX_STUDIO_COMP)
         gp100_studio_comp_reset(&processor->pre_fx->studio_comp, parameter);
         return true;
+    GP100_EFFECT_CASE(PRE_FX, GP100_PRE_FX_NAM)
+        /* No usable capture is not an error: the block just passes the audio through. */
+        (void)gp100_nam_reset(nam_state(processor), parameter);
+        return true;
     default:
         return false;
     }
@@ -609,6 +619,9 @@ static bool process_pre_fx(gp100_effect_processor_t *processor,
     GP100_EFFECT_CASE(PRE_FX, GP100_PRE_FX_STUDIO_COMP)
         gp100_studio_comp_process(&processor->pre_fx->studio_comp, parameter,
                                   samples, frame_count, enabled);
+        return true;
+    GP100_EFFECT_CASE(PRE_FX, GP100_PRE_FX_NAM)
+        gp100_nam_process(nam_state(processor), parameter, samples, frame_count, enabled);
         return true;
     default:
         return false;
@@ -1399,6 +1412,16 @@ size_t gp100_effect_processor_state_size(gp100_effect_family_t family)
     return (unsigned)family < GP100_EFFECT_FAMILY_COUNT ? sizes[family] : 0u;
 }
 
+size_t gp100_effect_processor_state_size_for(gp100_effect_family_t family, size_t algorithm_index)
+{
+    const size_t family_size = gp100_effect_processor_state_size(family);
+    if (family == GP100_EFFECT_PRE_FX && algorithm_index == GP100_PRE_FX_NAM &&
+        sizeof(gp100_nam_t) > family_size) {
+        return sizeof(gp100_nam_t);
+    }
+    return family_size;
+}
+
 bool gp100_effect_processor_bind(gp100_effect_processor_t *processor,
                                  gp100_effect_family_t family,
                                  void *state)
@@ -1607,6 +1630,11 @@ static gp100_effect_processor_result_t process_slot(
     if (GP100_PROFILE_PRE_FX && family == GP100_EFFECT_PRE_FX) {
         reset_required = preset_recalled || !processor->pre_fx_loaded ||
             processor->pre_fx_algorithm != slot->algorithm_index;
+        if (!reset_required && slot->family == GP100_EFFECT_PRE_FX &&
+            slot->algorithm_index == GP100_PRE_FX_NAM) {
+            /* A new Capture choice, or a changed capture store, rebinds the network without a preset recall. */
+            reset_required = gp100_nam_needs_reload(nam_state(processor), parameter);
+        }
         if (reset_required && !reset_pre_fx(processor, slot, parameter)) {
             processor->pre_fx_loaded = false;
             ++processor->processing_errors;

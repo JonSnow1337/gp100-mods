@@ -158,6 +158,12 @@ static bool GP100_AudioBindingPrepareEffects(void)
         if (rebuild)
         {
             gp100_effect_processor_reset(processor);
+            if (i == 0u)
+            {
+                gp100_nam_chain_reset();
+                GP100_AudioTransportResetPeak();
+                gp100_nam_reset_peak();
+            }
         }
         if (!slot->algorithm_loaded ||
             !gp100_effect_available(slot->family, slot->algorithm_index))
@@ -166,7 +172,7 @@ static bool GP100_AudioBindingPrepareEffects(void)
         }
         if (rebuild)
         {
-            const size_t bytes = gp100_patch_state_bytes(slot->family);
+            const size_t bytes = gp100_patch_state_bytes(slot->family, slot->algorithm_index);
             if (bytes == 0u || bytes > GP100_PATCH_DSP_BYTES - used ||
                 !gp100_effect_processor_bind(
                     processor, slot->family, __effect_state_start__ + used))

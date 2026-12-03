@@ -6,7 +6,11 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QVBoxLayout)
 
 from . import effect_icons
+from .power import LEGEND, usage_pixmap
 from .theme import C
+
+
+OPENGP100 = -1                                   # the group list entry of the OpenGP100 effects (the others are family numbers)
 
 
 class AddEffectDialog(QDialog):
@@ -14,7 +18,7 @@ class AddEffectDialog(QDialog):
         super().__init__(parent)
         self.cat = catalog
         self.setWindowTitle("Add effect")
-        self.setMinimumSize(760, 520)
+        self.setMinimumSize(820, 600)
         self.choice = None                       # (family, algorithm index)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(20, 18, 20, 18)
@@ -30,23 +34,31 @@ class AddEffectDialog(QDialog):
         self.groups.setFixedWidth(200)
         self.groups.setIconSize(QSize(27, 25))
         self.effects = QListWidget()
-        self.effects.setIconSize(QSize(54, 50))
+        self.effects.setIconSize(QSize(104, 84))
         self.effects.setViewMode(QListWidget.IconMode)
         self.effects.setMovement(QListWidget.Static)
         self.effects.setResizeMode(QListWidget.Adjust)
-        self.effects.setGridSize(QSize(100, 96))
+        self.effects.setGridSize(QSize(116, 122))
         self.effects.setStyleSheet("QListWidget::item { padding: 6px 2px; border: 2px solid transparent; }"
                                    f"QListWidget::item:selected {{ border-color: {C['accent']}; }}")
         for f, name in enumerate(catalog.families):
-            effects = catalog.effects(f)
+            effects = catalog.family_effects(f)
             if not effects:
                 continue
             item = QListWidgetItem(effect_icons.icon(f, effects[0].index), f"{name}  ({len(effects)})")
             item.setData(Qt.UserRole, f)
             self.groups.addItem(item)
+        og = catalog.og_effects()
+        if og:                                   # the pedal's OG100 group: NAM and the extras (they are also in their families)
+            item = QListWidgetItem(effect_icons.icon(*next((e.family, e.index) for e in og if e.name == "NAM")), f"OpenGP100  ({len(og)})")
+            item.setData(Qt.UserRole, OPENGP100)
+            self.groups.addItem(item)
         row.addWidget(self.groups)
         row.addWidget(self.effects, 1)
         outer.addLayout(row, 1)
+        legend = QLabel(LEGEND)
+        legend.setProperty("role", "small")
+        outer.addWidget(legend)
         self.buttons = QDialogButtonBox(QDialogButtonBox.Cancel)
         self.add_btn = self.buttons.addButton("Add", QDialogButtonBox.AcceptRole)
         self.add_btn.setProperty("primary", True)
@@ -64,16 +76,17 @@ class AddEffectDialog(QDialog):
         if item is None:
             return
         f = item.data(Qt.UserRole)
-        for e in self.cat.effects(f):
-            it = QListWidgetItem(QIcon(effect_icons.pixmap(f, e.index, 2)), e.name)
+        for e in (self.cat.og_effects() if f == OPENGP100 else self.cat.family_effects(f)):
+            picture = usage_pixmap(effect_icons.pixmap(e.family, e.index, 2), self.cat.percent(e.cost))
+            it = QListWidgetItem(QIcon(picture), self.cat.label(e))
             it.setTextAlignment(Qt.AlignHCenter)
-            it.setSizeHint(QSize(96, 92))
-            it.setData(Qt.UserRole, e.index)
+            it.setSizeHint(QSize(104, 112))
+            it.setData(Qt.UserRole, (e.family, e.index))
             self.effects.addItem(it)
         self.effects.setCurrentRow(0)
 
     def _accept(self):
-        g, e = self.groups.currentItem(), self.effects.currentItem()
-        if g and e:
-            self.choice = (g.data(Qt.UserRole), e.data(Qt.UserRole))
+        e = self.effects.currentItem()
+        if e:
+            self.choice = e.data(Qt.UserRole)
             self.accept()

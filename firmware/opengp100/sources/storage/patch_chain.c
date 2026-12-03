@@ -246,9 +246,9 @@ static void write_block(gp100_preset_record_t *preset,
     }
 }
 
-size_t gp100_patch_state_bytes(gp100_effect_family_t family)
+size_t gp100_patch_state_bytes(gp100_effect_family_t family, size_t algorithm)
 {
-    const size_t size = gp100_effect_processor_state_size(family);
+    const size_t size = gp100_effect_processor_state_size_for(family, algorithm);
     return (size + GP100_PATCH_DSP_ALIGNMENT - 1u) &
            ~(size_t)(GP100_PATCH_DSP_ALIGNMENT - 1u);
 }
@@ -257,14 +257,24 @@ size_t gp100_patch_state_bytes(gp100_effect_family_t family)
  * board. The per-model values are rounded up from single-block benchmarks
  * at default settings. The budget leaves room for transport and variation.
  * Cabinet uses its measured cost in a stacked chain. User amp profiles
- * use a fixed conservative charge. Envelope and Studio Comp use estimates. */
+ * use a fixed conservative charge. Envelope and Studio Comp use estimates. NAM (tone3000 float kernel): the owner measured
+ * 58 % of a block (the worst block, About page) with the pedal used as a USB audio interface, which is the normal way
+ * to use it; 58 % of 87 units is 51. NAM + cabinet then comes to 68 units = 78 %, which is what the About page showed
+ * (70-80 % last block) with no crackling. Only one NAM block per chain: its ring buffers (111 KB) fill most of the
+ * free cacheable OCRAM (192 KB), and two networks would need 102 units, more than the whole budget. */
 static unsigned cpu_cost(const gp100_patch_block_t *block)
 {
+#if defined(GP100_NAM_UNLIMITED)
+    if (block->family == GP100_EFFECT_PRE_FX && block->algorithm == GP100_PRE_FX_NAM) {
+        return 0u;   /* test build: NAM blocks are never refused for their CPU use */
+    }
+#endif
     static const uint8_t pre_fx[] = {
         3, 4, 8, 2, 4, 4, 3, 4, 4, 3, 3, 2,
         9, 8, 4, 2, [GP100_PRE_FX_LIMITTER] = 5, [GP100_PRE_FX_OCTB] = 4,
         [GP100_PRE_FX_BALLS] = 7, [GP100_PRE_FX_ENVELOPE] = 3,
         [GP100_PRE_FX_STUDIO_COMP] = 6,
+        [GP100_PRE_FX_NAM] = 51,
     };
     static const uint8_t distortion[] = {
         24, 12, 8, 11, 14, 12, 14, 11, 14, 15, 18, 5,
@@ -320,6 +330,46 @@ static unsigned cpu_cost(const gp100_patch_block_t *block)
         ? profiles[block->family].costs[block->algorithm] : CPU_BUDGET;
 }
 
+unsigned gp100_patch_cpu_budget(void)
+{
+    return CPU_BUDGET;
+}
+
+unsigned gp100_patch_effect_cpu_cost(gp100_effect_family_t family, size_t algorithm)
+{
+    const gp100_patch_block_t block = {.family = family, .algorithm = (uint16_t)algorithm};
+    return (unsigned)family < GP100_EFFECT_FAMILY_COUNT ? cpu_cost(&block) : (unsigned)CPU_BUDGET;
+}
+
+static bool is_nam(const gp100_patch_block_t *block)
+{
+    return block->family == GP100_EFFECT_PRE_FX && block->algorithm == GP100_PRE_FX_NAM;
+}
+
+/* Total CPU charge of the chain (0 for a chain that cannot be read). Only one NAM block can run (its ring buffers
+ * need most of the fast memory, see nam.h), so every further NAM block is charged the whole budget: the chain then counts
+ * as over budget and no edit may add another one. */
+static unsigned chain_cpu(const gp100_preset_record_t *preset)
+{
+    unsigned cpu = 0;
+    bool nam_seen = false;
+    if (!gp100_patch_is_native(preset)) {
+        return 0u;
+    }
+    for (size_t i = 0; i < gp100_patch_count(preset); ++i) {
+        gp100_patch_block_t block;
+        if (gp100_patch_block_at(preset, i, &block) && block.algorithm != GP100_PATCH_UNKNOWN_ALGORITHM) {
+#if defined(GP100_NAM_UNLIMITED)
+            cpu += cpu_cost(&block);
+#else
+            cpu += is_nam(&block) && nam_seen ? (unsigned)CPU_BUDGET : cpu_cost(&block);
+#endif
+            nam_seen |= is_nam(&block);
+        }
+    }
+    return cpu;
+}
+
 static gp100_patch_result_t validate_chain(const gp100_preset_record_t *preset)
 {
     if (!gp100_patch_is_native(preset) ||
@@ -328,7 +378,6 @@ static gp100_patch_result_t validate_chain(const gp100_preset_record_t *preset)
         return GP100_PATCH_INVALID;
     }
     size_t memory = 0;
-    unsigned cpu = 0;
     unsigned seen = 0;
     for (size_t i = 0; i < gp100_patch_count(preset); ++i) {
         gp100_patch_block_t block;
@@ -338,10 +387,10 @@ static gp100_patch_result_t validate_chain(const gp100_preset_record_t *preset)
         }
         seen |= 1u << block.id;
         if (block.algorithm != GP100_PATCH_UNKNOWN_ALGORITHM) {
-            memory += gp100_patch_state_bytes(block.family);
-            cpu += cpu_cost(&block);
+            memory += gp100_patch_state_bytes(block.family, block.algorithm);
         }
     }
+    const unsigned cpu = chain_cpu(preset);
     for (size_t id = 0; id < GP100_PATCH_MAX_BLOCKS; ++id) {
         if ((preset->bytes[block_offset(id)] != 0u) !=
             ((seen & (1u << id)) != 0u)) {
@@ -357,6 +406,15 @@ static gp100_patch_result_t validate_chain(const gp100_preset_record_t *preset)
 bool gp100_patch_validate(const gp100_preset_record_t *preset)
 {
     return validate_chain(preset) == GP100_PATCH_OK &&
+           gp100_preset_validate(preset) == GP100_PRESET_VALID;
+}
+
+/* Same, but a chain over the CPU budget is still readable: the budget is enforced when effects are added, and
+ * the charges are estimates that change between builds, so a preset saved earlier must keep loading and saving. */
+bool gp100_patch_validate_stored(const gp100_preset_record_t *preset)
+{
+    const gp100_patch_result_t result = validate_chain(preset);
+    return (result == GP100_PATCH_OK || result == GP100_PATCH_CPU_LIMIT) &&
            gp100_preset_validate(preset) == GP100_PRESET_VALID;
 }
 
@@ -383,7 +441,12 @@ static bool initialize_algorithm(gp100_patch_block_t *block,
 static gp100_patch_result_t commit_candidate(gp100_preset_record_t *preset,
                                              gp100_preset_record_t *candidate)
 {
-    const gp100_patch_result_t result = validate_chain(candidate);
+    gp100_patch_result_t result = validate_chain(candidate);
+    /* An edit that does not make an over-budget chain more expensive (turning a knob, switching a block off,
+     * removing one) is allowed. */
+    if (result == GP100_PATCH_CPU_LIMIT && chain_cpu(candidate) <= chain_cpu(preset)) {
+        result = GP100_PATCH_OK;
+    }
     if (result == GP100_PATCH_OK) {
         gp100_preset_update_crc(candidate);
         *preset = *candidate;

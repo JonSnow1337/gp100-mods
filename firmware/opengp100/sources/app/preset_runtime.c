@@ -36,7 +36,7 @@ bool gp100_preset_runtime_recall(
 
     if (gp100_patch_is_native(&next_preset)) {
         if (logical_preset >= GP100_PRESETS_PER_BANK ||
-            !gp100_patch_validate(&next_preset)) {
+            !gp100_patch_validate_stored(&next_preset)) {
             return false;
         }
         {

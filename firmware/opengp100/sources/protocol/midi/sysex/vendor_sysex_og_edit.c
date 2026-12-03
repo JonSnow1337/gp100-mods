@@ -1,13 +1,15 @@
 #include "vendor_sysex_og_edit.h"
 
 #include "audio/effects/effect_catalog.h"
+#include "audio/effects/nam/nam.h"
+#include "storage/capture_store.h"
 #include "storage/patch_chain.h"
 #include "storage/preset_normalize.h"
 
 #include <math.h>
 #include <string.h>
 
-#define RAW_MAX 16u
+#define RAW_MAX (3u + GP100_OG_EDIT_CAPTURE_PIECE)
 #define REPLY_MAX (4u + 2u * GP100_OG_EDIT_CHUNK_BYTES + 8u)
 
 bool gp100_og_edit_is_address(uint32_t address)
@@ -39,6 +41,135 @@ static gp100_og_edit_result_t done(uint32_t address, gp100_og_edit_status_t stat
 {
     return gp100_og_edit_build_status(address, status, response, capacity, length)
         ? GP100_OG_EDIT_RESPONSE : GP100_OG_EDIT_UNHANDLED;
+}
+
+static gp100_og_edit_diagnostics_reader_t s_diagnostics_reader;
+static gp100_og_edit_capture_reader_t s_capture_reader;
+
+void gp100_og_edit_set_capture_reader(gp100_og_edit_capture_reader_t reader)
+{
+    s_capture_reader = reader;
+}
+
+/* The capture being sent. s_stage_slot 0xff = no transfer; s_job_pending: a store/erase waits for the main loop. */
+static uint8_t s_stage[GP100_CAPTURE_SLOT_BYTES] __attribute__((aligned(4)));
+static uint8_t s_stage_slot = 0xffu;
+static size_t s_stage_length;
+static size_t s_stage_received;
+static bool s_job_pending;
+static bool s_job_erase;
+static uint8_t s_job_slot;
+
+bool gp100_og_edit_take_capture_job(gp100_og_edit_capture_job_t *job)
+{
+    if (!s_job_pending) {
+        return false;
+    }
+    job->slot = s_job_slot;
+    job->erase = s_job_erase;
+    job->data = s_stage;
+    job->size = sizeof(s_stage);   /* always the whole slot: the unused part is 0xff */
+    s_job_pending = false;
+    return true;
+}
+
+static gp100_og_edit_result_t handle_capture(
+    uint32_t address, bool is_read, const uint8_t *raw, size_t raw_length,
+    uint8_t *response, size_t capacity, size_t *length)
+{
+    uint8_t out[40];
+
+    if (is_read) {
+        if (address != GP100_OG_EDIT_CAPTURE_LIST || raw_length != 1u ||
+            raw[0] >= GP100_CAPTURE_SLOT_COUNT) {
+            return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
+        }
+        size_t size = 0u;
+        const uint8_t *file = s_capture_reader != NULL ? s_capture_reader(raw[0], &size) : NULL;
+        memset(out, 0, sizeof(out));
+        out[0] = GP100_OG_EDIT_OK;
+        out[1] = raw[0];
+        if (file != NULL && size >= 68u && gp100_nam_capture_crc_field(file) != 0u) {
+            uint32_t file_length;
+            uint32_t crc;
+            memcpy(&file_length, file + 4, 4);
+            memcpy(&crc, file + 8, 4);
+            out[2] = 1u;
+            out[3] = (uint8_t)file_length;
+            out[4] = (uint8_t)(file_length >> 8);
+            for (size_t i = 0u; i < 4u; ++i) out[5u + i] = (uint8_t)(crc >> (8u * i));
+            memcpy(&out[9], file + 44, 24);
+        }
+        return reply(address, out, 33u, response, capacity, length)
+            ? GP100_OG_EDIT_RESPONSE : GP100_OG_EDIT_UNHANDLED;
+    }
+    if (address == GP100_OG_EDIT_CAPTURE_BEGIN) {
+        const size_t file_length = raw_length == 3u ? (size_t)raw[1] | (size_t)raw[2] << 8 : 0u;
+        if (raw_length != 3u || raw[0] >= GP100_CAPTURE_SLOT_COUNT || file_length < 68u ||
+            file_length > GP100_CAPTURE_SLOT_BYTES) {
+            return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
+        }
+        if (s_job_pending) {
+            return done(address, GP100_OG_EDIT_REJECTED, response, capacity, length);
+        }
+        s_stage_slot = raw[0];
+        s_stage_length = file_length;
+        s_stage_received = 0u;
+        memset(s_stage, 0xff, sizeof(s_stage));
+        return done(address, GP100_OG_EDIT_OK, response, capacity, length);
+    }
+    if (address == GP100_OG_EDIT_CAPTURE_DATA) {
+        const size_t offset = raw_length >= 3u ? (size_t)raw[0] | (size_t)raw[1] << 8 : 0u;
+        const size_t n = raw_length >= 3u ? raw_length - 2u : 0u;
+        if (s_stage_slot == 0xffu || raw_length < 3u || offset > s_stage_received ||
+            offset + n > s_stage_length) {
+            return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
+        }
+        memcpy(&s_stage[offset], &raw[2], n);
+        if (offset + n > s_stage_received) {
+            s_stage_received = offset + n;
+        }
+        return done(address, GP100_OG_EDIT_OK, response, capacity, length);
+    }
+    if (address == GP100_OG_EDIT_CAPTURE_COMMIT) {
+        if (raw_length != 1u || raw[0] >= GP100_CAPTURE_SLOT_COUNT || raw[0] != s_stage_slot ||
+            s_stage_received != s_stage_length) {
+            return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
+        }
+        if (s_job_pending) {
+            return done(address, GP100_OG_EDIT_REJECTED, response, capacity, length);
+        }
+        uint32_t declared;
+        memcpy(&declared, s_stage + 4, 4);
+        if (declared != s_stage_length ||
+            !gp100_nam_capture_valid(s_stage, s_stage_length)) {
+            return done(address, GP100_OG_EDIT_BAD_PARAMETER, response, capacity, length);
+        }
+        s_job_slot = raw[0];
+        s_job_erase = false;
+        s_job_pending = true;
+        return done(address, GP100_OG_EDIT_OK, response, capacity, length);
+    }
+    if (address == GP100_OG_EDIT_CAPTURE_DELETE) {
+        if (raw_length != 1u || raw[0] >= GP100_CAPTURE_SLOT_COUNT) {
+            return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
+        }
+        if (s_job_pending) {
+            return done(address, GP100_OG_EDIT_REJECTED, response, capacity, length);
+        }
+        s_job_slot = raw[0];
+        s_job_erase = true;
+        s_stage_slot = 0xffu;
+        memset(s_stage, 0xff, sizeof(s_stage));
+        s_job_pending = true;
+        return done(address, GP100_OG_EDIT_OK, response, capacity, length);
+    }
+    return GP100_OG_EDIT_UNHANDLED;
+}
+
+void gp100_og_edit_set_diagnostics_reader(gp100_og_edit_diagnostics_reader_t reader)
+{
+    s_diagnostics_reader = reader;
 }
 
 static bool find_block(const gp100_preset_record_t *preset, uint8_t id,
@@ -118,6 +249,9 @@ gp100_og_edit_result_t gp100_og_edit_handle(
                                    raw, sizeof(raw), &raw_length)) {
         return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
     }
+    if (address >= GP100_OG_EDIT_CAPTURE_LIST && address <= GP100_OG_EDIT_CAPTURE_DELETE) {
+        return handle_capture(address, is_read, raw, raw_length, response, capacity, length);
+    }
     if (is_read) {
         if (address == GP100_OG_EDIT_HELLO && raw_length == 0u) {
             out[0] = GP100_OG_EDIT_OK;
@@ -137,6 +271,15 @@ gp100_og_edit_result_t gp100_og_edit_handle(
             out[3] = preset_modified ? 1u : 0u;
             out[4] = native ? (uint8_t)gp100_patch_count(preset) : 0xffu;
             return reply(address, out, 5u, response, capacity, length)
+                ? GP100_OG_EDIT_RESPONSE : GP100_OG_EDIT_UNHANDLED;
+        }
+        if (address == GP100_OG_EDIT_DIAGNOSTICS) {
+            if (s_diagnostics_reader == NULL || raw_length > 1u || (raw_length == 1u && raw[0] > 1u)) {
+                return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
+            }
+            out[0] = GP100_OG_EDIT_OK;
+            const size_t n = s_diagnostics_reader(&out[1], sizeof(out) - 1u, raw_length == 1u && raw[0] == 1u);
+            return reply(address, out, 1u + (n < sizeof(out) - 1u ? n : sizeof(out) - 1u), response, capacity, length)
                 ? GP100_OG_EDIT_RESPONSE : GP100_OG_EDIT_UNHANDLED;
         }
         if (address == GP100_OG_EDIT_READ_PATCH) {

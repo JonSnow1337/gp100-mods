@@ -31,6 +31,9 @@ class FakeOg:
                                                       (2, amp.id, True, {0: 50, 1: 50, 2: 50})])] + [bytes(model.RECORD_BYTES)] * 98
         self.record = bytearray(self.stored[0])
         self.position, self.modified, self.calls, self.protocol, self.cpu_limit = 0, False, [], 5, None
+        self.load = None                         # (last, peak) cycles out of a budget of 1000, or None = no diagnostics
+        self.captures = [None] * 10          # slot -> capture file bytes
+        self._stage = None                   # (slot, length, bytearray)
 
     def _block(self, block_id):
         o = model.BLOCK_START + model.BLOCK_SIZE * block_id
@@ -38,8 +41,87 @@ class FakeOg:
             return None
         return o, self.record[o] - 1, struct.unpack_from("<I", self.record, o + 4)[0]
 
+    def _capture(self, address, raw):
+        """NAM capture commands of protocol 6 (vendor_sysex_og_edit.c)."""
+        if address == P.CAPTURE_LIST:
+            if len(raw) != 1 or raw[0] >= 10:
+                return bytes([1])
+            blob = self.captures[raw[0]]
+            if blob is None:
+                return bytes([0, raw[0], 0]) + bytes(30)
+            length, crc = struct.unpack_from("<II", blob, 4)
+            return bytes([0, raw[0], 1]) + struct.pack("<HI", length, crc) + blob[44:68]
+        if address == P.CAPTURE_BEGIN:
+            if len(raw) != 3 or raw[0] >= 10:
+                return bytes([1])
+            self._stage = (raw[0], struct.unpack("<H", raw[1:])[0], bytearray())
+            return bytes([0])
+        if address == P.CAPTURE_DATA:
+            if self._stage is None or len(raw) < 3 or struct.unpack("<H", raw[:2])[0] != len(self._stage[2]):
+                return bytes([1])
+            self._stage[2].extend(raw[2:])
+            return bytes([0])
+        if address == P.CAPTURE_COMMIT:
+            if self._stage is None or raw != bytes([self._stage[0]]) or len(self._stage[2]) != self._stage[1]:
+                return bytes([1])
+            self.captures[raw[0]] = bytes(self._stage[2])
+            return bytes([0])
+        if address == P.CAPTURE_DELETE:
+            if len(raw) != 1 or raw[0] >= 10:
+                return bytes([1])
+            self.captures[raw[0]] = None
+            return bytes([0])
+        return bytes([1])
+
+    # -- Valeton's user cab commands (vendor_sysex_cabinet.c): raw payloads, replies are raw too
+    def _cab_setup(self):
+        if not hasattr(self, "cab_records"):
+            self.cab_records = [b"\xff" * P.CAB_RECORD for _ in range(P.CAB_SLOTS)]
+            self.cab_stage, self.cab_next, self.cab_slot, self.cab_rejects = bytearray(), 0, 0, []
+
+    def raw_exchange(self, address, cls, payload, reply=True):
+        import zlib
+        self._cab_setup()
+        self.calls.append((address, cls, bytes(payload)))
+        if any(b > 0x7F for b in payload):
+            raise AssertionError("a SysEx payload byte above 0x7F")
+        if address == P.CAB_DATA and cls == P.READ:
+            if len(payload) != 1 or payload[0] >= P.CAB_SLOTS:
+                return b""
+            rec = self.cab_records[payload[0]]
+            check = sum((b >> 4) + (b & 15) for b in rec[32:]) & 0xFF
+            body = bytes([payload[0]]) + b"".join(bytes([b >> 4, b & 15]) for b in rec[:32]) + bytes([check >> 4, check & 15])
+            crc = struct.pack("<I", zlib.crc32(body))
+            return body + b"".join(bytes([b >> 4, b & 15]) for b in crc)
+        if address == P.CAB_DATA and cls == P.WRITE:
+            if len(payload) != 33 or payload[0] >= P.CAB_SLOTS:
+                return b""
+            chunk, nibbles = payload[1] << 7 | payload[2], payload[3:31]
+            ok = (sum(nibbles) & 0xFF) == (payload[31] << 4 | payload[32]) and all(n < 16 for n in nibbles)
+            if ok and chunk == 0:
+                self.cab_stage, self.cab_next, self.cab_slot = bytearray(), 0, payload[0]
+            ok = ok and chunk == self.cab_next and payload[0] == self.cab_slot
+            if not ok:
+                self.cab_rejects.append(chunk)
+                return bytes(payload[:3]) + b"\x00"
+            self.cab_stage += nibbles
+            self.cab_next += 1
+            if self.cab_next == P.CAB_CHUNKS:
+                n = self.cab_stage[:2 * P.CAB_RECORD]
+                self.cab_records[self.cab_slot] = bytes(n[i] << 4 | n[i + 1] for i in range(0, len(n), 2))
+            return bytes(payload[:3]) + b"\x01"
+        if address == P.CAB_RENAME:
+            n = payload[:4]
+            slot = (n[0] << 4 | n[1]) | (n[2] << 4 | n[3]) << 8
+            if len(payload) == 36 and slot < P.CAB_SLOTS:
+                self.cab_records[slot] = bytes(payload[4:]) + self.cab_records[slot][32:]
+            return b""
+        return b""
+
     def exchange(self, address, cls, raw):
         self.calls.append((address, cls, bytes(raw)))
+        if P.CAPTURE_LIST <= address <= P.CAPTURE_DELETE:
+            return self._capture(address, raw)
         if address == P.HELLO:
             return bytes([0, self.protocol, 8, 96, 9]) + struct.pack("<H", model.RECORD_BYTES)
         if address == P.STATUS:
@@ -206,6 +288,14 @@ class FakeOg:
         if address == P.RECALL:
             self.position, self.record, self.modified = raw[0], bytearray(self.stored[raw[0]]), False
             return bytes([0])
+        if address == P.DIAGNOSTICS:
+            if self.load is None:
+                return bytes([1])                                  # a firmware that does not know the question
+            last, peak = self.load                                 # cycles of a 1000-cycle block budget
+            body = bytearray(72)
+            body[0] = 1
+            struct.pack_into("<3I", body, 1, 1000, last, peak)
+            return bytes([0]) + bytes(body)
         raise AssertionError(hex(address))
 
     def connector(self):

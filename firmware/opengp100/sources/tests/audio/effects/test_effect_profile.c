@@ -24,10 +24,10 @@ static void verify_picker(void)
             gp100_picker_effect_t effect;
             assert(gp100_effect_picker_at(group, i, &effect));
             assert(gp100_effect_available(effect.family, effect.algorithm));
-            assert(!listed[effect.family][effect.algorithm]);
+            assert(!listed[effect.family][effect.algorithm] || group == GP100_EFFECT_GROUP_OG100);
             listed[effect.family][effect.algorithm] = true;
 
-            char user_name[8];
+            char user_name[GP100_EDIT_SCREEN_USER_NAME_BYTES];
             const char *name = gp100_edit_screen_model_name(
                 effect.family, effect.algorithm, user_name);
             char label[sizeof(previous_label)];
@@ -123,6 +123,34 @@ static void verify_unavailable_preset(gp100_effect_family_t family, uint32_t id)
     assert(gp100_patch_validate(&loaded));
 }
 
+static bool fake_cab_names(unsigned slot, char name[17])
+{
+    if (slot != 2u) {
+        return false;
+    }
+    strcpy(name, "My Cab");
+    return true;
+}
+
+/* A user cab slot shows the stored IR name when there is one, else "User NN". */
+static void verify_user_cab_names(void)
+{
+    char buffer[GP100_EDIT_SCREEN_USER_NAME_BYTES];
+    size_t first = 0u;
+
+    while (!gp100_effect_algorithm_is_user_slot(GP100_EFFECT_CABINET, first)) {
+        ++first;
+    }
+    gp100_edit_screen_set_user_cab_names(NULL);
+    assert(strcmp(gp100_edit_screen_model_name(GP100_EFFECT_CABINET, first + 2u, buffer), "User 03") == 0);
+    gp100_edit_screen_set_user_cab_names(fake_cab_names);
+    assert(strcmp(gp100_edit_screen_model_name(GP100_EFFECT_CABINET, first + 2u, buffer), "My Cab") == 0);
+    assert(strcmp(gp100_edit_screen_model_name(GP100_EFFECT_CABINET, first + 3u, buffer), "User 04") == 0);
+    assert(strcmp(gp100_edit_screen_model_name(GP100_EFFECT_CABINET, 0u, buffer),
+                  gp100_effect_algorithm_name(GP100_EFFECT_CABINET, 0u)) == 0);
+    gp100_edit_screen_set_user_cab_names(NULL);
+}
+
 int main(void)
 {
     verify_picker();
@@ -134,5 +162,6 @@ int main(void)
         assert(gp100_effect_algorithm_name(GP100_EFFECT_PRE_FX, 1u) == NULL);
         verify_unavailable_preset(GP100_EFFECT_PRE_FX, UINT32_C(0x00000001));
     }
+    verify_user_cab_names();
     return 0;
 }

@@ -454,7 +454,7 @@ class BasePage(QWidget):
 # --------------------------------------------------------------------------------------------- mode 1: OpenGP100
 class OpenGP100Page(BasePage):
     install_help = OPENGP100_HELP
-    erase_note = "The official GP-100 app can erase presets when it installs firmware; the Update pedal tab keeps them."
+    erase_note = "To install it, use the Update pedal tab."
 
     def __init__(self, settings, get_parts, firmwares):
         super().__init__("OpenGP100", "The new community firmware.", settings, get_parts)

@@ -5,6 +5,7 @@
 #include "audio/effects/cab/cabinet.h"
 #include "storage/device_identity.h"
 #include "storage/expression_calibration_record.h"
+#include "storage/capture_store.h"
 #include "storage/flash_layout.h"
 #include "storage/genre_record.h"
 #include "storage/preset_store.h"
@@ -61,6 +62,7 @@ typedef struct
 
 static const gp100_flash_range_t s_writableRanges[] = {
     {GP100_USER_AMP_START, GP100_USER_AMP_END},
+    {GP100_CAPTURE_STORE_BASE, GP100_CAPTURE_STORE_END},
     {GP100_USER_CABINET_START, GP100_USER_CABINET_END},
     {GP100_PRESET_STORE_BASE, GP100_PRESET_STORE_END},
     {GP100_PRESET_ORDER_BASE, GP100_PRESET_ORDER_END},
@@ -83,6 +85,11 @@ _Static_assert(GP100_USER_AMP_END == UINT32_C(0x006cb000),
                "Unexpected user-amp write boundary");
 _Static_assert(GP100_USER_AMP_START == GP100_USER_DATA_START,
                "The user-amp bank starts the user region");
+_Static_assert(GP100_CAPTURE_STORE_BASE >= GP100_USER_AMP_END &&
+               GP100_CAPTURE_STORE_END <= GP100_USER_CABINET_START &&
+               GP100_CAPTURE_STORE_BASE % GP100_FLASH_SECTOR_SIZE == 0u &&
+               GP100_CAPTURE_SLOT_BYTES % GP100_FLASH_SECTOR_SIZE == 0u,
+               "The capture store must sit between the user amps and the user cabinets");
 _Static_assert(GP100_USER_CABINET_END == UINT32_C(0x006f5000),
                "Unexpected user-cabinet write boundary");
 _Static_assert(GP100_USER_PRESET_BASE == GP100_RESET_PRESET_START &&

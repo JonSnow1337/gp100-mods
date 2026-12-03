@@ -101,6 +101,21 @@ static void wave(const effect_art_t *art, int x, int y, bool upper)
 
 static void pre_fx(const effect_art_t *art, unsigned model)
 {
+#if GP100_PROFILE_PRE_FX & (UINT64_C(1) << GP100_PRE_FX_NAM)
+    if (model == GP100_PRE_FX_NAM) {
+        /* A small network: input node, two hidden nodes, output node. */
+        box(art, 3, 1, 21, 23);
+        line(art, 7, 12, 12, 7, art->highlight);
+        line(art, 7, 12, 12, 17, art->highlight);
+        line(art, 12, 7, 17, 12, art->highlight);
+        line(art, 12, 17, 17, 12, art->highlight);
+        dial(art, 7, 12);
+        dial(art, 12, 7);
+        dial(art, 12, 17);
+        dial(art, 17, 12);
+        return;
+    }
+#endif
 #if GP100_PROFILE_PRE_FX & (UINT64_C(1) << GP100_PRE_FX_STUDIO_COMP)
     if (model == GP100_PRE_FX_STUDIO_COMP) {
         stompbox(art, 0u, false);
@@ -341,6 +356,10 @@ void gp100_effect_art_draw(gp100_display_canvas_t *canvas, int32_t x, int32_t y,
 #if GP100_PROFILE_PRE_FX & (UINT64_C(1) << GP100_PRE_FX_STUDIO_COMP)
     } else if (family == GP100_EFFECT_PRE_FX && model == GP100_PRE_FX_STUDIO_COMP) {
         accent = GP100_UI_RGB565(116, 202, 216);
+#endif
+#if GP100_PROFILE_PRE_FX & (UINT64_C(1) << GP100_PRE_FX_NAM)
+    } else if (family == GP100_EFFECT_PRE_FX && model == GP100_PRE_FX_NAM) {
+        accent = GP100_UI_RGB565(160, 222, 110);
 #endif
     } else if (family == GP100_EFFECT_PRE_FX && model == GP100_PRE_FX_OCTB) {
         accent = GP100_UI_RGB565(108, 211, 177);

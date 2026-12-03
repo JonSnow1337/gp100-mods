@@ -299,6 +299,12 @@ def test_rename_level_and_tempo(page, qapp):
     assert wait_for(lambda: page.preset_list.item(0).text().endswith("My Tone"), qapp)
 
 
+def test_level_100_becomes_99(page, qapp):
+    page.level_spin.setValue(100)
+    assert page.level_spin.value() == 99
+    assert wait_for(lambda: struct.unpack_from("<HH", page.fake.record, 0x272)[1] == 99, qapp)
+
+
 def test_empty_slot_can_be_started_and_named(page, qapp):
     page._recall.emit(5)
     assert wait_for(lambda: page.patch is None and page.position == 5, qapp)
@@ -678,3 +684,47 @@ def test_typing_box_closes_on_click_elsewhere(qapp):
     qapp.sendEvent(edit, QKeyEvent(QEvent.KeyPress, Qt.Key_Escape, Qt.NoModifier))
     assert k._edit is None and k.value() != 77
     host.close()
+
+
+def test_pedal_power_strip(qapp):
+    fake = FakeOg()
+    fake.load = (780, 1000)
+    p = EditorPage(connector=fake.connector)
+    p.show()
+    try:
+        assert wait_for(lambda: p.patch is not None, qapp)
+        assert wait_for(lambda: not p.power.measured.isHidden(), qapp)
+        assert "78%" in p.power.now.text() and "100%" in p.power.peak.text()
+        assert p.power.used.text().endswith("% used  (full at 100%)")
+        p._select(0)
+        assert p.effect_title.text() in {"PRE FX", "DISTORTION", "AMPLIFIER"} or p.effect_title.text()
+    finally:
+        p.shutdown()
+        p.close()
+
+
+def test_old_firmware_has_no_measured_line(page, qapp):
+    assert wait_for(lambda: not page.power_timer.isActive(), qapp)          # it answered "bad request": we stop asking
+    assert page.power.measured.isHidden()
+
+
+def test_footswitch_on_the_pedal_shows_in_the_editor(page, qapp):
+    """A footswitch changes a block's on/off state on the pedal alone: the Editor reads the patch back and follows."""
+    assert wait_for(lambda: page.state_timer.isActive(), qapp)
+    block = page.patch.blocks[0]
+    tile = page.chain.tiles[0]
+    assert block.enabled and tile.switch.isChecked()
+    offset = model.BLOCK_START + model.BLOCK_SIZE * block.id + 1
+    page.fake.record[offset] &= ~1                                   # the pedal switched it off by itself
+    page.last_edit = 0.0
+    assert wait_for(lambda: not tile.switch.isChecked(), qapp, 3500)
+    assert not page.patch.blocks[0].enabled
+    page.fake.record[offset] |= 1
+    assert wait_for(lambda: tile.switch.isChecked(), qapp, 3500)
+
+
+def test_poll_answer_older_than_our_own_edit_is_ignored(page, qapp):
+    block = page.patch.blocks[0]
+    page._toggle(block, False)                                       # we switch it off ...
+    page._on_state_poll(bytes(page.fake.record), {"position": page.position, "modified": True, "blocks": 3})
+    assert not page.patch.blocks[0].enabled                          # ... a poll answer from just before must not flip it back

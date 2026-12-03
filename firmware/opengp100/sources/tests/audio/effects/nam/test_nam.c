@@ -1,0 +1,378 @@
+#define TEST_CAPTURE_SCALE 0.15f
+#include "test_capture.h"
+#include "audio/effects/nam/nam.h"
+
+#include "audio/effects/effect_catalog.h"
+#include "audio/effects/effect_processor.h"
+#include "storage/patch_chain.h"
+#include "ui/screens/effect_picker.h"
+
+#ifdef NDEBUG
+#undef NDEBUG
+#endif
+#include <assert.h>
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define FRAMES 256u
+
+static gp100_nam_t *new_nam(const float controls[GP100_NAM_CONTROL_COUNT])
+{
+    gp100_nam_t *nam = malloc(sizeof(*nam));
+    assert(nam != NULL);
+    gp100_nam_chain_reset();   /* as a chain rebuild does: frees the one network */
+    assert(gp100_nam_reset(nam, controls));
+    return nam;
+}
+
+static void guitar(float *stereo, size_t frames, size_t first_frame)
+{
+    for (size_t i = 0; i < frames; ++i) {
+        const float t = (float)(first_frame + i) / 44100.0f;
+        const float v = 0.12f * sinf(6.2831853f * 196.0f * t) + 0.05f * sinf(6.2831853f * 587.0f * t);
+        stereo[2u * i] = v;
+        stereo[2u * i + 1u] = -v;   /* the right channel is ignored */
+    }
+}
+
+/* Runs the network through its muted settling time and fade-in, on the same guitar signal every time. */
+static void warm(gp100_nam_t *nam, const float controls[GP100_NAM_CONTROL_COUNT])
+{
+    float block[2u * 64u];
+    for (size_t first = 0u; first < GP100_NAM_SETTLE_SAMPLES + GP100_NAM_FADE_SAMPLES; first += 64u) {
+        guitar(block, 64u, first);
+        gp100_nam_process(nam, controls, block, 64u, true);
+    }
+}
+
+static void test_capture_files(void)
+{
+    size_t size = 0u;
+    const uint8_t *blob = test_capture(&size);
+    const float *weights = NULL;
+    char name[25];
+    assert(size == A2F_FILE_BYTES && gp100_nam_capture_valid(blob, size));
+    assert(a2f_capture_parse(blob, (unsigned)size, &weights, name) == 0 && weights != NULL);
+    assert(strcmp(name, "Test capture") == 0);
+    /* a flipped bit, a short file and a file of the other kind are refused */
+    {
+        static uint8_t copy[A2F_FILE_BYTES] __attribute__((aligned(4)));
+        memcpy(copy, blob, size);
+        copy[100] ^= 1u;
+        assert(a2f_capture_parse(copy, (unsigned)size, NULL, NULL) == -2);
+        assert(a2f_capture_parse(blob, (unsigned)size - 4u, NULL, NULL) == -1);
+        copy[0] = 'R';
+        assert(a2f_capture_parse(copy, (unsigned)size, NULL, NULL) == -1 && gp100_nam_capture_crc_field(copy) == 0u);
+    }
+    /* the slots: Capture 1 is the first one, there is no built-in capture (0 is not a capture) */
+    assert(gp100_nam_capture_blob(0u, &size) == NULL && gp100_nam_capture_label(0u) == NULL);
+    assert(gp100_nam_capture_blob(1u, &size) == blob);
+    assert(strcmp(gp100_nam_capture_label(1u), "Test capture") == 0);
+    assert(gp100_nam_capture_blob(2u, &size) == NULL && strcmp(gp100_nam_capture_label(2u), "Empty 2") == 0);
+    assert(GP100_NAM_CAPTURE_COUNT == 11u);
+}
+
+static void test_process(void)
+{
+    const float controls[GP100_NAM_CONTROL_COUNT] = {1.0f, 0.0f, 0.0f};
+    float in[2u * FRAMES], out[2u * FRAMES], split[2u * FRAMES];
+    gp100_nam_t *a = new_nam(controls);
+    gp100_nam_t *b;
+    double energy = 0.0;
+
+    warm(a, controls);
+    guitar(in, FRAMES, 0u);
+    memcpy(out, in, sizeof(in));
+    gp100_nam_process(a, controls, out, FRAMES, true);
+    for (size_t i = 0u; i < FRAMES; ++i) {
+        assert(isfinite(out[2u * i]));
+        assert(out[2u * i] == out[2u * i + 1u]);
+        assert(fabsf(out[2u * i]) < 1.5f);
+        energy += (double)out[2u * i] * out[2u * i];
+    }
+    assert(energy > 1e-6);
+
+    /* One call of 256 frames equals four calls of 64. */
+    b = new_nam(controls);
+    warm(b, controls);
+    memcpy(split, in, sizeof(in));
+    for (size_t first = 0u; first < FRAMES; first += 64u) {
+        gp100_nam_process(b, controls, split + 2u * first, 64u, true);
+    }
+    assert(memcmp(out, split, sizeof(out)) == 0);
+
+    /* Disabled leaves the audio alone. */
+    memcpy(out, in, sizeof(in));
+    gp100_nam_process(b, controls, out, FRAMES, false);
+    assert(memcmp(out, in, sizeof(in)) == 0);
+    free(a);
+    free(b);
+}
+
+static void test_gain_and_fade(void)
+{
+    float controls[GP100_NAM_CONTROL_COUNT] = {1.0f, 0.0f, 0.0f};
+    float quiet[2u * FRAMES], loud[2u * FRAMES];
+    gp100_nam_t *nam = new_nam(controls);
+
+    /* After switching on, the output stays silent while the network settles, then fades in without a thump:
+     * no block of the start is louder than the settled output. */
+    double settled_peak = 0.0, start_peak = 0.0;
+    for (size_t first = 0u; first < 8192u; first += 64u) {
+        guitar(loud, 64u, first);
+        gp100_nam_process(nam, controls, loud, 64u, true);
+        for (size_t i = 0u; i < 64u; ++i) {
+            const double v = fabs(loud[2u * i]);
+            if (first + i < GP100_NAM_SETTLE_SAMPLES) {
+                assert(v == 0.0);
+            }
+            if (first < GP100_NAM_SETTLE_SAMPLES + GP100_NAM_FADE_SAMPLES) {
+                start_peak = v > start_peak ? v : start_peak;
+            } else if (first >= 4096u) {
+                settled_peak = v > settled_peak ? v : settled_peak;
+            }
+        }
+    }
+    assert(settled_peak > 0.0 && start_peak <= 1.2 * settled_peak);
+    free(nam);
+
+    /* Output -12 dB is about a quarter of the amplitude of 0 dB once the network has settled. */
+    double rms[2];
+    for (int pass = 0; pass < 2; ++pass) {
+        controls[GP100_NAM_OUTPUT] = pass == 0 ? 0.0f : -12.0f;
+        nam = new_nam(controls);
+        for (size_t first = 0u; first < 4096u; first += FRAMES) {
+            guitar(quiet, FRAMES, first);
+            gp100_nam_process(nam, controls, quiet, FRAMES, true);
+        }
+        rms[pass] = 0.0;
+        for (size_t i = 0u; i < FRAMES; ++i) {
+            rms[pass] += (double)quiet[2u * i] * quiet[2u * i];
+        }
+        free(nam);
+    }
+    assert(rms[0] > 0.0 && fabs(sqrt(rms[1] / rms[0]) - 0.2512) < 0.01);
+}
+
+static void test_invalid_capture_passes_audio(void)
+{
+    const float controls[GP100_NAM_CONTROL_COUNT] = {5.0f, 0.0f, 0.0f};
+    float in[2u * 64u], out[2u * 64u];
+    gp100_nam_t *nam = malloc(sizeof(*nam));
+    assert(!gp100_nam_reset(nam, controls));
+    guitar(in, 64u, 0u);
+    memcpy(out, in, sizeof(in));
+    gp100_nam_process(nam, controls, out, 64u, true);
+    assert(memcmp(out, in, sizeof(in)) == 0);
+    free(nam);
+}
+
+static void test_catalog_entry(void)
+{
+    const gp100_effect_family_t family = GP100_EFFECT_PRE_FX;
+    const uint16_t model = GP100_PRE_FX_NAM;
+    static const char *const names[] = {"Capture", "Input", "Output"};
+    static const char *const values[] = {"Test capture", "0dB", "0dB"};
+    gp100_effect_group_t group;
+    uint16_t index;
+    assert(gp100_effect_picker_find((gp100_picker_effect_t){family, model}, &group, &index));
+    assert(group == GP100_EFFECT_GROUP_OG100);
+    assert(strcmp(gp100_effect_picker_group_name(group), "OG100") == 0);
+    assert(gp100_effect_picker_count(GP100_EFFECT_GROUP_OG100) == 7u);
+    assert(strcmp(gp100_effect_algorithm_name(family, model), "NAM") == 0);
+    assert(gp100_effect_parameter_count(family, model) == GP100_NAM_CONTROL_COUNT);
+    for (size_t i = 0; i < GP100_NAM_CONTROL_COUNT; ++i) {
+        char text[16];
+        gp100_parameter_rule_t rule;
+        assert(strcmp(gp100_effect_parameter_name(family, model, i), names[i]) == 0);
+        assert(gp100_effect_parameter_rule(family, model, i, NULL, &rule));
+        assert(gp100_effect_format_parameter_value(family, model, i, rule.default_value,
+                                                    NULL, text, sizeof(text)) > 0);
+        assert(strcmp(text, values[i]) == 0);
+    }
+    assert(gp100_effect_processor_state_size_for(family, model) >= sizeof(gp100_nam_t));
+    assert(gp100_effect_processor_state_size_for(family, model) >= gp100_effect_processor_state_size(family));
+    assert(gp100_effect_processor_state_size_for(family, 0u) == gp100_effect_processor_state_size(family));
+}
+
+static void test_chain_budget(void)
+{
+    gp100_preset_record_t preset;
+    gp100_patch_init(&preset);
+    /* One NAM and a cabinet fit; a second NAM is refused (only one network can run). */
+    assert(gp100_patch_insert(&preset, 0u, GP100_EFFECT_PRE_FX, GP100_PRE_FX_NAM) == GP100_PATCH_OK);
+    assert(gp100_patch_insert(&preset, 1u, GP100_EFFECT_CABINET, 0u) == GP100_PATCH_OK);
+#if defined(GP100_NAM_UNLIMITED)
+    assert(gp100_patch_insert(&preset, 2u, GP100_EFFECT_PRE_FX, GP100_PRE_FX_NAM) == GP100_PATCH_OK);
+    assert(gp100_patch_count(&preset) == 3u && gp100_patch_validate(&preset));
+    return;
+#else
+    assert(gp100_patch_insert(&preset, 2u, GP100_EFFECT_PRE_FX, GP100_PRE_FX_NAM) == GP100_PATCH_CPU_LIMIT);
+    assert(gp100_patch_count(&preset) == 2u && gp100_patch_validate(&preset));
+#endif
+    /* A Comp still fits next to it. */
+    assert(gp100_patch_insert(&preset, 0u, GP100_EFFECT_PRE_FX, 0u) == GP100_PATCH_OK);
+}
+
+#if defined(GP100_NAM_UNLIMITED)
+/* Test build: every block gets its own network and they run side by side. */
+static void test_one_network(void)
+{
+    const float controls[GP100_NAM_CONTROL_COUNT] = {1.0f, 0.0f, 0.0f};
+    float in[2u * 64u], a_out[2u * 64u], b_out[2u * 64u];
+    gp100_nam_t *a = new_nam(controls);
+    gp100_nam_t *b = malloc(sizeof(*b));
+    assert(b != NULL && gp100_nam_reset(b, controls) && a->slot != b->slot);
+    gp100_nam_t *more[GP100_NAM_CORES - 2u];
+    for (unsigned i = 0u; i < GP100_NAM_CORES - 2u; ++i) {
+        more[i] = malloc(sizeof(*more[i]));
+        assert(more[i] != NULL && gp100_nam_reset(more[i], controls));
+    }
+    gp100_nam_t *over = malloc(sizeof(*over));
+    assert(over != NULL && !gp100_nam_reset(over, controls));   /* all networks taken */
+    warm(a, controls);
+    warm(b, controls);
+    for (size_t first = 0u; first < 512u; first += 64u) {
+        guitar(in, 64u, first);
+        memcpy(a_out, in, sizeof(in));
+        memcpy(b_out, in, sizeof(in));
+        gp100_nam_process(a, controls, a_out, 64u, true);
+        gp100_nam_process(b, controls, b_out, 64u, true);
+        assert(memcmp(a_out, in, sizeof(in)) != 0);
+    }
+    /* Both networks hold the same capture and saw the same input: the same output. */
+    assert(memcmp(a_out, b_out, sizeof(a_out)) == 0);
+    free(a);
+    free(b);
+    for (unsigned i = 0u; i < GP100_NAM_CORES - 2u; ++i) {
+        free(more[i]);
+    }
+    free(over);
+}
+#else
+static void test_one_network(void)
+{
+    const float controls[GP100_NAM_CONTROL_COUNT] = {1.0f, 0.0f, 0.0f};
+    float in[2u * 64u], out[2u * 64u];
+    gp100_nam_t *first = new_nam(controls);
+    gp100_nam_t *second = malloc(sizeof(*second));
+
+    /* A second NAM block in the same chain does not get the network and passes the audio through. */
+    assert(second != NULL && !gp100_nam_reset(second, controls));
+    guitar(in, 64u, 0u);
+    memcpy(out, in, sizeof(in));
+    gp100_nam_process(second, controls, out, 64u, true);
+    assert(memcmp(out, in, sizeof(in)) == 0);
+    gp100_nam_process(first, controls, out, 64u, true);
+    /* The owner may reset again (preset recall without a rebuild). */
+    assert(gp100_nam_reset(first, controls));
+    /* After a rebuild the other block can have it, and the old owner stops using it. */
+    gp100_nam_chain_reset();
+    assert(gp100_nam_reset(second, controls));
+    memcpy(out, in, sizeof(in));
+    gp100_nam_process(first, controls, out, 64u, true);
+    assert(memcmp(out, in, sizeof(in)) == 0);
+    free(first);
+    free(second);
+}
+
+#endif
+
+static void settle(void)
+{
+    /* The first blocks after NAM starts are ignored. */
+    for (unsigned i = 0u; i < GP100_NAM_GUARD_GRACE_BLOCKS; ++i) {
+        gp100_nam_guard_observe(100u, 1000u);
+    }
+}
+
+static void test_overload_guard(void)
+{
+    const float controls[GP100_NAM_CONTROL_COUNT] = {1.0f, 0.0f, 0.0f};
+    float in[2u * 64u], out[2u * 64u];
+    gp100_nam_t *nam = new_nam(controls);
+    gp100_nam_guard_clear();
+
+    /* Overload without NAM running does not blame NAM. */
+    settle();
+    for (unsigned i = 0u; i < 20u; ++i) {
+        gp100_nam_guard_observe(1100u, 1000u);
+    }
+    assert(!gp100_nam_guard_tripped());
+    gp100_nam_guard_observe(100u, 1000u);
+
+    /* NAM running: 95 % busy is fine, however long. */
+    guitar(in, 64u, 0u);
+    memcpy(out, in, sizeof(in));
+    gp100_nam_process(nam, controls, out, 64u, true);
+    settle();
+    for (unsigned i = 0u; i < 50u; ++i) {
+        gp100_nam_process(nam, controls, out, 64u, true);
+        gp100_nam_guard_observe(950u, 1000u);
+    }
+    assert(!gp100_nam_guard_tripped());
+    /* A short overload (fewer blocks than the limit) is fine too. */
+    for (unsigned i = 0u; i < GP100_NAM_GUARD_HOT_BLOCKS - 1u; ++i) {
+        gp100_nam_process(nam, controls, out, 64u, true);
+        gp100_nam_guard_observe(1200u, 1000u);
+    }
+    gp100_nam_process(nam, controls, out, 64u, true);
+    gp100_nam_guard_observe(500u, 1000u);
+    assert(!gp100_nam_guard_tripped());
+    /* Six blocks in a row at 100 % or more with NAM running: tripped, and NAM then passes the audio through. */
+    for (unsigned i = 0u; i < GP100_NAM_GUARD_HOT_BLOCKS; ++i) {
+        gp100_nam_process(nam, controls, out, 64u, true);
+        gp100_nam_guard_observe(1200u, 1000u);
+    }
+    assert(gp100_nam_guard_tripped() && gp100_nam_guard_trip_percent() == 120u);
+    memcpy(out, in, sizeof(in));
+    gp100_nam_process(nam, controls, out, 64u, true);
+    assert(memcmp(out, in, sizeof(in)) == 0);
+    /* Stomping the block off and on again retries. */
+    gp100_nam_process(nam, controls, out, 64u, false);
+    assert(!gp100_nam_guard_tripped());
+    memcpy(out, in, sizeof(in));
+    gp100_nam_process(nam, controls, out, 64u, true);
+    assert(memcmp(out, in, sizeof(in)) != 0);
+    /* Rebuilding the chain clears it too. */
+    for (unsigned i = 0u; i < GP100_NAM_GUARD_HOT_BLOCKS; ++i) {
+        gp100_nam_process(nam, controls, out, 64u, true);
+        gp100_nam_guard_observe(1200u, 1000u);
+    }
+    settle();
+    gp100_nam_guard_clear();
+    assert(!gp100_nam_guard_tripped());
+    free(nam);
+}
+
+static void test_reload_triggers(void)
+{
+    float controls[GP100_NAM_CONTROL_COUNT] = {1.0f, 0.0f, 0.0f};
+    gp100_nam_t *nam = new_nam(controls);
+    assert(!gp100_nam_needs_reload(nam, controls));
+    controls[GP100_NAM_CAPTURE] = 3.0f;
+    assert(gp100_nam_needs_reload(nam, controls));      /* a new Capture choice */
+    controls[GP100_NAM_CAPTURE] = 1.0f;
+    assert(!gp100_nam_needs_reload(nam, controls));
+    gp100_nam_captures_changed();                        /* a slot was written */
+    assert(gp100_nam_needs_reload(nam, controls));
+    assert(gp100_nam_reset(nam, controls));
+    assert(!gp100_nam_needs_reload(nam, controls));
+    free(nam);
+}
+
+int main(void)
+{
+    gp100_nam_set_user_capture_reader(test_capture_reader);
+    test_capture_files();
+    test_process();
+    test_gain_and_fade();
+    test_invalid_capture_passes_audio();
+    test_catalog_entry();
+    test_chain_budget();
+    test_one_network();
+    test_overload_guard();
+    test_reload_triggers();
+    return 0;
+}

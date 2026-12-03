@@ -1,6 +1,7 @@
 #include "effect_catalog.h"
 
 #include "audio/effects/dynamics/studio_comp.h"
+#include "audio/effects/nam/nam.h"
 #include "gp100_effect_profile.h"
 
 typedef struct family_descriptor {
@@ -25,7 +26,8 @@ static const uint32_t pre_fx_algorithms[] = {
     [GP100_PRE_FX_OCTB] = UINT32_C(0x4f470002),
     [GP100_PRE_FX_BALLS] = UINT32_C(0x4f470004),
     [GP100_PRE_FX_ENVELOPE] = UINT32_C(0x4f470005),
-    [GP100_PRE_FX_STUDIO_COMP] = UINT32_C(0x4f470006)
+    [GP100_PRE_FX_STUDIO_COMP] = UINT32_C(0x4f470006),
+    [GP100_PRE_FX_NAM] = UINT32_C(0x4f470007)
 };
 
 static const uint32_t distortion_algorithms[] = {
@@ -144,7 +146,8 @@ static const char *const pre_fx_names[] = {
     "Step Filter", "Ring Mod", [GP100_PRE_FX_LIMITTER] = "Limitter",
     [GP100_PRE_FX_OCTB] = "OCTB", [GP100_PRE_FX_BALLS] = "Balls",
     [GP100_PRE_FX_ENVELOPE] = "Envelope",
-    [GP100_PRE_FX_STUDIO_COMP] = "Studio Comp"
+    [GP100_PRE_FX_STUDIO_COMP] = "Studio Comp",
+    [GP100_PRE_FX_NAM] = "NAM"
 };
 
 static const char *const distortion_names[] = {
@@ -207,7 +210,8 @@ static const uint8_t pre_fx_parameter_counts[] = {
     3u, 3u, 5u, 5u, 4u, 4u, 6u, 4u, [GP100_PRE_FX_LIMITTER] = 3u,
     [GP100_PRE_FX_OCTB] = 4u, [GP100_PRE_FX_BALLS] = 1u,
     [GP100_PRE_FX_ENVELOPE] = 5u,
-    [GP100_PRE_FX_STUDIO_COMP] = GP100_STUDIO_COMP_CONTROL_COUNT
+    [GP100_PRE_FX_STUDIO_COMP] = GP100_STUDIO_COMP_CONTROL_COUNT,
+    [GP100_PRE_FX_NAM] = GP100_NAM_CONTROL_COUNT
 };
 
 static const uint8_t distortion_parameter_counts[] = {

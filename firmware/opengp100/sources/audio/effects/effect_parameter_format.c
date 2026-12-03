@@ -1,6 +1,7 @@
 #include "effect_catalog.h"
 
 #include "audio/effects/dynamics/studio_comp.h"
+#include "audio/effects/nam/nam.h"
 #include "gp100_effect_profile.h"
 
 #include <stdio.h>
@@ -57,6 +58,20 @@ static bool uses_tempo_divisions(
             baseline.maximum != selected.maximum ||
             baseline.default_value != selected.default_value);
 }
+
+#if GP100_PROFILE_PRE_FX & (UINT64_C(1) << GP100_PRE_FX_NAM)
+static int format_nam(size_t parameter, float value, char *output, size_t output_size)
+{
+    char text[24];
+    if (parameter == GP100_NAM_CAPTURE) {
+        const char *label = gp100_nam_capture_label((uint16_t)round_half_away_from_zero(value));
+        return copy_result(label != NULL ? label : "None", output, output_size);
+    }
+    const long rounded = round_half_away_from_zero(value);
+    (void)snprintf(text, sizeof(text), rounded > 0 ? "+%lddB" : "%lddB", rounded);
+    return copy_result(text, output, output_size);
+}
+#endif
 
 #if GP100_PROFILE_PRE_FX & (UINT64_C(1) << GP100_PRE_FX_STUDIO_COMP)
 static int format_studio_comp(size_t parameter, float value,
@@ -139,6 +154,11 @@ int gp100_effect_format_parameter_value(
         return -1;
     }
 
+#if GP100_PROFILE_PRE_FX & (UINT64_C(1) << GP100_PRE_FX_NAM)
+    if (family == GP100_EFFECT_PRE_FX && algorithm_index == GP100_PRE_FX_NAM) {
+        return format_nam(parameter_index, value, output, output_size);
+    }
+#endif
 #if GP100_PROFILE_PRE_FX & (UINT64_C(1) << GP100_PRE_FX_STUDIO_COMP)
     if (family == GP100_EFFECT_PRE_FX && algorithm_index == GP100_PRE_FX_STUDIO_COMP) {
         return format_studio_comp(parameter_index, value, output, output_size);

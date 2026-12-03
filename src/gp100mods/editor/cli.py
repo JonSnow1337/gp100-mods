@@ -1,6 +1,6 @@
 """`python -m gp100mods edit ...` : try the live-edit protocol from the command line.
 
-Reads (hello, status, patch, names) only read. set/on/off/footswitch/replace change the pedal's working copy of the current preset
+Reads (hello, status, diag, patch, names) only read. set/on/off/footswitch/replace change the pedal's working copy of the current preset
 (not saved). save and recall are the only ones that matter for what is stored."""
 from __future__ import annotations
 
@@ -40,6 +40,8 @@ def main(argv=None):
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("hello")
     sub.add_parser("status")
+    g = sub.add_parser("diag", help="CPU load and health numbers (--reset restarts the peaks)")
+    g.add_argument("--reset", action="store_true")
     sub.add_parser("patch", help="print the current patch")
     n = sub.add_parser("names"); n.add_argument("start", type=int, nargs="?", default=0); n.add_argument("count", type=int, nargs="?", default=8)
     s = sub.add_parser("set", help="set a parameter: BLOCK_ID INDEX VALUE")
@@ -61,7 +63,19 @@ def main(argv=None):
     x.add_argument("args", nargs="+")
     sub.add_parser("save", help="save the current preset in its own slot (WRITES FLASH)")
     c = sub.add_parser("recall", help="load a stored preset (discards unsaved edits)"); c.add_argument("position", type=int)
+    sub.add_parser("captures", help="list the NAM capture slots")
+    u_ = sub.add_parser("capture-add", help="convert a .nam file and store it: SLOT(1-10) FILE [--name NAME]")
+    u_.add_argument("slot", type=int); u_.add_argument("file"); u_.add_argument("--name")
+    r_ = sub.add_parser("capture-delete", help="empty a NAM capture slot: SLOT(1-10)"); r_.add_argument("slot", type=int)
+    sub.add_parser("cabs", help="list the 20 user cab slots")
+    ca = sub.add_parser("cab-add", help="convert an impulse-response .wav and store it: SLOT(1-20) FILE [--name NAME]")
+    ca.add_argument("slot", type=int); ca.add_argument("file"); ca.add_argument("--name")
+    cr = sub.add_parser("cab-rename", help="rename a user cab: SLOT(1-20) NAME")
+    cr.add_argument("slot", type=int); cr.add_argument("name")
     a = p.parse_args(argv)
+    if a.cmd in ("cab-add", "cab-rename") and not 1 <= a.slot <= 20:
+        print("Cab slots are 1 to 20.", file=sys.stderr)
+        return 1
 
     u, midi = _connect()
     with midi:
@@ -69,6 +83,7 @@ def main(argv=None):
         try:
             if a.cmd == "hello": print(client.hello())
             elif a.cmd == "status": print(client.status())
+            elif a.cmd == "diag": print(client.diagnostics(a.reset))
             elif a.cmd == "patch": print(describe(client.read_patch()))
             elif a.cmd == "names":
                 for i, name in enumerate(client.names(a.start, a.count), a.start): print(f"{i:3d} {name}")
@@ -87,6 +102,40 @@ def main(argv=None):
                 else: client.set_expression(int(a.args[0]), int(a.args[1]), float(a.args[2]), float(a.args[3]))
             elif a.cmd == "save": client.save()
             elif a.cmd == "recall": client.recall(a.position)
+            elif a.cmd == "captures":
+                for i, info in enumerate(client.captures(), 1):
+                    print(f"{i:2d} {info['name'] + ' (' + str(info['length']) + ' bytes)' if info else '(empty)'}")
+            elif a.cmd == "capture-add":
+                from pathlib import Path
+                from ..nam.convert import capture_name_from_file, convert_nam
+                try:
+                    path = Path(a.file)
+                    blob = convert_nam(path.read_bytes(), a.name or capture_name_from_file(path.stem))
+                except (OSError, ValueError) as error:
+                    print(f"Cannot use {a.file}: {error}", file=sys.stderr)
+                    return 1
+                print(f"converted: {len(blob)} bytes")
+                client.capture_upload(a.slot - 1, blob, lambda sent, total: print(f"\rsent {sent}/{total}", end="", flush=True))
+                print("\nstored")
+            elif a.cmd == "capture-delete": client.capture_delete(a.slot - 1)
+            elif a.cmd == "cabs":
+                for i, info in enumerate(client.cabs(), 1):
+                    print(f"{i:2d} {info['name'] or '(empty)'}")
+            elif a.cmd == "cab-add":
+                from pathlib import Path
+                from ..cab.convert import cab_name_from_file, convert_wav
+                try:
+                    path = Path(a.file)
+                    record = convert_wav(path.read_bytes(), a.name or cab_name_from_file(path.stem))
+                except (OSError, ValueError) as error:
+                    print(f"Cannot use {a.file}: {error}", file=sys.stderr)
+                    return 1
+                client.cab_upload(a.slot - 1, record, lambda sent, total: print(f"\rsent {sent}/{total}", end="", flush=True))
+                print("\nstored")
+            elif a.cmd == "cab-rename": client.cab_rename(a.slot - 1, a.name)
+        except ValueError as error:
+            print(f"Not sent: {error}", file=sys.stderr)
+            return 1
         except protocol.PedalError as error:
             print(f"The pedal said: {error}", file=sys.stderr)
             return 1

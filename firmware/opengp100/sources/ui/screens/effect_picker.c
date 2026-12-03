@@ -49,6 +49,17 @@ static const effect_span_t modulation[] = {
     {GP100_EFFECT_PRE_FX, 15, 1}                    /* Ring Mod */
 };
 static const effect_span_t amp[] = {{GP100_EFFECT_AMPLIFIER, 0, 0}};
+/* OG100: the effects that only OpenGP100 has. The extras are also listed in their old groups (the stock-style
+ * shelves), NAM only here. Names are sorted by the picker, so the order below does not matter. */
+static const effect_span_t og100[] = {
+    {GP100_EFFECT_PRE_FX, GP100_PRE_FX_NAM, 1},
+    {GP100_EFFECT_PRE_FX, GP100_PRE_FX_STUDIO_COMP, 1},
+    {GP100_EFFECT_PRE_FX, GP100_PRE_FX_LIMITTER, 1},
+    {GP100_EFFECT_PRE_FX, GP100_PRE_FX_OCTB, 1},
+    {GP100_EFFECT_PRE_FX, GP100_PRE_FX_BALLS, 1},
+    {GP100_EFFECT_PRE_FX, GP100_PRE_FX_ENVELOPE, 1},
+    {GP100_EFFECT_DISTORTION, GP100_DISTORTION_MUFF, 1}
+};
 static const effect_span_t cab[] = {{GP100_EFFECT_CABINET, 0, 0}};
 static const effect_span_t delay[] = {{GP100_EFFECT_DELAY, 0, 0}};
 static const effect_span_t reverb[] = {{GP100_EFFECT_REVERB, 0, 0}};
@@ -62,13 +73,16 @@ static const effect_group_t groups[GP100_EFFECT_GROUP_COUNT] = {
     [GP100_EFFECT_GROUP_TONE] = GROUP("Tone", tone),
     [GP100_EFFECT_GROUP_MODULATION] = GROUP("Modulation", modulation),
     [GP100_EFFECT_GROUP_AMP] = GROUP("AMP", amp),
+    [GP100_EFFECT_GROUP_OG100] = GROUP("OG100", og100),
     [GP100_EFFECT_GROUP_CAB] = GROUP("Cab", cab),
     [GP100_EFFECT_GROUP_DELAY] = GROUP("Delay", delay),
     [GP100_EFFECT_GROUP_REVERB] = GROUP("Reverb", reverb)
 };
 #undef GROUP
 
-static gp100_picker_effect_t choices[GP100_TOTAL_EFFECT_ALGORITHMS];
+/* Every algorithm once, plus the OG100 extras that are listed a second time. */
+#define OG100_REPEATS 8u
+static gp100_picker_effect_t choices[GP100_TOTAL_EFFECT_ALGORITHMS + OG100_REPEATS];
 static size_t group_offsets[GP100_EFFECT_GROUP_COUNT + 1u];
 static bool choices_ready;
 
@@ -91,12 +105,12 @@ static bool name_precedes(const char *name, const char *other)
 
 static void insert_choice(size_t first, size_t end, gp100_picker_effect_t effect)
 {
-    char user_name[8];
+    char user_name[GP100_EDIT_SCREEN_USER_NAME_BYTES];
     const char *name = gp100_edit_screen_model_name(effect.family, effect.algorithm, user_name);
     size_t position = end;
     while (position > first) {
         const gp100_picker_effect_t previous = choices[position - 1u];
-        char previous_user_name[8];
+        char previous_user_name[GP100_EDIT_SCREEN_USER_NAME_BYTES];
         const char *previous_name = gp100_edit_screen_model_name(
             previous.family, previous.algorithm, previous_user_name);
         if (!name_precedes(name, previous_name)) {

@@ -60,6 +60,8 @@ SECTIONS
         *partitioned_convolution.c.obj(.text .text.* .rodata .rodata.*)
         *room_reverb.c.obj(.text .text.* .rodata .rodata.*)
         *audio_biquad.c.obj(.text .text.* .rodata .rodata.*)
+        *nam_a2lite.c.obj(.text .text.*)
+        *nam.c.obj(.text .text.*)
         *audio_engine.c.obj(.text .text.* .rodata .rodata.*)
         *audio_output.c.obj(.text .text.* .rodata .rodata.*)
         *output_limiter.c.obj(.text .text.* .rodata .rodata.*)
@@ -122,7 +124,7 @@ SECTIONS
 
     __noncache_load__ = __data_load_end__ + SIZEOF(.ram_function);
 
-    /* BOARD_ConfigMPU maps the entire OCRAM bank as non-cacheable memory. */
+    /* BOARD_ConfigMPU maps OCRAM 0x20200000-0x2020FFFF as non-cacheable memory (DMA buffers). */
     .ncache.init : AT(__noncache_load__)
     {
         . = ALIGN(32);
@@ -139,6 +141,17 @@ SECTIONS
         *(.noncache .noncache*)
         . = ALIGN(32);
         __noncachedata_end__ = .;
+    } > OCRAM
+
+    /* BOARD_ConfigMPU makes OCRAM from 0x20210000 up cacheable (write-back, write-allocate): the NAM network
+     * (audio/effects/nam/nam.c) reads and writes about 111 KB here in every audio block. Nothing the DMA
+     * controllers touch may go here. */
+    .ocram_cached 0x20210000 (NOLOAD) :
+    {
+        __ocram_cached_start__ = .;
+        *(.ocram_cached .ocram_cached*)
+        . = ALIGN(32);
+        __ocram_cached_end__ = .;
     } > OCRAM
 
     .bss (NOLOAD) :
@@ -193,6 +206,8 @@ SECTIONS
     } > DTCM
 
     ASSERT(__StackTop <= ORIGIN(DTCM) + LENGTH(DTCM), "DTCM overflow")
+    ASSERT(__noncachedata_end__ <= 0x20210000, "non-cacheable OCRAM must stay below 0x20210000 (BOARD_ConfigMPU)")
+    ASSERT(__ocram_cached_end__ <= ORIGIN(OCRAM) + LENGTH(OCRAM), "OCRAM overflow")
     ASSERT(__sdram_noinit_end__ <= ORIGIN(SDRAM) + LENGTH(SDRAM), "SDRAM overflow")
     ASSERT(SIZEOF(.flash_config) == 0x200, "FCB must be exactly 512 bytes")
     ASSERT(SIZEOF(.isr_vector) <= LENGTH(VECTORS), "vector table overflow")

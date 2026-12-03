@@ -9,6 +9,7 @@
 #include "app/factory_presets.h"
 #include "audio/engine/audio_binding.h"
 #include "audio/transport/audio_transport.h"
+#include "protocol/midi/sysex/vendor_sysex_og_edit.h"
 #include "board/board.h"
 #include "board/input/control_input.h"
 #include "display/display_transport.h"
@@ -23,6 +24,7 @@
 #include "audio/effects/cab/cabinet.h"
 #include "storage/expression_calibration_record.h"
 #include "input/expression_runtime.h"
+#include "storage/capture_store.h"
 #include "storage/flash_update.h"
 #include "storage/patch_chain.h"
 #include "storage/preset_order.h"
@@ -30,6 +32,7 @@
 #include "storage/settings_store.h"
 #include "ui/firmware_renderer.h"
 #include "storage/genre_record.h"
+#include "ui/screens/edit_screen.h"
 #include "ui/screens/language_screen.h"
 #include "input/analog_control.h"
 #include "protocol/midi/midi_runtime.h"
@@ -39,9 +42,14 @@
 
 #include "fsl_common.h"
 
+#include "audio/effects/nam/nam.h"
+#include <stdio.h>
 #include <string.h>
 
 #define GP100_FLEXSPI_MAPPED_BASE UINT32_C(0x60000000)
+
+static uint32_t GP100_ApplicationReadCycles(void);
+static size_t GP100_ApplicationReadDiagnostics(uint8_t *out, size_t capacity, bool resetPeaks);
 #define GP100_EXPRESSION_FALLBACK_HEEL 0u
 #define GP100_EXPRESSION_FALLBACK_TOE 239u
 #define GP100_EXPRESSION_FALLBACK_TRIGGER 240u
@@ -258,7 +266,7 @@ static bool GP100_ApplicationSaveSysExPreset(uint16_t userIndex)
         }
         gp100_preset_update_crc(&record);
     }
-    if (!gp100_patch_validate(&record))
+    if (!gp100_patch_validate_stored(&record))
     {
         return false;
     }
@@ -424,6 +432,32 @@ static bool GP100_LoadUserCabinet(
     }
     memcpy(record, stored, GP100_CABINET_RECORD_SIZE);
     return true;
+}
+
+/* The name stored in front of a user cab's taps (see the app's Cab IRs): plain printable text, else the slot has no name. */
+static bool GP100_UserCabinetName(unsigned slot, char name[17])
+{
+    uint32_t address;
+    const uint8_t *stored;
+    size_t length = 0u;
+
+    if (slot >= GP100_CABINET_USER_COUNT ||
+        !gp100_cabinet_flash_offset(GP100_CABINET_FACTORY_COUNT + slot, &address) ||
+        (stored = GP100_FlashPointer(address, GP100_CABINET_NAME_SIZE)) == NULL)
+    {
+        return false;
+    }
+    while (length < GP100_CABINET_NAME_SIZE && stored[length] != 0u)
+    {
+        if (stored[length] < 0x20u || stored[length] > 0x7eu)
+        {
+            return false;                    /* erased flash (0xFF) or junk */
+        }
+        name[length] = (char)stored[length];
+        ++length;
+    }
+    name[length] = '\0';
+    return length != 0u;
 }
 
 /* Either jump into a recovery image we recognise, or restart without the device record (see main.c). The second way
@@ -768,8 +802,41 @@ static void GP100_LoadExpressionCalibration(
         gp100_expression_calibration_switch_threshold(calibration);
 }
 
+/* The user's NAM captures sit in flash and are read in place. */
+static const uint8_t *GP100_CaptureSlotReader(uint8_t slot, size_t *size)
+{
+    if (slot >= GP100_CAPTURE_SLOT_COUNT)
+    {
+        return NULL;
+    }
+    if (size != NULL)
+    {
+        *size = GP100_CAPTURE_SLOT_BYTES;
+    }
+    return GP100_FlashPointer(GP100_CAPTURE_SLOT_ADDRESS(slot), GP100_CAPTURE_SLOT_BYTES);
+}
+
+/* A capture store or delete that the SysEx handler left for us (the flash cannot be written inside the handler). */
+static void GP100_ApplicationServiceCaptureJob(void)
+{
+    gp100_og_edit_capture_job_t job;
+    const uint32_t address = GP100_CAPTURE_SLOT_ADDRESS(0u);
+
+    if (!gp100_og_edit_take_capture_job(&job))
+    {
+        return;
+    }
+    if (GP100_ApplicationUpdateFlash(address + (uint32_t)job.slot * GP100_CAPTURE_SLOT_BYTES,
+                                     job.data, job.size))
+    {
+        ++s_status.sysex_writes;
+        gp100_nam_captures_changed();
+    }
+}
+
 bool GP100_ApplicationInitialize(void)
 {
+    gp100_edit_screen_set_user_cab_names(GP100_UserCabinetName);
     gp100_preset_record_t preset;
     gp100_settings_record_t settings;
     gp100_expression_calibration_values_t calibration;
@@ -779,6 +846,10 @@ bool GP100_ApplicationInitialize(void)
     size_t genreNextSlot;
 
     memset(&s_runtime, 0, sizeof(s_runtime));
+    gp100_nam_set_cycle_counter(GP100_ApplicationReadCycles);
+    gp100_og_edit_set_diagnostics_reader(GP100_ApplicationReadDiagnostics);
+    gp100_og_edit_set_capture_reader(GP100_CaptureSlotReader);
+    gp100_nam_set_user_capture_reader(GP100_CaptureSlotReader);
     s_settingsWriter = (gp100_settings_writer_t){0};
     s_stockRecoveryAvailable = GP100_StockRecoveryAvailable();
     s_maintenanceRequest = kGP100_MaintenanceNone;
@@ -911,6 +982,86 @@ static gp100_display_flush_result_t GP100_ApplicationFlushDisplay(void)
     return result;
 }
 
+/* Cycle counter and load numbers for the audio interrupt (the DIAGNOSTICS command below reports them to the PC app). */
+static uint32_t GP100_ApplicationReadCycles(void)
+{
+    return DWT->CYCCNT;
+}
+
+static volatile uint32_t s_serviceLoops;
+
+static void GP100_ApplicationPutU32(uint8_t *out, uint32_t value)
+{
+    out[0] = (uint8_t)value;
+    out[1] = (uint8_t)(value >> 8);
+    out[2] = (uint8_t)(value >> 16);
+    out[3] = (uint8_t)(value >> 24);
+}
+
+/* OG edit DIAGNOSTICS (read-only, for test tools and the PC app). Layout version 1, little-endian:
+ *  0 layout (1)    1 audio block budget (cycles)   5 last block   9 peak block   13 NAM peak (cycles)
+ * 17 over-budget blocks   21 late TX blocks   25 milliseconds since start   29 main loop passes
+ * 33 audio blocks processed   37 audio processing errors
+ * 41 NAM guard tripped (0/1)   42 load (percent) when it tripped   43 NAM blocks loaded   44 NAM ran in the last block
+ * 45 NAM input peak (f32)   49 NAM output peak (f32; 1.0 = chain full scale); all peaks restart with reset
+ * 53 board peripheral_errors   57 board fault   61 board initialized flags   65 application audio running
+ * 66 audio binding running   67 MPU regions   68 MPU region 8 RASR (cacheable OCRAM) */
+static size_t GP100_ApplicationReadDiagnostics(uint8_t *out, size_t capacity, bool resetPeaks)
+{
+    gp100_audio_load_t load;
+    gp100_audio_binding_status_t audio;
+
+    if (capacity < 72u)
+    {
+        return 0u;
+    }
+    GP100_AudioTransportGetLoad(&load);
+    GP100_AudioBindingGetStatus(&audio);
+    out[0] = 1u;
+    GP100_ApplicationPutU32(&out[1], load.budget_cycles);
+    GP100_ApplicationPutU32(&out[5], load.last_cycles);
+    GP100_ApplicationPutU32(&out[9], load.peak_cycles);
+    GP100_ApplicationPutU32(&out[13], gp100_nam_peak_cycles());
+    GP100_ApplicationPutU32(&out[17], load.over_budget_blocks);
+    GP100_ApplicationPutU32(&out[21], load.late_tx_blocks);
+    GP100_ApplicationPutU32(&out[25], g_gp100_board_state.milliseconds);
+    GP100_ApplicationPutU32(&out[29], s_serviceLoops);
+    GP100_ApplicationPutU32(&out[33], audio.processed_blocks);
+    GP100_ApplicationPutU32(&out[37], audio.processing_errors);
+    out[41] = gp100_nam_guard_tripped() ? 1u : 0u;
+    out[42] = (uint8_t)(gp100_nam_guard_trip_percent() > 255u ? 255u : gp100_nam_guard_trip_percent());
+    out[43] = (uint8_t)(gp100_nam_loaded_count() > 255u ? 255u : gp100_nam_loaded_count());
+    out[44] = gp100_nam_running() ? 1u : 0u;
+    {
+        float levels[2];
+        uint32_t bits;
+        gp100_nam_peak_levels(&levels[0], &levels[1]);
+        memcpy(&bits, &levels[0], sizeof(bits));
+        GP100_ApplicationPutU32(&out[45], bits);
+        memcpy(&bits, &levels[1], sizeof(bits));
+        GP100_ApplicationPutU32(&out[49], bits);
+    }
+    GP100_ApplicationPutU32(&out[53], g_gp100_board_state.peripheral_errors);
+    GP100_ApplicationPutU32(&out[57], g_gp100_board_state.fault);
+    GP100_ApplicationPutU32(&out[61], g_gp100_board_state.initialized);
+    out[65] = s_status.audio_running ? 1u : 0u;
+    out[66] = audio.running ? 1u : 0u;
+    out[67] = (uint8_t)((MPU->TYPE & MPU_TYPE_DREGION_Msk) >> MPU_TYPE_DREGION_Pos);
+    {
+        uint32_t mask = DisableGlobalIRQ();
+        MPU->RNR = 8u;
+        const uint32_t rasr = MPU->RASR;
+        EnableGlobalIRQ(mask);
+        GP100_ApplicationPutU32(&out[68], rasr);
+    }
+    if (resetPeaks)
+    {
+        GP100_AudioTransportResetPeak();
+        gp100_nam_reset_peak();
+    }
+    return 72u;
+}
+
 bool GP100_ApplicationRender(void)
 {
     gp100_firmware_render_context_t context;
@@ -929,6 +1080,7 @@ bool GP100_ApplicationRender(void)
     memset(&context, 0, sizeof(context));
     context.save_destination_name = destinationName;
     context.load_preset_name = GP100_LoadPresetName;
+    context.firmware_version = NULL;   /* About shows the version number only */
     context.hardware_info = "GP-100";
     context.hardware_variant = "reference board";
     context.pedal_value = s_expressionValue;
@@ -1831,6 +1983,7 @@ static bool GP100_ApplicationServiceMidi(void)
             handled = gp100_midi_runtime_handle_message(
                 &s_midiRuntime, s_midiMessage, messageLength, &result);
             EnableGlobalIRQ(interruptMask);
+            GP100_ApplicationServiceCaptureJob();
             if (handled && s_sysexSavePending)
             {
                 handled = GP100_ApplicationSaveSysExPreset(
@@ -2003,6 +2156,7 @@ bool GP100_ApplicationService(void)
     gp100_expression_route_result_t routeResult;
     bool sawEvent = false;
 
+    ++s_serviceLoops;
     if (!s_status.initialized)
     {
         return false;
@@ -2074,6 +2228,24 @@ bool GP100_ApplicationService(void)
         if (s_status.display_initialized &&
             gp100_patch_editor_hint_swap(&s_runtime.ui.patch_editor, s_runtime.ui.mode,
                                          &s_runtime.preset))
+        {
+            (void)GP100_ApplicationRender();
+        }
+    }
+    if (gp100_firmware_runtime_lock_tick(&s_runtime, g_gp100_board_state.milliseconds))
+    {
+        sawEvent = true;
+        if (s_status.display_initialized)
+        {
+            (void)GP100_ApplicationRender();
+        }
+    }
+    if (s_runtime.ui.lock_notice &&
+        (uint32_t)(g_gp100_board_state.milliseconds - s_runtime.ui.lock_notice_ms) >= GP100_LOCK_NOTICE_MS)
+    {
+        s_runtime.ui.lock_notice = false;
+        sawEvent = true;
+        if (s_status.display_initialized)
         {
             (void)GP100_ApplicationRender();
         }

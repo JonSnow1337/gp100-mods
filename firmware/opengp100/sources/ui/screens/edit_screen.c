@@ -1,5 +1,7 @@
 #include "edit_screen.h"
 
+#include "audio/effects/cab/cabinet.h"
+
 #include "ui/render/knob_ui.h"
 #include "ui/render/mode_chip.h"
 
@@ -828,9 +830,16 @@ static bool draw_fitted_text(gp100_display_canvas_t *canvas,
                      foreground, background);
 }
 
+static gp100_edit_screen_user_cab_name_fn s_userCabNames;
+
+void gp100_edit_screen_set_user_cab_names(gp100_edit_screen_user_cab_name_fn provider)
+{
+    s_userCabNames = provider;
+}
+
 const char *gp100_edit_screen_model_name(gp100_effect_family_t family,
                                          size_t algorithm,
-                                         char user_name[8])
+                                         char user_name[GP100_EDIT_SCREEN_USER_NAME_BYTES])
 {
     if (algorithm == GP100_PATCH_UNKNOWN_ALGORITHM) {
         return "Unknown FX";
@@ -847,6 +856,10 @@ const char *gp100_edit_screen_model_name(gp100_effect_family_t family,
         --first;
     }
     const size_t slot = algorithm - first + 1u;
+    if (family == GP100_EFFECT_CABINET && s_userCabNames != NULL && slot <= GP100_CABINET_USER_COUNT &&
+        s_userCabNames((unsigned)(slot - 1u), user_name)) {
+        return user_name;
+    }
     memcpy(user_name, "User 00", sizeof("User 00"));
     user_name[5] = (char)('0' + slot / 10u);
     user_name[6] = (char)('0' + slot % 10u);
@@ -948,7 +961,7 @@ static bool render_native_card(gp100_display_canvas_t *canvas,
     }
     draw_border(canvas, x, kChainY, kChainCardWidth, kChainHeight, border);
     if (card->present) {
-        char user_name[8];
+        char user_name[GP100_EDIT_SCREEN_USER_NAME_BYTES];
         char label[6];
         const char *name = gp100_edit_screen_model_name(
             card->family, card->algorithm, user_name);
