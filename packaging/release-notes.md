@@ -4,9 +4,12 @@ Standalone GP-100 Firmware Builder for Windows and Linux. Unzip and run. You nee
 * Every effect gone through: cleaner amps and drives, new noise gates and compressors, denser reverbs, clearer delays
 * The app: metronome and drums above the effects, a riff that repeats while you turn knobs, Equal loudness, bends and vibrato, several presets
   at once, "Remember my playing"
+* A Home page, a shorter menu, and one bar with the metronome, tuner and volumes below every page
+* Windows: about half the delay when you play through the computer's headphones
 * The firmware takes much less room in the pedal, so there is space for new effects
 
-**Fixed:** on Windows the app froze when the pedal stopped answering over USB (#39)
+**Fixed:** the pedal could stop answering over USB, and the app on Windows froze then (#39); the expression pedal can leave a preset's volume
+alone (#40)
 
 **Your presets can sound a little different:** some dB louder or quieter, brighter or darker. Back them up first. Afterwards you can choose
 presets, right click, **Equal loudness**.
