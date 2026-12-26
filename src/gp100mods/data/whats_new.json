@@ -4,6 +4,10 @@
   "date": "",
   "app": [
    {
+    "en": "Bends and vibrato: fast bends in a lick are followed and judged too, and the line no longer breaks up",
+    "ru": "Бенды и вибрато: быстрые бенды внутри фразы тоже отслеживаются и оцениваются, а линия больше не рвётся"
+   },
+   {
     "en": "Equal loudness goes on where a preset's own level ends: it tries the volume knobs of all its effects on the pedal, uses only those that leave the sound as it is, and shows them before you save",
     "ru": "«Выровнять громкость» работает и там, где громкости пресета уже не хватает: пробует на педали ручки громкости всех его эффектов, берёт только те, что не меняют характер звука, и показывает их до сохранения"
    },
