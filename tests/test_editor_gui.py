@@ -404,11 +404,26 @@ def test_a_long_chain_scrolls_and_the_new_effect_is_in_view(qapp):
         p.shutdown(); p.close()
 
 
-def test_expression_button_menu_links_a_knob(page, qapp):
-    block = page.patch.blocks[0]
-    page._expression_toggled(block, block.effect.params[1], True)
-    assert wait_for(lambda: page.patch.expression and page.patch.expression.parameter == block.effect.params[1].index, qapp)
-    assert page.exp_btn.isEnabled()
+def test_expression_menu_under_the_chain(page, qapp, monkeypatch):
+    """A knob is linked by its own menu; the button under the chain says what the pedal moves, and takes the links off."""
+    shown = []
+
+    class Menu(editor_page.QMenu):                          # a real one would wait for a click
+        def exec(self, *_):
+            shown.append({x.text(): x for x in self.actions()})
+    monkeypatch.setattr(editor_page, "QMenu", Menu)
+    page._pedal_menu()
+    assert not shown[-1]["Remove the expression link"].isEnabled()
+    assert not shown[-1]["A knob: right click one below to choose it"].isEnabled()
+    param = page.patch.blocks[0].effect.params[1]
+    page.knobs[param.index].expressionToggled.emit(True)
+    assert wait_for(lambda: page.patch.expression and page.patch.expression.parameter == param.index, qapp)
+    page._pedal_menu()
+    shown[-1][param.name].trigger()
+    assert wait_for(lambda: page.patch.pedal_on_knobs and param.name in page.pedal_btn.text(), qapp)
+    page._pedal_menu()
+    shown[-1]["Remove the expression link"].trigger()
+    assert wait_for(lambda: not page.patch.links and "Volume" in page.pedal_btn.text(), qapp)
 
 
 def test_rename_level_and_tempo(page, qapp):
@@ -1388,3 +1403,28 @@ def test_the_playing_preset_is_told_on_every_page(page, qapp):
     page.fake.position = 0
     seen.clear()
     assert wait_for(lambda: page._poll_state() or seen and seen[-1] == (0, page.names[0]), qapp)          # like its timer
+
+
+def test_a_crowded_row_shortens_its_texts_instead_of_cutting_off(qapp):
+    """Longer labels (another language, a wider system font) end in "...", nothing leaves the window, and text() stays whole."""
+    cat = model.catalog()
+    p = page_with(qapp, [(1, "EHX Big Muff '74", {}), (2, cat.effects(2)[0].name, {})], size=(800, 620), protocol=16)
+    try:
+        assert p.fs_btn.shown() == p.fs_btn.text() == "Footswitch: None ▾"
+        assert wait_for(p._quiet, qapp)
+        wait_for(lambda: False, qapp, 600)                   # nothing writes the labels anew after this
+        buttons = (p.fs_btn, p.captures_btn, p.cabs_btn, p.output_btn, p.save_as_btn)
+        for b in buttons:
+            b.setText(b.text().replace(" ▾", "") + " and many more words" * 4 + " than fit here" + (" ▾" if b.text().endswith(" ▾") else ""))
+        wait_for(lambda: False, qapp, 300)
+        assert p.lower.widget().width() <= p.lower.viewport().width()
+        for b in buttons:
+            assert b.mapTo(p, b.rect().topRight()).x() < p.width(), b.text()
+        assert "…" in p.fs_btn.shown() and p.fs_btn.shown().endswith(" ▾") and p.fs_btn.text().endswith("fit here ▾")
+        p.effect_combo.setMaximumWidth(150)
+        p.effect_combo.setMinimumWidth(150)
+        wait_for(lambda: False, qapp, 100)
+        assert p.effect_combo.shown().endswith("…") and p.effect_combo.currentText() == "EHX Big Muff '74"
+    finally:
+        p.shutdown()
+        p.close()

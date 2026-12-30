@@ -89,14 +89,15 @@ def test_the_pedal_is_switched_between_volume_and_knob(page, qapp):            #
     assert [c for c in fake.calls if c[0] == "cc"][2:] == [("cc", 13, 0)]
 
 
-def test_two_control_changes_leave_in_one_piece():
+def test_control_changes_leave_one_at_a_time():
+    """Windows sends one short message per call and drops what is behind it: the pedal never switched to the knob there."""
     sent = []
     midi = type("Midi", (), {"send": lambda self, data: sent.append(data)})()
     transport = P.MidiTransport.__new__(P.MidiTransport)
     transport.midi = midi
     transport.control_changes((11, 127), (13, 127))
     transport.control_change(69, 0)
-    assert sent == [bytes([0xB0, 11, 127, 0xB0, 13, 127]), bytes([0xB0, 69, 0])]
+    assert sent == [bytes([0xB0, 11, 127]), bytes([0xB0, 13, 127]), bytes([0xB0, 69, 0])]
 
 
 def test_the_footswitch_mode_is_shown_and_changed(page, qapp):                 # noqa: F811

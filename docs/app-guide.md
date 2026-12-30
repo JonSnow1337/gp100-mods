@@ -14,8 +14,13 @@ Connect the pedal by USB and open the **Effects** page. The pedal must run the O
 * The effect list searches every name an effect has: the device, its maker, Valeton's old name, and who played the original ("gilmour"). The buttons above it
   leave the amps, cabinets and drives of one genre, and the panel at the right says what the chosen one sounds like. It sorts by group, name or power, can hide
   what no longer fits, and keeps your favorites together.
-* Link the expression pedal to a knob.
+* Link the expression pedal to a knob (right click the knob). **Expression** under the chain chooses what the pedal does.
 * Choose which footswitch switches an effect on and off in STOMP mode.
+* **A footswitch can move a knob to a second value and back:** right click the knob (or use the **Footswitch** button) and pick − or +, then turn **Pressed** to
+  the value a press shall bring. In STOMP mode a press brings it and the next one goes back; in MOMENTARY it stays while your foot is down. Up to four knobs per
+  preset. The expression pedal lets go of such a knob, and saving keeps the knob's first value.
+* **MIDI switch** (right click on an effect in the chain) puts it on one of 15 switches (CC 102 to 116), saved with the preset: your MIDI controller sends 0 for on and 127 for off. Several effects can
+  share one. Without that, CC 48 to 56 switch all effects of one type; the menu shows which.
 * **Captures...** loads your `.nam` files onto the pedal (ten slots); the NAM effect's Capture knob lists them by name.
 * **Cab IRs...** loads your own cabinet impulse responses (`.wav`) into the 20 user cab slots, or takes some of the 13 that come with the app. See [cab IRs](user-irs.md).
 * **Output...** changes the settings of the output jacks and of the headphones, and which of the two plays. These belong to the pedal,

@@ -204,8 +204,9 @@ class MidiTransport:
         self.control_changes((number, value))
 
     def control_changes(self, *changes):
-        """Several at once: nothing else happens on the pedal between them."""
-        self.midi.send(b"".join(bytes([0xB0, number, value]) for number, value in changes))
+        """Several, in this order. Each on its own: Windows takes one short message at a time and drops what is behind it."""
+        for number, value in changes:
+            self.midi.send(bytes([0xB0, number, value]))
 
 
 class Client:

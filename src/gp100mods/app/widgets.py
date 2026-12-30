@@ -4,10 +4,11 @@ from __future__ import annotations
 import unicodedata
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QIODevice, QRegularExpression, QSettings, QSize, Qt
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QRegularExpression, QSettings, QSize, Qt
 from PySide6.QtGui import QMovie, QRegularExpressionValidator
 from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
-                               QPushButton, QRadioButton, QSlider, QVBoxLayout, QWidget)
+                               QPushButton, QRadioButton, QSizePolicy, QSlider, QStyle, QStyleOptionButton, QStyleOptionComboBox, QStylePainter, QToolTip, QVBoxLayout,
+                               QWidget)
 
 from gp100mods.bootanim import format as F
 from gp100mods.i18n import tr, trn
@@ -35,6 +36,44 @@ def centred(widget, width=PAGE_WIDTH) -> QHBoxLayout:
     row.addWidget(widget, 1000)
     row.addStretch(1)
     return row
+
+
+class ElideButton(QPushButton):
+    """A button that shortens its own text ("Expression pe... ▾") when its row runs out of room, instead of pushing things off
+    the window. text() stays whole; while it is shortened, hovering shows all of it."""
+    SHORTEST = 56
+
+    def __init__(self, text=""):
+        super().__init__(text)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)        # QPushButton's own never gets narrower than its text
+
+    def minimumSizeHint(self):
+        full = super().minimumSizeHint()
+        return QSize(min(full.width(), self.SHORTEST), full.height())
+
+    def shown(self) -> str:
+        """The text as it is drawn now."""
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        room = self.style().subElementRect(QStyle.SE_PushButtonContents, option, self).width()
+        text, metrics = self.text(), self.fontMetrics()
+        if not text or metrics.size(Qt.TextShowMnemonic, text).width() <= room:
+            return text
+        arrow = " ▾" if text.endswith(" ▾") else ""                   # it still says that it opens a menu
+        return metrics.elidedText(text.removesuffix(arrow), Qt.ElideRight, max(0, room - metrics.horizontalAdvance(arrow))) + arrow
+
+    def paintEvent(self, e):
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        option.text = self.shown()
+        QStylePainter(self).drawControl(QStyle.CE_PushButton, option)
+
+    def event(self, e):
+        if e.type() == QEvent.ToolTip and self.shown() != self.text():
+            whole = self.text().removesuffix(" ▾").replace("&&", "&")
+            QToolTip.showText(e.globalPos(), whole + ("\n" + self.toolTip() if self.toolTip() else ""), self)
+            return True
+        return super().event(e)
 
 
 class Card(QFrame):
@@ -105,6 +144,26 @@ class _NoWheel:
 
 class NoWheelComboBox(_NoWheel, QComboBox):
     pass
+
+
+class ElideComboBox(NoWheelComboBox):
+    """The chosen entry ends in "..." when the closed box is too narrow for it."""
+
+    def shown(self) -> str:
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        room = self.style().subControlRect(QStyle.CC_ComboBox, option, QStyle.SC_ComboBoxEditField, self).width()
+        if not self.itemIcon(self.currentIndex()).isNull():
+            room -= self.iconSize().width() + 4
+        return self.fontMetrics().elidedText(self.currentText(), Qt.ElideRight, max(0, room))
+
+    def paintEvent(self, e):
+        option = QStyleOptionComboBox()
+        self.initStyleOption(option)
+        option.currentText = self.shown()
+        painter = QStylePainter(self)
+        painter.drawComplexControl(QStyle.CC_ComboBox, option)
+        painter.drawControl(QStyle.CE_ComboBoxLabel, option)
 
 
 class NoWheelDoubleSpinBox(_NoWheel, QDoubleSpinBox):

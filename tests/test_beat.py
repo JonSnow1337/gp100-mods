@@ -132,6 +132,9 @@ def m(world, monkeypatch):                                                      
 
 
 def test_one_click_starts_it_and_nothing_moves(world, m):                                           # noqa: F811
+    world.resize(800, 620)                                   # the narrowest the app shows this page; its rows shorten below that
+    for _ in range(5):
+        QApplication.processEvents()
     where = world.lower.geometry()
     m.play.click()
     assert m.on and m.where == beat_bar.HERE and world.wait(lambda: len(world.pedal.heard) > 3)

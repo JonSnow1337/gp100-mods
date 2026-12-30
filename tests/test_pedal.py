@@ -814,6 +814,63 @@ def test_backup_refuses_what_cannot_be_stored(u):
             codec.decode_preset(codec.append_crc(damaged), 0)
 
 
+def _with_switches(u, count):
+    """A preset of `count` effects with MIDI switches (#58) and knobs on the footswitches (#48)."""
+    preset = _long_preset(u, 0, count)
+    preset["chain"][0]["midi_switch"] = 1
+    preset["chain"][count - 1]["midi_switch"] = 15
+    preset["chain"][0]["knob_switches"] = [{"parameter_id": 0, "footswitch": 0, "value": 70.0},
+                                           {"parameter_id": 1, "footswitch": 1, "value": 30.5}]
+    preset["chain"][count - 1]["knob_switches"] = [{"parameter_id": 2, "footswitch": 1, "value": -12.0},
+                                                   {"parameter_id": 3, "footswitch": 0, "value": 0.0}]
+    return preset
+
+
+@pytest.mark.parametrize("count", [2, 8, 9, 32])
+def test_backup_keeps_midi_switches_and_knobs_on_the_footswitches(u, count):
+    codec = u.user_backup.codec_for(1)
+    preset = _with_switches(u, count)
+    record = codec.encode_preset(preset)
+    again = codec.decode_preset(record, 0)
+    assert [e.get("midi_switch") for e in again["chain"]] == [e.get("midi_switch") for e in preset["chain"]]
+    assert [e.get("knob_switches") for e in again["chain"]] == [e.get("knob_switches") for e in preset["chain"]]
+    assert codec.encode_preset(again) == record                      # stable
+    assert bytes(record[0x2a6:0x2aa]) == b"FKS1"
+
+    state, assets = codec.decode_image(b"\xff" * codec.IMAGE_BYTES)     # and through a whole backup
+    state["presets"] = [again]                                        # as a backup holds it
+    image = u.user_backup.restore_image((state, assets), 1)
+    restored, _ = codec.decode_image(image)
+    assert restored["presets"][0]["chain"] == again["chain"]
+
+
+def test_backup_of_a_preset_without_them_is_as_before(u):
+    codec = u.user_backup.codec_for(1)
+    preset = _long_preset(u, 0, 3)
+    record = codec.encode_preset(preset)
+    assert bytes(record[0x260:0x270]) == bytes(16) and bytes(record[0x2a6:0x2aa]) != b"FKS1"
+    again = codec.decode_preset(record, 0)
+    assert not any("midi_switch" in e or "knob_switches" in e for e in again["chain"])
+    # Valeton's own expression targets, where the knobs are now, stay what they were: no tag, no knobs.
+    preset["midi_targets"] = [{"family_id": 1, "effect_id": 0x0A000001, "parameter_id": 2}] * 3
+    record = codec.encode_preset(preset)
+    again = codec.decode_preset(record, 0)
+    assert again["midi_targets"] == preset["midi_targets"] and codec.encode_preset(again) == record
+    assert not any("knob_switches" in e for e in again["chain"])
+
+
+def test_backup_refuses_bad_switches(u):
+    codec = u.user_backup.codec_for(1)
+    for key, bad in (("midi_switch", 16), ("midi_switch", -1), ("midi_switch", "1"),
+                     ("knob_switches", [{"parameter_id": 15, "footswitch": 0, "value": 1.0}]),
+                     ("knob_switches", [{"parameter_id": 0, "footswitch": 2, "value": 1.0}]),
+                     ("knob_switches", [{"parameter_id": 0, "footswitch": 0, "value": 1.0}] * 5)):
+        preset = _long_preset(u, 0, 3)
+        preset["chain"][1][key] = bad
+        with pytest.raises(ValueError):
+            codec.encode_preset(preset)
+
+
 @linux_only
 def test_linux_skips_a_device_that_is_still_enumerating(tmp_path):
     """Right after a re-enumeration sysfs has idProduct, but it reads empty."""

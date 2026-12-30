@@ -810,7 +810,7 @@ static const char *limit_message(gp100_patch_result_t result)
     case GP100_PATCH_INVALID: return "Effect unavailable";
     case GP100_PATCH_EXPRESSION_FULL: return "EXP moves 3 knobs";
     case GP100_PATCH_KNOB_SWITCH_FULL: return "-/+ move 4 knobs already";
-    case GP100_PATCH_SWITCHED_TWICE: return "This switch also turns it off";
+    case GP100_PATCH_SWITCHED_TWICE: return "Also turns it on/off";
     default: return NULL;
     }
 }
@@ -993,10 +993,10 @@ bool gp100_patch_editor_render(
                 return false;
             }
             if ((selected.footswitches >> draft->footswitch & 1u) != 0u) {
-                screen.hint = draft->footswitch != 0u ? "+ also turns it on and off" : "- also turns it on and off";
+                screen.hint = draft->footswitch != 0u ? "+ also turns it on/off" : "- also turns it on/off";
                 screen.hint_is_warning = true;
             } else if (gp100_patch_expression_find(preset, selected.id, draft->parameter) < GP100_PATCH_EXPRESSION_LINKS) {
-                screen.hint = "The EXP pedal lets go of it";
+                screen.hint = "EXP pedal lets go of it";
                 screen.hint_is_warning = true;
             }
         }

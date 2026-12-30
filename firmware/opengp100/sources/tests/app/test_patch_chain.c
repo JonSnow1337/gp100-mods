@@ -281,13 +281,13 @@ static void test_native_render(void)
     editor.action = GP100_PATCH_ACTION_REMOVE;
     assert(gp100_patch_editor_render(&editor, GP100_UI_MODE_CONSTRUCT, &preset, 0u,
                                      true, &canvas, &theme));
-    assert(pixels[108u * 160u + 1u] == theme.value_rgb565);    /* selected entry (4 entries: two columns, left one second) */
+    assert(pixels[99u * 160u + 1u] == theme.value_rgb565);     /* selected entry (5 entries: two columns of three rows) */
     assert(pixels[95u * 160u + 1u] == theme.panel_rgb565);
     editor.action = GP100_PATCH_ACTION_CLEAR;                  /* last entry: right column, second row */
     assert(gp100_patch_editor_render(&editor, GP100_UI_MODE_CONSTRUCT, &preset, 0u,
                                      true, &canvas, &theme));
-    assert(pixels[108u * 160u + 84u] == theme.value_rgb565);
-    assert(pixels[108u * 160u + 1u] == theme.panel_rgb565);
+    assert(pixels[99u * 160u + 84u] == theme.value_rgb565);
+    assert(pixels[99u * 160u + 1u] == theme.panel_rgb565);
 
     editor.position = 2u;
     editor.picker = GP100_PATCH_PICK_EFFECT;
@@ -1591,7 +1591,7 @@ static void test_clear_preset(void)
     button(&fixture, GP100_BUTTON_EDIT, GP100_BUTTON_RELEASE);
     hold_para_for_chain(&fixture);
     button(&fixture, GP100_BUTTON_EDIT, GP100_BUTTON_RELEASE);
-    knob(&fixture, GP100_ENCODER_PARA, false);                       /* wraps from Insert to the 4th entry */
+    knob(&fixture, GP100_ENCODER_PARA, false);                       /* wraps from Insert to the last entry */
     assert(editor->action == GP100_PATCH_ACTION_CLEAR);
     button(&fixture, GP100_BUTTON_PARA, GP100_BUTTON_RELEASE);
     assert(editor->picker == GP100_PATCH_PICK_CLEAR_CONFIRM);
@@ -1889,6 +1889,7 @@ static void test_knob_columns(void)
             button(&fixture, GP100_BUTTON_EDIT, GP100_BUTTON_RELEASE);
             knob(&fixture, GP100_ENCODER_PARA, false);
             knob(&fixture, GP100_ENCODER_PARA, false);
+            knob(&fixture, GP100_ENCODER_PARA, false);
             button(&fixture, GP100_BUTTON_PARA, GP100_BUTTON_RELEASE);
             assert(runtime->ui.patch_editor.picker == GP100_PATCH_PICK_EXPRESSION);
         }
@@ -2039,9 +2040,16 @@ static void open_expression_editor(patch_fixture_t *fixture)
 {
     button(fixture, GP100_BUTTON_EDIT, GP100_BUTTON_RELEASE);
     knob(fixture, GP100_ENCODER_PARA, false);
-    knob(fixture, GP100_ENCODER_PARA, false);       /* Insert > Clear preset > Assign EXP */
+    knob(fixture, GP100_ENCODER_PARA, false);
+    knob(fixture, GP100_ENCODER_PARA, false);       /* Insert > Clear preset > Knob on -/+ > Assign EXP */
     button(fixture, GP100_BUTTON_PARA, GP100_BUTTON_RELEASE);
     assert(fixture->runtime.ui.patch_editor.picker == GP100_PATCH_PICK_EXPRESSION);
+}
+
+/* Field by field: the padding between them holds anything. */
+static bool same_link(const gp100_patch_expression_t *a, const gp100_patch_expression_t *b)
+{
+    return a->block_id == b->block_id && a->parameter == b->parameter && a->heel == b->heel && a->toe == b->toe;
 }
 
 /* Three knobs on one pedal, two of them of one effect: stored, moved together, restored, taken off one by one. */
@@ -2070,7 +2078,7 @@ static void test_three_expression_links(void)
     const gp100_preset_record_t empty = *stored;
     for (size_t i = 0u; i < 3u; ++i) {
         assert(gp100_patch_expression_set_at(stored, 2u, &links[i]));        /* a number too high: behind the others */
-        assert(gp100_patch_expression_at(stored, i, &got, NULL) && memcmp(&got, &links[i], sizeof(got)) == 0);
+        assert(gp100_patch_expression_at(stored, i, &got, NULL) && same_link(&got, &links[i]));
         assert(gp100_patch_validate(stored));
     }
     const gp100_preset_record_t full = *stored;
@@ -2125,7 +2133,7 @@ static void test_three_expression_links(void)
         assert(gp100_patch_insert(stored, 0u, GP100_EFFECT_PRE_FX, 0u) == GP100_PATCH_OK);
     }
     for (size_t i = 0u; i < 3u; ++i) {
-        assert(gp100_patch_expression_at(stored, i, &got, NULL) && memcmp(&got, &links[i], sizeof(got)) == 0);
+        assert(gp100_patch_expression_at(stored, i, &got, NULL) && same_link(&got, &links[i]));
     }
     /* An effect that goes takes its links along, the others stay; the last one gives the pedal back to the volume. */
     *stored = full;
@@ -2138,7 +2146,7 @@ static void test_three_expression_links(void)
     assert(gp100_preset_expression_pedal_target(stored, &target) && target == GP100_EXPRESSION_PEDAL_VOLUME);
     *stored = full;
     assert(gp100_patch_expression_set_at(stored, 0u, NULL) && gp100_patch_expression_at(stored, 1u, &got, NULL));
-    assert(memcmp(&got, &links[2], sizeof(got)) == 0 && !gp100_patch_expression_at(stored, 2u, NULL, NULL));
+    assert(same_link(&got, &links[2]) && !gp100_patch_expression_at(stored, 2u, NULL, NULL));
     *stored = full;
     assert(gp100_patch_expression_set(stored, NULL) && memcmp(stored, &empty, sizeof(empty)) == 0);
 }

@@ -39,7 +39,10 @@ Hold PARA in Edit. Turn PARA to a slot.
 
 * **PARA on [+]** adds an effect. **EXIT** asks before discarding it.
 * **Q1** sets the footswitch, **Q3** moves the effect.
-* **EDIT** opens a menu: Insert before, Remove, Assign EXP, Clear preset. The expression pedal can move up to three knobs, also of different effects.
+* **EDIT** opens a menu: Insert before, Remove, Assign EXP, Knob on -/+, Clear preset. The expression pedal can move up to three knobs, also of different effects.
+* **Knob on -/+** lets a footswitch move a knob to a second value and back: **Q1** picks the knob (None takes the effect's knobs off), **Q2** the footswitch,
+  **Q3** the value a press brings, **PARA** applies. In STOMP mode a press brings it, the next one goes back; in MOMENTARY it stays while your foot is down.
+  Up to four knobs per preset. A footswitch that also turns the effect on and off does both (the pedal warns).
 * After Remove or Clear preset, turn **Q2** to undo.
 * Holding **EDIT** opens the same menu from Edit and the effect list too.
 

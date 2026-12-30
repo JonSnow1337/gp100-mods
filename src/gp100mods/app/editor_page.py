@@ -29,14 +29,14 @@ from .spectrum_card import SpectrumCard
 from .theme import C, family_color
 from .add_effect_dialog import AddEffectDialog
 from .editor_widgets import (FOOT_MODES, FOOT_TIPS, FOOTSWITCH_NAMES, FOOTSWITCH_TAGS, AddTile, ChainScroll, ChainStrip, ExpressionBox, FootswitchLine,
-                             KnobGrid, NoWheelComboBox, Tile, make_control, release_focus)
+                             KnobGrid, Tile, make_control, release_focus)
 from .editor_worker import NO_PEDAL, EditorWorker, real_connector
 from .power import PowerCard
 from .pedal_presets import PedalPresets
 from .preset_marks import Nameless, PresetMarks, clean_tag
 from .search_field import Nothing, SearchField
 from .settings_dialog import AUTO, DEFAULT_MODE, FULLPOWER, FirstRunDialog
-from .widgets import PEDAL_TEXT_HINT, Card, app_settings, ask_save_path, label, pedal_name_box
+from .widgets import PEDAL_TEXT_HINT, Card, ElideButton, ElideComboBox, app_settings, ask_save_path, label, pedal_name_box
 
 STAR = "★"
 STEP_MS = 400                  # a knob that rests this long has made its step for Undo
@@ -592,10 +592,10 @@ class EditorPage(QWidget):
         title_row.addWidget(self.effect_title, 1)
         title_row.addWidget(self.browse_btn)
         head_col.addLayout(title_row)
-        self.effect_combo = NoWheelComboBox()
+        self.effect_combo = ElideComboBox()
         self.effect_combo.setObjectName("effectTitle")
         self.effect_combo.setIconSize(QSize(30, 28))
-        self.effect_combo.setMinimumWidth(230)
+        self.effect_combo.setMinimumWidth(190)
         self.effect_combo.setMaximumWidth(330)              # the longest name; a small window has less room
         self.effect_combo.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.effect_combo.activated.connect(self._effect_chosen)
@@ -606,17 +606,10 @@ class EditorPage(QWidget):
         head.setLayout(head_col)
         top.addWidget(head, 1)
         top.addStretch()
-        self.fs_btn = QPushButton(tr("Footswitch ▾"))
+        self.fs_btn = ElideButton(tr("Footswitch ▾"))
         self.fs_btn.setToolTip(tr("Choose which footswitch switches this effect on and off (in the pedal's STOMP mode)"))
         self.fs_btn.clicked.connect(self._footswitch_button)
         top.addWidget(self.fs_btn, 0, Qt.AlignBottom)
-        self.midi_btn = QPushButton(tr("MIDI ▾"))
-        self.midi_btn.clicked.connect(self._midi_button)
-        top.addWidget(self.midi_btn, 0, Qt.AlignBottom)
-        self.exp_btn = QPushButton(tr("Expression pedal ▾"))
-        self.exp_btn.setToolTip(tr("Let the expression pedal move one of this effect's knobs, or leave the volume alone"))
-        self.exp_btn.clicked.connect(self._exp_menu)
-        top.addWidget(self.exp_btn, 0, Qt.AlignBottom)
         self.panel.body.addLayout(top)
         line = QFrame()
         line.setObjectName("divider")
@@ -648,20 +641,20 @@ class EditorPage(QWidget):
         foot.setContentsMargins(0, 0, 0, 0)
         foot.setSpacing(10)
         self.state_label = QLabel("")
-        self.discard_btn = QPushButton(tr("Discard"))
+        self.discard_btn = ElideButton(tr("Discard"))
         self.discard_btn.clicked.connect(self._discard)
-        self.save_btn = QPushButton(tr("Save"))
+        self.save_btn = ElideButton(tr("Save"))
         self.save_btn.setProperty("primary", True)
         self.save_btn.clicked.connect(self._save_clicked)
-        self.captures_btn = QPushButton(tr("Captures…"))
+        self.captures_btn = ElideButton(tr("Captures…"))
         self.captures_btn.setToolTip(self.CAPTURES_TIP)
         self.captures_btn.clicked.connect(self._open_captures)
-        self.cabs_btn = QPushButton(tr("Cab IRs…"))
+        self.cabs_btn = ElideButton(tr("Cab IRs…"))
         self.cabs_btn.setToolTip(tr("Load your own cabinet impulse responses (.wav files) onto the pedal"))
         self.cabs_btn.clicked.connect(self._open_cabs)
         foot.addWidget(self.captures_btn)
         foot.addWidget(self.cabs_btn)
-        self.output_btn = QPushButton(tr("Output…"))
+        self.output_btn = ElideButton(tr("Output…"))
         self.output_btn.clicked.connect(self._open_output)
         foot.addWidget(self.output_btn)
         foot.addSpacing(6)
@@ -670,7 +663,7 @@ class EditorPage(QWidget):
         foot.addStretch(1)
         foot.addWidget(self.state_label)
         foot.addSpacing(6)
-        self.save_as_btn = QPushButton(tr("Save as…"))
+        self.save_as_btn = ElideButton(tr("Save as…"))
         self.save_as_btn.setToolTip(tr("Store a copy under another name in another slot. This preset stays as it is, with its unsaved changes"))
         self.save_as_btn.clicked.connect(self._save_as)
         foot.addWidget(self.discard_btn)
@@ -1971,11 +1964,6 @@ class EditorPage(QWidget):
         known = block is not None and block.footswitch < len(FOOTSWITCH_NAMES)
         self.fs_btn.setText(tr("Footswitch: {name} ▾", name=FOOTSWITCH_NAMES[block.footswitch]) if known else tr("Footswitch ▾"))
         self.fs_btn.setEnabled(known and self.protocol >= self.FOOTSWITCH_PROTOCOL)
-        self.midi_btn.setText(tr("MIDI: {n} ▾", n=block.midi_switch) if block and block.midi_switch else tr("MIDI ▾"))
-        has_midi = self.protocol >= MIDI_SWITCH_PROTOCOL
-        self.midi_btn.setEnabled(block is not None and has_midi)
-        self.midi_btn.setToolTip(tr("Choose the button of a MIDI foot controller that switches this effect on and off") if has_midi
-                                 else tr("Needs newer pedal firmware (Firmware → Update pedal)"))
         self.effect_combo.blockSignals(True)
         self.effect_combo.clear()
         if block is None:
@@ -3078,13 +3066,6 @@ class EditorPage(QWidget):
         menu.addSeparator()
         menu.addAction(tr("The controller sends 0 for on and 127 for off")).setEnabled(False)
 
-    def _midi_button(self):
-        if not self.patch or not self.patch.blocks:
-            return
-        menu = QMenu(self)
-        self._fill_midi_menu(menu, self.patch.blocks[self.selected])
-        menu.exec(self.midi_btn.mapToGlobal(self.midi_btn.rect().bottomLeft()))
-
     def _set_midi_switch(self, block, number):
         if number != block.midi_switch:
             self._finish_edits()
@@ -3152,12 +3133,17 @@ class EditorPage(QWidget):
         menu.addAction(tr("The expression pedal moves now:")).setEnabled(False)
         group = QActionGroup(menu)
         for on, text in ((False, tr("Volume") if self.patch.pedal_moves_volume else tr("Nothing now")),
-                         (True, names or tr("A knob: choose one with the button “Expression pedal” below"))):
+                         (True, names or tr("A knob: right click one below to choose it"))):
             act = group.addAction(menu.addAction(text))
             act.setCheckable(True)
             act.setChecked(on == self.patch.pedal_on_knobs)
             act.setEnabled(not on or bool(names))
             act.triggered.connect(lambda _checked=False, on=on: self._pedal_moves(on))
+        menu.addSeparator()
+        links = self.patch.links
+        menu.addAction(tr("Remove the expression link") if len(links) < 2 else
+                       trn(len(links), "Remove the {n} expression link of this preset", "Remove all {n} expression links of this preset"),
+                       self._clear_links).setEnabled(bool(links))
         menu.addSeparator()
         self._pedal_volume_action(menu)
         menu.exec(self.pedal_btn.mapToGlobal(self.pedal_btn.rect().bottomLeft()))
@@ -3167,26 +3153,6 @@ class EditorPage(QWidget):
         if self._need_chain() and self.patch.links and knobs != self.patch.pedal_on_knobs:
             self._finish_edits()
             self._setPedalOnKnobs.emit(self.position, knobs)
-
-    def _exp_menu(self):
-        block = self.patch.blocks[self.selected] if self.patch and self.patch.blocks else None
-        if block is None or block.effect is None or not self._need_chain():
-            return
-        links = self.patch.links
-        menu = QMenu(self)
-        menu.addAction(tr("Pedal moves this knob:")).setEnabled(False)
-        for p in (p for p in block.effect.params if p.linkable):
-            act = menu.addAction(p.name)
-            act.setCheckable(True)
-            act.setChecked(self.patch.link_number(block.id, p.index) is not None)
-            act.triggered.connect(lambda checked, b=block, p=p: self._expression_toggled(b, p, checked))
-        menu.addSeparator()
-        menu.addAction(tr("Remove the expression link") if len(links) < 2 else
-                       trn(len(links), "Remove the {n} expression link of this preset", "Remove all {n} expression links of this preset"),
-                       self._clear_links).setEnabled(bool(links))
-        menu.addSeparator()
-        self._pedal_volume_action(menu)
-        menu.exec(self.exp_btn.mapToGlobal(self.exp_btn.rect().bottomLeft()))
 
     def _pedal_volume_action(self, menu):
         """For swells and for a pedal that only turns a knob: without this the volume falls when the heel goes down."""

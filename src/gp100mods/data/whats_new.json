@@ -222,7 +222,7 @@
     "en": "Long texts on the pedal's screen are no longer cut off when there is room beside the knob"
    },
    {
-    "en": "MIDI foot controllers: put an effect on one of 15 MIDI switches (CC 102 to 116) in the Editor, for each preset. One button then switches it wherever it stands in the chain"
+    "en": "MIDI foot controllers: put an effect on one of 15 MIDI switches (CC 102 to 116), for each preset: right click on it in the Editor. One button then switches it wherever it stands in the chain"
    },
    {
     "en": "A footswitch can move a knob to a second value and back, for example more gain for a solo: right-click a knob in the Editor, or Signal Chain > EDIT > Knob on -/+ on the pedal. Up to four knobs in a preset"
