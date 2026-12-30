@@ -4,14 +4,16 @@ from __future__ import annotations
 import unicodedata
 from pathlib import Path
 
-from PySide6.QtCore import QBuffer, QEvent, QIODevice, QRegularExpression, QSettings, QSize, Qt
-from PySide6.QtGui import QMovie, QRegularExpressionValidator
-from PySide6.QtWidgets import (QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
-                               QPushButton, QRadioButton, QSizePolicy, QSlider, QStyle, QStyleOptionButton, QStyleOptionComboBox, QStylePainter, QToolTip, QVBoxLayout,
+from PySide6.QtCore import QBuffer, QEvent, QIODevice, QRectF, QRegularExpression, QSettings, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetrics, QMovie, QPainter, QRegularExpressionValidator
+from PySide6.QtWidgets import (QMenu, QWidgetAction, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
+                               QPushButton, QRadioButton, QSizePolicy, QSlider, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionComboBox, QStylePainter, QToolTip, QVBoxLayout,
                                QWidget)
 
 from gp100mods.bootanim import format as F
 from gp100mods.i18n import tr, trn
+
+from .theme import C
 
 
 def label(text="", role=None, muted=False, wrap=True) -> QLabel:
@@ -87,12 +89,20 @@ class Card(QFrame):
         outer.setSpacing(10)
         self.title = None
         if title:
-            self.title = QLabel(title.upper())
+            self.title = QLabel(title)
             self.title.setObjectName("cardTitle")
             outer.addWidget(self.title)
         self.body = QVBoxLayout()
         self.body.setSpacing(10)
         outer.addLayout(self.body)
+
+    def make_part(self):
+        """The content in a widget of its own (`part`), which can be greyed while the title stays readable."""
+        outer, self.part = self.layout(), QWidget()
+        outer.removeItem(self.body)
+        self.body.setContentsMargins(0, 0, 0, 0)
+        self.part.setLayout(self.body)
+        outer.addWidget(self.part)
 
     def make_foldable(self, key: str, open_: bool = True):
         """A click on the title hides or shows the content (`part`). Remembered in the app's settings under `key`; `open_` = until then."""
@@ -137,13 +147,92 @@ def option(button, about: str) -> QVBoxLayout:
     return column
 
 
+class Menu(QMenu):
+    """A menu with round corners, and with headings that look like one and not like an entry that is switched off."""
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+
+    def addMenu(self, what):
+        if isinstance(what, str):
+            menu = Menu(what, self)
+            super().addMenu(menu)
+            return menu
+        return super().addMenu(what)
+
+    def heading(self, text: str):
+        words = QLabel(text)
+        words.setProperty("role", "menuHead")
+        act = QWidgetAction(self)
+        act.setDefaultWidget(words)
+        act.setText(text)
+        act.setEnabled(False)
+        self.addAction(act)
+        return act
+
+
+class Floating(QFrame):
+    """A panel that floats over the window and closes with a click elsewhere. It paints itself: a window without a frame gets nothing from the style sheet."""
+
+    def __init__(self, parent):
+        super().__init__(parent, Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        self.setAttribute(Qt.WA_TranslucentBackground)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QColor(C["edge_hover"]))
+        p.setBrush(QColor(C["raised"]))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 14, 14)
+
+
+class _Lines(QStyledItemDelegate):
+    """The lines of a box to choose from: the usual letters, whatever size the box has."""
+    LINE, RULE = 32, 9
+
+    @staticmethod
+    def _rule(index) -> bool:
+        return index.data(Qt.AccessibleDescriptionRole) == "separator"
+
+    def initStyleOption(self, option, index):
+        super().initStyleOption(option, index)
+        font = QFont(option.font)
+        font.setPixelSize(13)
+        font.setWeight(QFont.Medium)
+        option.font, option.fontMetrics = font, QFontMetrics(font)
+
+    def sizeHint(self, option, index):
+        size = super().sizeHint(option, index)
+        return QSize(size.width() + 12, self.RULE if self._rule(index) else self.LINE)
+
+    def paint(self, p, option, index):
+        if self._rule(index):
+            p.fillRect(option.rect.adjusted(8, 4, -8, -4), QColor(C["border"]))
+        else:
+            super().paint(p, option, index)
+
+
 class _NoWheel:
     def wheelEvent(self, e):
         e.ignore()                        # scrolling the page must not change a value on the way past
 
 
 class NoWheelComboBox(_NoWheel, QComboBox):
-    pass
+    """Its list opens below it with at most ROWS lines, in the usual letters however large the box itself is, and at least as wide as its longest line."""
+    ROWS = 10
+
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.setMaxVisibleItems(self.ROWS)
+        self.setItemDelegate(_Lines(self))
+
+    def showPopup(self):
+        view = self.view()
+        view.setTextElideMode(Qt.ElideNone)
+        view.setMinimumWidth(max(self.width(), view.sizeHintForColumn(0) + 28))
+        super().showPopup()
 
 
 class ElideComboBox(NoWheelComboBox):
@@ -241,11 +330,12 @@ def app_settings() -> QSettings:
 
 
 class PreviewScreen(QLabel):
-    """The animation at 2x inside a dark bezel, like the pedal's display."""
+    """The animation inside a dark bezel, like the pedal's display."""
 
-    def __init__(self):
+    def __init__(self, scale=2.0, bezel=14):
         super().__init__()
-        self.setFixedSize(F.WIDTH * 2 + 28, F.HEIGHT * 2 + 28)
+        self.size_ = QSize(round(F.WIDTH * scale), round(F.HEIGHT * scale))
+        self.setFixedSize(self.size_ + QSize(2 * bezel, 2 * bezel))
         self.setAlignment(Qt.AlignCenter)
         self.setStyleSheet("background:#050607; border:2px solid #2f3440; border-radius:14px; color:#5b6272;")
         self.movie = None
@@ -268,6 +358,6 @@ class PreviewScreen(QLabel):
         data.setData(gif_bytes)
         data.open(QIODevice.ReadOnly)
         self.movie.setDevice(data)
-        self.movie.setScaledSize(QSize(F.WIDTH * 2, F.HEIGHT * 2))
+        self.movie.setScaledSize(self.size_)
         self.setMovie(self.movie)
         self.movie.start()

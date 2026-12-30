@@ -14,7 +14,7 @@ from gp100mods.music.audio import RATE
 
 from .output_problem import OutputProblem
 from .through import NoSound, Through
-from .widgets import label
+from .widgets import NoWheelComboBox, label
 
 CHOOSE, MEASURING, RESULT, SAVING, DONE = range(5)
 CLOSE_DB = .7                                                 # a step of the Level is as much as this at 13 and less above
@@ -42,7 +42,7 @@ class LevelDialog(QDialog):
                                "as it is are used.")))
         grid = QGridLayout()
         grid.setHorizontalSpacing(12)
-        self.source, self.like = QComboBox(), QComboBox()
+        self.source, self.like = NoWheelComboBox(), NoWheelComboBox()
         if own_riff is not None:
             self.source.addItem(tr("My riff ({n} s)", n=round(len(own_riff) / RATE)), True)
         self.source.addItem(tr("Built-in riff"), False)

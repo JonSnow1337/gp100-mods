@@ -319,7 +319,7 @@ def test_a_lost_pedal_is_explained_and_found_again(page, qapp):                 
 
 def test_the_reason_is_in_the_middle_and_leads_to_the_update_page(qapp, monkeypatch):               # noqa: F811
     monkeypatch.setattr(editor_page, "SLOW_RETRY_MS", 200)
-    pedal, state, went = Pedal(), ["The pedal runs Valeton's firmware. Live editing needs OpenGP100: install it on Firmware → Update pedal."], []
+    pedal, state, went = Pedal(), ["The pedal runs Valeton's firmware. Live editing needs OpenGP100: install it on Pedal → Firmware."], []
 
     def connector():
         if state:

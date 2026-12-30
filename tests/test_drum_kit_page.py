@@ -137,6 +137,23 @@ def test_delete_goes_back_to_the_kit_it_came_from(page, monkeypatch):
     assert page.kits.id == "rusty" and not page.kits.own and page.delete.isHidden()
 
 
+def test_the_fader_table_shows_one_sound_at_a_time_and_the_rhythms_open_from_the_bar(page):
+    page.rows[SNARE].pick.click()
+    assert page.details.currentWidget() is page.rows[SNARE].detail and len(page.studio.played) == 1
+    page.rows[SNARE].mute.click()
+    assert not page.rows[SNARE].level.isEnabled() and page.rows[SNARE].percent.text() == "off"
+    was = page.rhythms.part.isHidden()
+    page.show_rhythms()
+    assert not page.rhythms.part.isHidden() and page.transport().isAncestorOf(page.play)
+    if was:
+        page.rhythms.fold.click()
+
+
+def test_the_chosen_kit_names_who_made_it(page):
+    card(page, "drs").click()
+    assert "CC BY" in page.credit.text()
+
+
 def test_one_volume_for_the_rhythm_and_a_single_sound(page):
     page.volume.setValue(100)
     page.play.click()

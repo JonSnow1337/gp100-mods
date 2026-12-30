@@ -14,7 +14,7 @@ import time
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPainterPath, QPainterPathStroker, QPen
 from PySide6.QtWidgets import (QApplication, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QGraphicsItem, QGraphicsObject, QGraphicsPathItem,
-                               QGraphicsScene, QGraphicsView, QLineEdit, QMenu)
+                               QGraphicsScene, QGraphicsView, QLineEdit)
 
 from gp100mods.fxbuilder.compile import reachable, shown
 from gp100mods.fxbuilder.graph import IN, OUT, TITLE, Graph, GraphError
@@ -22,6 +22,7 @@ from gp100mods.i18n import tr
 
 from . import fx_texts, theme, tips
 from .fx_curve import has_curve, paint_curve, points_of
+from .widgets import Menu
 
 C = theme.C
 NODE_W, HEADER, ROW, PARAM_ROW = 190.0, 28.0, 22.0, 22.0
@@ -760,7 +761,7 @@ class GraphScene(QGraphicsScene):
         ch = choices(prm)
         v = self.value_of(nid, prm)
         if part == "bar" and ch is not None:
-            menu = QMenu()
+            menu = Menu()
             for val, name in ch:
                 act = menu.addAction(tr(name))
                 act.setCheckable(True)
@@ -817,7 +818,7 @@ class GraphScene(QGraphicsScene):
         self.knobs_changed.emit()
 
     def node_menu(self, nid, screen_pos):
-        menu = QMenu()
+        menu = Menu()
         remove = menu.addAction(tr("Remove this block"))
         if menu.exec(QPoint(int(screen_pos.x()), int(screen_pos.y()))) is remove and nid in self.nodes:
             self.graph.remove_node(nid)
@@ -836,7 +837,7 @@ class GraphScene(QGraphicsScene):
 
     def row_menu(self, nid, prm, screen_pos):
         m = self.map_of(nid, prm)
-        menu = QMenu()
+        menu = Menu()
         acts = {}
         can = [(i, c) for i, c in enumerate(self.graph.controls) if reachable(prm, bool(c.get("options")))]
         if can or not prm.get("fixed"):

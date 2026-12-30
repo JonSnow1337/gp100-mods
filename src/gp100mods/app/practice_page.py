@@ -5,7 +5,7 @@ import random
 import time
 
 from PySide6.QtCore import QObject, QTimer, Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QFrame, QGridLayout, QHBoxLayout, QPushButton, QSpinBox, QStackedWidget, QVBoxLayout,
+from PySide6.QtWidgets import (QGridLayout, QHBoxLayout, QMenu, QPushButton, QSpinBox, QStackedWidget, QVBoxLayout,
                                QWidget)
 
 from gp100mods.i18n import tr
@@ -14,53 +14,58 @@ from gp100mods.music.theory import SCALES, SHARPS
 
 from .bend_page import BendPage
 from .jam_page import JamPage
-from .learn_widgets import InstrumentBox, ResultCard, RootBox, Segments, TabStrip, button, heading, percent, scrolled
+from .learn_widgets import Popup, ResultCard, RootBox, TabStrip, button, percent, scrolled, tempo_controls
+from .look import Toggle
 from .neck import Mark, Neck, scale_marks
+from .pieces import ClickRow, Panel, RoundPlay, quiet, round_button, section, soft, transport
 from .session import Session, exercise_plan
 from .studio import report_entry
 from .theme import C, changed
-from .widgets import Card, NoWheelSlider, app_settings, label
+from .widgets import Menu, app_settings, label
 
 ANY_LEVEL, FAVOURITES = 0, -1
 QUESTIONS = 12
+ROWS, SUGGESTED = 5, 6                        # exercises shown of a topic at first; "Something else" goes round these
 JAM = "jam"                                  # opens the page without exercises: playing freely over chords
 
 
-class Tile(QFrame):
-    clicked = Signal(str)
+class LevelButton(QPushButton):
+    """The level whose exercises are shown, with a menu to choose another one."""
+    changed = Signal(object)
 
-    def __init__(self, id_: str, title: str, about: str, star=""):
+    def __init__(self, current: int):
         super().__init__()
-        self.id = id_
-        self.setObjectName("card")
+        self.choices = {**{k: tr(t) for k, t in LEVELS.items()}, ANY_LEVEL: tr("All levels")}
+        self.setProperty("quiet", True)
         self.setCursor(Qt.PointingHandCursor)
         self.setFocusPolicy(Qt.TabFocus)
-        self.setAccessibleName(title)
-        v = QVBoxLayout(self)
-        v.setContentsMargins(14, 11, 14, 11)
-        v.setSpacing(3)
-        v.addWidget(label(star + title, role="strong"))
-        v.addWidget(label(about, role="small", wrap=False))
-        v.addStretch(1)
+        self.setStyleSheet("font-size: 17px; font-weight: 600; text-align: left;")
+        self.setAccessibleName(tr("Level"))
+        self.clicked.connect(self._open)
+        self.set_value(current)
 
-    def mouseReleaseEvent(self, e):
-        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
-            self.clicked.emit(self.id)
+    def value(self) -> int:
+        return self.level
 
-    def keyPressEvent(self, e):
-        if e.key() in (Qt.Key_Return, Qt.Key_Enter, Qt.Key_Space):
-            self.clicked.emit(self.id)
-        else:
-            super().keyPressEvent(e)
+    def set_value(self, level: int):
+        self.level = level if level in self.choices else BEGINNER
+        self.setText(self.choices[self.level] + "  ▾")
 
+    def fill(self, menu: QMenu):
+        for level, name in self.choices.items():
+            act = menu.addAction(name, lambda level=level: (self.set_value(level), self.changed.emit(level)))
+            act.setCheckable(True)
+            act.setChecked(level == self.level)
 
-class ExerciseTile(Tile):
-    def __init__(self, exercise, best, favourite: bool):
-        done = tr("best {result}", result=percent(best)) if best is not None else tr("new")
-        super().__init__(exercise.id, tr(exercise.title), f"{tr(LEVELS[exercise.level])}  ·  {done}", "★ " if favourite else "")
+    def _open(self):
+        menu = Menu(self)
+        self.fill(menu)
+        menu.exec(self.mapToGlobal(self.rect().bottomLeft()))
 
 
 class PracticePage(QWidget):
+    partChanged = Signal()
+
     def __init__(self, studio):
         super().__init__()
         self.studio = studio
@@ -81,6 +86,15 @@ class PracticePage(QWidget):
         self.jam.back.connect(self._back)
         self.stack.addWidget(self.jam)
         studio.practise.connect(self.open)
+        self.stack.currentChanged.connect(lambda _: self.partChanged.emit())
+
+    def alone(self) -> bool:
+        """One exercise is open, and there is nothing to choose above it."""
+        return self.stack.currentWidget() is not self.library
+
+    def transport(self) -> QWidget | None:
+        """What plays, for the bar below the page."""
+        return self.stack.currentWidget().bar if self.alone() else None
 
     def open(self, id_: str, root: str = ""):
         if id_ == JAM:
@@ -107,63 +121,142 @@ class Library(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(14)
-        v.addLayout(heading(tr("Practice"), InstrumentBox(studio)))
-        self.jam = Tile(JAM, tr("Play over chords"), tr("Improvise over a chord loop. Nothing is marked."))
-        self.jam.setProperty("choice", "main")                       # it stands out: no level, no topic, always there
-        self.jam.clicked.connect(self.chosen)
-        v.addWidget(self.jam)
-        self.level = Segments([(ANY_LEVEL, tr("All levels"))] + [(k, tr(t)) for k, t in LEVELS.items()] + [(FAVOURITES, tr("★ Favourites"))],
-                              app_settings().value("practice/level", BEGINNER, int))
+        inner = QWidget()
+        inside = QVBoxLayout(inner)
+        inside.setContentsMargins(0, 0, 0, 0)
+        inside.setSpacing(14)
+        hero = Panel(hero=True, margins=(26, 20, 26, 20), spacing=4)
+        self.next_title, self.next_about = label("", role="huge"), label("", muted=True)
+        hero.body.addWidget(label(tr("Next for you"), muted=True))
+        hero.body.addWidget(self.next_title)
+        hero.body.addWidget(self.next_about)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.start = button(tr("Start"), lambda: self.chosen.emit(self.next.id), primary=True)
+        self.other = quiet(tr("Something else"), self._something_else)
+        row.addWidget(self.start)
+        row.addWidget(self.other)
+        row.addStretch(1)
+        hero.body.addSpacing(8)
+        hero.body.addLayout(row)
+        inside.addWidget(hero)
+        level = app_settings().value("practice/level", BEGINNER, int)
+        row = QHBoxLayout()
+        self.level = LevelButton(app_settings().value("practice/level_before", BEGINNER, int) if level == FAVOURITES else level)
         self.level.changed.connect(self._level_chosen)
-        v.addWidget(self.level, 0, Qt.AlignLeft)
-        self.inside = QWidget()
-        self.list = QVBoxLayout(self.inside)
-        self.list.setContentsMargins(0, 0, 0, 0)
-        self.list.setSpacing(8)
-        v.addWidget(scrolled(self.inside), 1)
+        row.addWidget(self.level)
+        row.addStretch(1)
+        self.favourites = QPushButton(tr("★ Favourites"))
+        self.favourites.setProperty("chip", True)
+        self.favourites.setCheckable(True)
+        self.favourites.setChecked(level == FAVOURITES)
+        self.favourites.setFocusPolicy(Qt.TabFocus)
+        self.favourites.clicked.connect(lambda on: self._level_chosen(FAVOURITES if on else self.level.value()))
+        row.addWidget(self.favourites)
+        inside.addLayout(row)
+        self.inside, self.panels, self.open_topics, self.columns = QWidget(), [], set(), 3
+        self.grid = QGridLayout(self.inside)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setSpacing(14)
+        inside.addWidget(self.inside)
+        self.nothing = label(tr("Open an exercise and click the star to find it here."), muted=True)
+        inside.addWidget(self.nothing)
+        inside.addStretch(1)
+        self.jam = JamPanel()                                         # no level, no topic, always there
+        self.jam.clicked.connect(self.chosen)
+        v.addWidget(scrolled(inner), 1)
+        self.skipped = 0
         self.refresh()
 
     def _level_chosen(self, level):
-        app_settings().setValue("practice/level", level)
+        s = app_settings()
+        s.setValue("practice/level", level)
+        s.setValue("practice/level_before", self.level.value())
+        if level != FAVOURITES:
+            self.favourites.setChecked(False)
+        self.skipped = 0
         self.refresh()
 
+    def _something_else(self):
+        self.skipped += 1
+        self._show_next()
+
+    def _show_next(self):
+        found = suggest(self.studio.history, self.level.value() or 3, SUGGESTED) or [EXERCISES[0]]
+        self.next = found[self.skipped % len(found)]
+        self.next_title.setText(tr(self.next.title))
+        self.next_about.setText(tr(self.next.about))
+        self.other.setVisible(len(found) > 1)
+
     def refresh(self):
-        while self.list.count():
-            w = self.list.takeAt(0).widget()
-            if w:
-                w.hide()
-                w.deleteLater()
-        level, liked = self.level.value(), favourites()
+        liked, only_liked, level = favourites(), self.favourites.isChecked(), self.level.value()
         self.best = {}
         for h in self.studio.history:
             if h.get("overall") is not None:
                 self.best[h["id"]] = max(self.best.get(h["id"], 0), h["overall"])
-        if level != FAVOURITES:
-            self._group(tr("Next for you"), suggest(self.studio.history, level or 3, 3), liked)
-            self._group(tr("Bends and vibrato"), [e for e in EXERCISES if e.bends], liked)      # for every level: it was not found below
+        self._show_next()
+        for w in self.panels:
+            self.grid.removeWidget(w)
+            w.hide()
+            w.deleteLater()
+        self.panels = []
         for topic in TOPICS:
-            self._group(tr(topic), [e for e in EXERCISES if e.topic == topic and (level == FAVOURITES or e.listed and not e.bends) and (level == ANY_LEVEL or e.level == level or level == FAVOURITES and e.id in liked)], liked)
-        if level == FAVOURITES and not liked:
-            self.list.addWidget(label(tr("Open an exercise and click the star to find it here."), muted=True))
-        self.list.addStretch(1)
+            members = [e for e in EXERCISES if e.topic == topic and (e.id in liked if only_liked else
+                                                                     e.bends or e.listed and (level == ANY_LEVEL or e.level == level))]     # bends are for every level
+            if members:
+                self.panels.append(self._topic(topic, members, liked))
+        self.nothing.setVisible(only_liked and not self.panels)
+        self._place()
 
-    def _group(self, title, exercises, liked):
-        if not exercises:
-            return
-        self.list.addWidget(label(title.upper(), role="caps"))
-        box = QWidget()
-        grid = QGridLayout(box)
-        grid.setContentsMargins(0, 0, 0, 18)
-        grid.setSpacing(10)
+    def _topic(self, topic, members, liked) -> Panel:
+        panel = Panel(margins=(14, 14, 14, 10), spacing=0)
+        title = section(tr(topic))
+        title.setIndent(8)
+        panel.body.addWidget(title)
+        panel.body.addSpacing(6)
+        shown = members if topic in self.open_topics or len(members) <= ROWS + 1 else members[:ROWS]
+        for e in shown:
+            row = ClickRow(tr(e.title))
+            row.setMinimumHeight(32)
+            row.exercise = e.id
+            row.clicked.connect(lambda id_=e.id: self.chosen.emit(id_))
+            row.row.addWidget(label(("★ " if e.id in liked else "") + tr(e.title)), 1)
+            if e.id in self.best:
+                row.row.addWidget(label(percent(self.best[e.id]), role="small", wrap=False))
+            row.row.addWidget(label("›", role="small", wrap=False))
+            panel.body.addWidget(row)
+        if len(shown) < len(members):
+            panel.body.addWidget(quiet(tr("Show all {n}", n=len(members)), lambda: (self.open_topics.add(topic), self.refresh())), 0, Qt.AlignLeft)
+        panel.body.addStretch(1)
+        return panel
+
+    def _place(self):
         for i in range(3):
-            grid.setColumnStretch(i, 1)
-        for i, e in enumerate(exercises):
-            tile = ExerciseTile(e, self.best.get(e.id), e.id in liked)
-            tile.clicked.connect(self.chosen)
-            grid.addWidget(tile, i // 3, i % 3)
-        for i in range(len(exercises), 3):                     # keeps the columns of all groups equally wide
-            grid.addWidget(QWidget(), 0, i)
-        self.list.addWidget(box)
+            self.grid.setColumnStretch(i, i < self.columns)
+        self.grid.removeWidget(self.jam)
+        for i, w in enumerate([*self.panels, self.jam]):
+            self.grid.addWidget(w, i // self.columns, i % self.columns)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        columns = 3 if self.width() >= 820 else 2
+        if columns != self.columns:
+            self.columns = columns
+            self._place()
+
+
+class JamPanel(Panel):
+    """Playing freely over chords: not an exercise, so it stands among the topics as one."""
+    clicked = Signal(str)
+
+    def __init__(self):
+        super().__init__(margins=(22, 14, 22, 16), spacing=4)
+        self.body.addWidget(section(tr("Play over chords")))
+        self.body.addWidget(label(tr("Improvise over a chord loop. Nothing is marked."), role="small"))
+        self.body.addStretch(1)
+        self.body.addSpacing(8)
+        self.open = soft(tr("Open"), lambda: self.clicked.emit(JAM))
+        self.body.addWidget(self.open, 0, Qt.AlignLeft)
 
 
 def favourites() -> list:
@@ -182,94 +275,79 @@ class ExercisePlayer(QWidget):
         v.setSpacing(14)
         top = QHBoxLayout()
         top.setSpacing(10)
-        top.addWidget(button("‹ " + tr("All exercises"), self._leave, link=True))
-        top.addStretch(1)
-        top.addWidget(InstrumentBox(studio))
-        v.addLayout(top)
-        card = Card()
-        row = QHBoxLayout()
-        self.title = label("", role="h1")
-        row.addWidget(self.title, 1)
+        top.addWidget(round_button("‹", tr("All exercises"), self._leave))
+        self.title = label("", role="h1", wrap=False)
+        top.addWidget(self.title)
         self.star = QPushButton("☆")
         self.star.setCheckable(True)
-        self.star.setProperty("chip", True)
+        self.star.setProperty("quiet", True)
         self.star.setAccessibleName(tr("Favourite"))
         self.star.setToolTip(tr("Favourite"))
         self.star.clicked.connect(self._star)
-        row.addWidget(self.star)
-        card.body.addLayout(row)
+        top.addWidget(self.star)
+        top.addStretch(1)
+        self.hear_btn = soft(tr("Hear it"), self._hear)
+        self.skip_btn = soft(tr("Show the answer"), lambda: self.quiz and self.quiz.skip())
+        self.options_btn = soft(tr("Options"))
+        for b in (self.skip_btn, self.hear_btn, self.options_btn):
+            top.addWidget(b)
+        v.addLayout(top)
         self.about = label("", muted=True)
-        card.body.addWidget(self.about)
+        v.addWidget(self.about)
 
-        self.options = QWidget()
-        row = QHBoxLayout(self.options)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(10)
-        row.addWidget(label(tr("Root"), muted=True, wrap=False))
-        self.root = RootBox()
-        self.root.chosen.connect(lambda _: self._build())
-        row.addWidget(self.root)
-        row.addWidget(label(tr("Tempo"), muted=True, wrap=False))
-        self.tempo = NoWheelSlider(Qt.Horizontal)
-        self.tempo.setRange(40, 240)
-        self.tempo.setAccessibleName(tr("Tempo"))
-        self.bpm = QSpinBox()
-        self.bpm.setRange(40, 240)
-        self.bpm.setSuffix(" BPM")
-        self.bpm.setAccessibleName(tr("Tempo"))
-        self.tempo.valueChanged.connect(self.bpm.setValue)
-        self.bpm.valueChanged.connect(self.tempo.setValue)
-        self.bpm.valueChanged.connect(lambda _: self._show_steps())
-        row.addWidget(self.tempo, 1)
-        row.addWidget(self.bpm)
-        row.addWidget(label(tr("Repeats"), muted=True, wrap=False))
-        self.repeats = QSpinBox()
+        self.checks = Popup(self.options_btn)
+        self.repeats, self.faster = QSpinBox(), QSpinBox()
         self.repeats.setRange(1, 20)
-        self.repeats.setAccessibleName(tr("Repeats"))
-        row.addWidget(self.repeats)
-        self.faster = QSpinBox()
         self.faster.setRange(0, 20)
         self.faster.setPrefix("+")
         self.faster.setSuffix(" BPM")
-        self.faster.setAccessibleName(tr("Faster after every repeat"))
-        self.faster.setToolTip(tr("Faster after every repeat"))
-        row.addWidget(self.faster)
-        for box in (self.bpm, self.repeats, self.faster):
+        for box, name in ((self.repeats, tr("Repeats")), (self.faster, tr("Faster after every repeat"))):
+            box.setAccessibleName(name)
             box.setAlignment(Qt.AlignCenter)
             box.setFixedWidth(100)
-        card.body.addWidget(self.options)
-        self.checks = QWidget()
-        row = QHBoxLayout(self.checks)
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(18)
+            self.checks.add_row(name, box)
         s = app_settings()
-        self.count_in, self.click, self.guide = (QCheckBox(t) for t in (tr("Count-in"), tr("Metronome"), tr("Play the notes along")))
-        for box, key, default in ((self.count_in, "count_in", True), (self.click, "metronome", True), (self.guide, "guide", False)):
+        self.count_in, self.click, self.guide = Toggle(), Toggle(), Toggle()
+        for box, name, key, default in ((self.count_in, tr("Count-in"), "count_in", True), (self.click, tr("Metronome"), "metronome", True),
+                                        (self.guide, tr("Play the notes along"), "guide", False)):
+            box.setAccessibleName(name)
             box.setChecked(s.value(f"practice/{key}", default, bool))
             box.toggled.connect(lambda on, k=key: app_settings().setValue(f"practice/{k}", on))
-            row.addWidget(box)
-        row.addStretch(1)
-        card.body.addWidget(self.checks)
+            self.checks.add_row(name, box)
+        self.count_in.toggled.connect(lambda _: self._name_start())
+
+        self.options = QWidget()                              # the key and the tempo, in the bar below
+        row = QHBoxLayout(self.options)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(10)
+        row.addWidget(label(tr("Root"), role="small", wrap=False))
+        self.root = RootBox()
+        self.root.chosen.connect(lambda _: self._build())
+        row.addWidget(self.root)
+        row.addSpacing(6)
+        row.addWidget(label(tr("Tempo"), role="small", wrap=False))
+        self.tempo, self.bpm = tempo_controls(40, 240)
+        self.bpm.valueChanged.connect(lambda _: self._show_steps())
+        row.addWidget(self.tempo, 1)
+        row.addWidget(self.bpm)
+        self.start_btn = RoundPlay(tr("Start"), self.toggle)
+        self.start_word, self.start_note = label("", role="strong", wrap=False), label("", role="small", wrap=False)
+        self.bar = transport(self.start_btn, self.start_word, self.start_note, 4, (self.options, 1))
+        self.bar.setParent(self)
+        self.bar.hide()
+
+        card = Panel(margins=(18, 18, 18, 12))
         self.neck = Neck(studio.instrument)
         card.body.addWidget(self.neck)
-        self.strip = TabStrip()
-        card.body.addWidget(self.strip)
         self.ask = label("", role="ask")
         self.ask.setAlignment(Qt.AlignCenter)
         card.body.addWidget(self.ask)
-        self.note = label("", muted=True)
-        card.body.addWidget(self.note)
-        row = QHBoxLayout()
-        row.setSpacing(8)
-        self.start_btn = button(tr("Start"), self.toggle, primary=True)
-        row.addWidget(self.start_btn)
-        self.hear_btn = button(tr("Hear it"), self._hear)
-        row.addWidget(self.hear_btn)
-        self.skip_btn = button(tr("Show the answer"), lambda: self.quiz and self.quiz.skip())
-        row.addWidget(self.skip_btn)
-        row.addStretch(1)
-        card.body.addLayout(row)
         v.addWidget(card)
+        self.strip, self.strip_panel = TabStrip(), Panel(margins=(18, 16, 18, 12))
+        self.strip_panel.body.addWidget(self.strip)
+        v.addWidget(self.strip_panel)
+        self.note = label("", muted=True)
+        v.addWidget(self.note)
         self.result = ResultCard()
         self.slower = button(tr("Again, slower"), lambda: self._again(-10))
         self.again = button(tr("Again"), lambda: self._again(0))
@@ -308,8 +386,9 @@ class ExercisePlayer(QWidget):
         self.faster.setValue(0)
         self.star.setChecked(exercise.id in favourites())
         self.star.setText("★" if self.star.isChecked() else "☆")
-        for w in (self.options, self.checks, self.strip, self.hear_btn):
+        for w in (self.options, self.options_btn, self.strip_panel, self.hear_btn):
             w.setVisible(not exercise.quiz)
+        self._name_start()
         self.ask.setVisible(exercise.quiz)
         self.skip_btn.hide()
         self.result.hide()
@@ -400,10 +479,16 @@ class ExercisePlayer(QWidget):
         self.session.start(plan)
         self._show_running()
 
+    def _name_start(self):
+        self.start_word.setText(self.start_btn.text())
+        self.start_note.setText(tr("one bar count-in") if self.count_in.isChecked() and self.exercise and not self.exercise.quiz else "")
+        self.start_note.setVisible(bool(self.start_note.text()))
+
     def _show_running(self):
         running = self.session.running or self.quiz is not None
         self.start_btn.setText(tr("Stop") if running else tr("Start"))
-        for w in (self.options, self.checks, self.hear_btn):
+        self._name_start()
+        for w in (self.options, self.options_btn, self.hear_btn):
             w.setEnabled(not running)
         self.skip_btn.setVisible(self.quiz is not None)
         if self.session.running:

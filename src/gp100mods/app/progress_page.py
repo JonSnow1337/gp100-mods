@@ -7,15 +7,17 @@ from datetime import date, timedelta
 
 from PySide6.QtCore import QDate, QLocale, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QToolTip, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QToolTip, QVBoxLayout, QWidget
 
-from gp100mods.i18n import language, tr
+from gp100mods.i18n import language, tr, trn
 
-from .learn_widgets import MISTAKES, bars_text, button, heading, percent, scrolled
+from .learn_widgets import bars_text, button, percent, scrolled
+from .pieces import Panel, Ring, RowsPanel, quiet, section
 from .theme import C, changed
-from .widgets import Card, NoWheelComboBox, label
+from .widgets import NoWheelComboBox, app_settings, label
 
-DAYS, SESSIONS_SHOWN = 14, 30
+DAYS, SESSIONS_SHOWN, LOOKED_AT = 14, 30, 10
+SLOWEST = 40                                    # BPM of an exercise
 
 
 def day_of(entry) -> date:
@@ -148,71 +150,17 @@ class ResultsChart(Chart):
             p.drawText(QRectF(dots[-1].x() - 60, dots[-1].y() + (8 if below else -24), 66, 16), Qt.AlignRight, percent(self.points[-1][1]))
 
 
-class Bars(QWidget):
-    """Names with bars, the longest first."""
-
-    def __init__(self):
-        super().__init__()
-        self.rows = []
-
-    def show_rows(self, rows):
-        self.rows = rows
-        self.setFixedHeight(max(1, 28 * len(rows)))
-        self.setAccessibleDescription("; ".join(f"{t} {n}" for t, n in rows))
-        self.update()
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        most, left = max((n for _, n in self.rows), default=1), 150.0
-        room = self.width() - left - 44
-        for i, (text, n) in enumerate(self.rows):
-            y = 28 * i
-            p.setPen(QColor(C["text"]))
-            p.drawText(QRectF(0, y, left - 10, 24), Qt.AlignVCenter | Qt.AlignLeft, text)
-            width = max(4.0, room * n / most)
-            path = QPainterPath()
-            path.moveTo(left, y + 6)
-            path.lineTo(left + width - 4, y + 6)
-            path.quadTo(left + width, y + 6, left + width, y + 10)
-            path.lineTo(left + width, y + 14)
-            path.quadTo(left + width, y + 18, left + width - 4, y + 18)
-            path.lineTo(left, y + 18)
-            p.fillPath(path, QColor(C["accent"]))
-            p.drawText(QRectF(left + width + 8, y, 40, 24), Qt.AlignVCenter | Qt.AlignLeft, str(n))
-
-
-class Tile(QFrame):
-    def __init__(self, title: str):
-        super().__init__()
-        self.setObjectName("card")
-        v = QVBoxLayout(self)
-        v.setContentsMargins(18, 12, 18, 12)
-        v.setSpacing(2)
-        v.addWidget(label(title, role="small", wrap=False))
-        self.value = label("", role="number", wrap=False)
-        v.addWidget(self.value)
-        self.more = label("", role="small", wrap=False)
-        v.addWidget(self.more)
-
-    def set(self, value: str, more: str = ""):
-        self.value.setText(value)
-        self.more.setText(more)
-
-
 class SessionRow(QWidget):
     repeat = Signal(object)
 
     def __init__(self, entry):
         super().__init__()
         row = QHBoxLayout(self)
-        row.setContentsMargins(0, 3, 0, 3)
+        row.setContentsMargins(0, 7, 0, 7)
         row.setSpacing(14)
-        when = label(f"{day_text(day_of(entry))}, {time.strftime('%H:%M', time.localtime(entry['when']))}", role="small", wrap=False)
-        when.setFixedWidth(100)
-        row.addWidget(when)
+        row.addWidget(Ring(entry.get("overall"), 36))
         text = QVBoxLayout()
-        text.setSpacing(0)
+        text.setSpacing(1)
         text.addWidget(label(title_of(entry), role="strong"))
         details = [duration(entry.get("seconds", 0))] if entry.get("seconds", 0) >= 60 else []
         if entry.get("bpm"):
@@ -222,8 +170,23 @@ class SessionRow(QWidget):
         if details:
             text.addWidget(label("  ·  ".join(details), role="small"))
         row.addLayout(text, 1)
-        row.addWidget(label(percent(entry.get("overall")), role="strong", wrap=False))
-        row.addWidget(button(tr("Again"), lambda: self.repeat.emit(entry)))
+        row.addWidget(label(f"{day_text(day_of(entry))}, {time.strftime('%H:%M', time.localtime(entry['when']))}", role="small", wrap=False))
+        row.addWidget(quiet(tr("Again"), lambda: self.repeat.emit(entry)))
+
+
+def advice() -> dict:
+    """What to do about the kind of mistake that was made most: (what it is, what helps, the change of the tempo)."""
+    return {"late": (tr("You are often a little late"), tr("Play the same thing slower until every note sits on the click."), -10),
+            "early": (tr("You are often a little early"), tr("Slow down and wait for the click: it is faster to relax than to hurry."), -10),
+            "missed": (tr("Some notes are missing"), tr("Slower, and louder: every note has to be heard, also the short ones."), -10),
+            "a fret beside": (tr("Your fingers land a fret beside"), tr("Look at the shape on the neck first, then play it slowly without stopping."), -10),
+            "wrong octave": (tr("Right note, wrong octave"), tr("Look at the tab again: the same note lies in several places on the neck."), 0),
+            "wrong note": (tr("Some notes are other ones"), tr("Listen to it once with “Hear it”, then play it slowly."), -10),
+            "chord incomplete": (tr("Your chords are not complete"), tr("Pick the strings of the chord one by one: each of them has to ring."), -10),
+            "bend too low": (tr("Your bends stay too low"), tr("Bends and vibrato shows the pitch while you bend: push until the line reaches the target."), None),
+            "bend too high": (tr("Your bends go too far"), tr("Bends and vibrato shows the pitch while you bend: stop when the line reaches the target."), None),
+            "cut short": (tr("Your notes end too soon"), tr("Keep the finger down until the next note begins."), 0),
+            "extra": (tr("There are notes nobody wrote"), tr("Rest the picking hand on the low strings, so that they stay quiet."), 0)}
 
 
 def title_of(entry) -> str:
@@ -238,8 +201,7 @@ class ProgressPage(QWidget):
         v = QVBoxLayout(inner)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(14)
-        v.addLayout(heading(tr("My progress")))
-        self.empty = Card()
+        self.empty = Panel(hero=True, margins=(26, 22, 26, 22))
         self.empty.body.addWidget(label(tr("Nothing practised yet"), role="h2"))
         self.empty.body.addWidget(label(tr("After the first exercise or song that you play along to, you see here how often you practise, how your results "
                                            "change and what to work on."), muted=True))
@@ -249,38 +211,50 @@ class ProgressPage(QWidget):
         fv = QVBoxLayout(self.full)
         fv.setContentsMargins(0, 0, 0, 0)
         fv.setSpacing(14)
-        tiles = QHBoxLayout()
-        tiles.setSpacing(14)
-        self.week, self.row_, self.result = Tile(tr("This week")), Tile(tr("Days in a row")), Tile(tr("Average result this week"))
-        for t in (self.week, self.row_, self.result):
-            tiles.addWidget(t, 1)
-        fv.addLayout(tiles)
+        head = QVBoxLayout()
+        head.setSpacing(2)
+        self.week, self.week_more = label("", role="huge"), label("", muted=True)
+        head.addWidget(self.week)
+        head.addWidget(self.week_more)
+        fv.addLayout(head)
         pair = QHBoxLayout()
         pair.setSpacing(14)
-        card = Card(tr("Minutes per day"))
+        card = Panel(spacing=10)
+        title = section(tr("Minutes per day"))
+        title.setFixedHeight(32)
+        card.body.addWidget(title)
         self.days = DaysChart(tr("Minutes per day"))
-        self.days.setFixedHeight(174)                         # with the list above the results beside it both end at the same line
         card.body.addWidget(self.days)
         pair.addWidget(card, 1)
-        card = Card(tr("Results"))
+        card = Panel(spacing=10)
         self.which = NoWheelComboBox()
         self.which.setAccessibleName(tr("Exercise or song"))
+        self.which.setStyleSheet("QComboBox { background: transparent; border-color: transparent; font-size: 15px; font-weight: 600; padding: 4px 0; }")
+        self.which.setMinimumWidth(120)
+        self.which.setFixedHeight(32)
+        self.which.setSizeAdjustPolicy(NoWheelComboBox.AdjustToMinimumContentsLengthWithIcon)
         self.which.activated.connect(self._show_results)
         card.body.addWidget(self.which)
         self.results = ResultsChart(tr("Results"))
-        self.results.setFixedHeight(132)
         card.body.addWidget(self.results)
         pair.addWidget(card, 1)
         fv.addLayout(pair)
-        self.mistakes_card = Card(tr("What went wrong most, last 10 sessions"))
-        self.mistakes = Bars()
-        self.mistakes_card.body.addWidget(self.mistakes)
-        fv.addWidget(self.mistakes_card)
-        card = Card(tr("Sessions"))
-        self.list = QVBoxLayout()
-        self.list.setSpacing(2)
-        card.body.addLayout(self.list)
-        fv.addWidget(card)
+        self.work = Panel(hero=True, margins=(24, 16, 24, 16))
+        row = QHBoxLayout()
+        row.setSpacing(18)
+        texts = QVBoxLayout()
+        texts.setSpacing(3)
+        self.work_title, self.work_text = label("", role="h2"), label("", role="small")
+        texts.addWidget(label(tr("Work on this"), role="small"))
+        texts.addWidget(self.work_title)
+        texts.addWidget(self.work_text)
+        row.addLayout(texts, 1)
+        self.work_btn = button("", self._work, primary=True)
+        row.addWidget(self.work_btn, 0, Qt.AlignVCenter)
+        self.work.body.addLayout(row)
+        fv.addWidget(self.work)
+        self.list = RowsPanel()
+        fv.addWidget(self.list)
         v.addWidget(self.full)
         v.addStretch(1)
         out = QVBoxLayout(self)
@@ -299,10 +273,19 @@ class ProgressPage(QWidget):
         monday = today - timedelta(days=today.weekday())
         week = [h for h in history if day_of(h) >= monday]
         before = [h for h in history if monday - timedelta(days=7) <= day_of(h) < monday]
-        self.week.set(duration(sum(h.get("seconds", 0) for h in week)), tr("last week {time}", time=duration(sum(h.get("seconds", 0) for h in before))))
-        self.row_.set(str(streak(history, today)), "" if any(day_of(h) == today for h in history) else tr("nothing yet today"))
         mean = lambda hs: (lambda r: sum(r) / len(r) if r else None)([h["overall"] for h in hs if h.get("overall") is not None])     # noqa: E731
-        self.result.set(percent(mean(week)), tr("last week {result}", result=percent(mean(before))) if mean(before) is not None else "")
+        now, then = mean(week), mean(before)
+        self.week.setText(tr("{time} this week", time=duration(sum(h.get("seconds", 0) for h in week))) if week else tr("Nothing practised this week yet"))
+        more = []
+        if now is not None:
+            more.append(tr("{result} on average", result=percent(now)) + (", " + tr("last week {result}", result=percent(then)) if then is not None else ""))
+        elif before:
+            more.append(tr("last week {time}", time=duration(sum(h.get("seconds", 0) for h in before))))
+        days_running = streak(history, today)
+        if days_running > 1:
+            more.append(trn(days_running, "{n} day in a row", "{n} days in a row"))
+        self.week_more.setText("  ·  ".join(more))
+        self.week_more.setVisible(bool(more))
         minutes = Counter()
         for h in history:
             minutes[day_of(h)] += h.get("seconds", 0) / 60
@@ -319,19 +302,38 @@ class ProgressPage(QWidget):
             self.which.addItem(name, id_)
         self.which.setCurrentIndex(max(0, self.which.findData(now)))
         self._show_results()
-        wrong = Counter()
-        for h in history[-10:]:
-            wrong.update(h.get("mistakes") or {})
-        self.mistakes.show_rows([(tr(MISTAKES.get(k, k)), n) for k, n in wrong.most_common(6)])
-        self.mistakes_card.setVisible(bool(wrong))
-        while self.list.count():
-            w = self.list.takeAt(0).widget()
-            w.hide()
-            w.deleteLater()
+        self._show_work(history[-LOOKED_AT:])
+        self.list.clear()
         for h in reversed(history[-SESSIONS_SHOWN:]):
             row = SessionRow(h)
             row.repeat.connect(self._repeat)
-            self.list.addWidget(row)
+            self.list.add(row)
+
+    def _show_work(self, sessions):
+        """The kind of mistake made most, and the last session that had it: there it is worked on."""
+        wrong, known = Counter(), advice()
+        for h in sessions:
+            wrong.update({k: n for k, n in (h.get("mistakes") or {}).items() if k in known})
+        self.work.setVisible(bool(wrong))
+        if not wrong:
+            return
+        kind, n = wrong.most_common(1)[0]
+        title, text, self.slower = known[kind]
+        self.work_on = next(h for h in reversed(sessions) if (h.get("mistakes") or {}).get(kind))
+        self.work_title.setText(title)
+        self.work_text.setText(trn(n, "{n} time in your last sessions.", "{n} times in your last sessions.") + " " + text)
+        self.work_btn.setText(tr("Practise bends") if self.slower is None else tr("Practise slower") if self.slower else tr("Practise again"))
+
+    def _work(self):
+        if self.slower is None:
+            self._repeat({"kind": "exercise", "id": "bends"})
+            return
+        entry = self.work_on
+        if self.slower and entry.get("kind") != "exercise":
+            entry = {**entry, "speed": max(25, (entry.get("speed") or 100) + self.slower)}
+        elif self.slower and entry.get("bpm"):                # the exercise opens with it
+            app_settings().setValue(f"practice/bpm/{entry['id']}", max(SLOWEST, entry["bpm"] + self.slower))
+        self._repeat(entry)
 
     def _show_results(self, *_):
         entries = [h for h in self.studio.history if h["id"] == self.which.currentData() and h.get("overall") is not None][-40:]

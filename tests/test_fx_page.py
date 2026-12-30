@@ -424,7 +424,8 @@ def test_ctrl_v_with_json_loads_it_and_other_text_is_left_alone(page):
 
 def test_the_file_menu_and_the_memory_bar(page):
     labels = [a.text() for a in page.file_menu.actions() if not a.isSeparator()]
-    assert labels == ["Empty", "From an example", "Ask an AI…", "View or edit as JSON…", "Open…", "Export…"]
+    assert labels == ["Save", "Save as new…", "Empty", "From an example", "Ask an AI…", "Open…", "Export…", "View or edit as JSON…", "Show the whole effect", "Panels"]
+    page.resize(1300, 800)
     assert page.btn["ask"].isVisible()                                # on the Blocks tab too
     page.show_tab(1)
     assert page.btn["ask"].isVisible() and page.library.isVisible()
@@ -497,7 +498,7 @@ def test_a_real_drop_on_a_slot_row_sends_that_file(connected, qapp, monkeypatch)
 
 def test_right_click_on_a_row_opens_its_menu_and_a_pick_is_applied(page, monkeypatch):
     """The real mouse path (a right click on a row), not the scene methods: found by the lab when screenPos() was misused."""
-    from PySide6.QtWidgets import QMenu
+    from gp100mods.app.widgets import Menu as QMenu
     page.load_graph(Graph.load(fx.recipes_dir() / "harm_trem.ogfx"))
     page.show()
     nid = page.graph.nodes[3]["id"]
@@ -509,7 +510,7 @@ def test_right_click_on_a_row_opens_its_menu_and_a_pick_is_applied(page, monkeyp
             sub = next(x for x in self.actions() if x.menu() is not None).menu()
             return next(x for x in sub.actions() if x.text() == "New knob")
     from gp100mods.app import fx_graph_view
-    monkeypatch.setattr(fx_graph_view, "QMenu", PickingMenu)
+    monkeypatch.setattr(fx_graph_view, "Menu", PickingMenu)
     n = len(page.graph.controls)
     _click(page, _row_point(page, nid, "gain", "bar"), Qt.RightButton)
     QTest.qWait(50)                                                                  # the menu opens after the event, not inside it
@@ -612,6 +613,7 @@ def test_a_long_chain_is_wrapped_and_every_block_is_reachable(page):
 
 def test_block_panel_search_and_click(page):
     pal = page.palette_panel
+    page.resize(1300, 800)
     assert set(page.add_buttons) == {b["name"] for b in fx.table()["blocks"]}
     pal.search.setText("de")
     assert "delay" in pal.shown() and "lfo" not in pal.shown()
@@ -619,7 +621,9 @@ def test_block_panel_search_and_click(page):
     page.new()
     pal.search.entered.emit()                                         # Enter adds the first match
     assert [n["type"] for n in page.graph.nodes] == [pal.shown()[0]] or len(page.graph.nodes) == 1
-    assert pal.search.text() == "" and page.add_buttons["lfo"].isVisible()
+    assert pal.search.text() == "" and not page.add_buttons["lfo"].isVisible()          # its group is closed again
+    pal.open_group_of("lfo")
+    assert page.add_buttons["lfo"].isVisible()
     page.add_buttons["lfo"].click()
     assert page.graph.nodes[-1]["type"] == "lfo"
 
@@ -986,9 +990,10 @@ def highlighted(page):
 def test_the_open_effect_is_named_over_the_canvas_and_highlighted_in_the_list(page):
     page.open_entry(library_entry("chorus") if (fx.recipes_dir() / "chorus.ogfx").exists() else library_entry("phaser"))
     name = page.graph.name
-    assert name in page.open_tag.text() and "example" in page.open_tag.text() and "not saved" not in page.open_tag.text()
+    assert page.name.text() == name and page.btn["save"].isHidden() and "example" in page.open_tag.text() and "not saved" not in page.open_tag.text()
     assert highlighted(page) == [name]
     page.add_block("vca")
+    assert not page.btn["save"].isHidden()                                             # Save stands there while there is something to save
     assert "not saved" in page.open_tag.text() and highlighted(page) == [name]         # an example itself never changes: no dot
     page.save()
     assert "in My effects" in page.open_tag.text() and "not saved" not in page.open_tag.text() and highlighted(page) == [name]
@@ -1000,9 +1005,33 @@ def test_the_open_effect_is_named_over_the_canvas_and_highlighted_in_the_list(pa
     assert highlighted(page) == [name]
     page.new()
     assert "new effect" in page.open_tag.text() and highlighted(page) == []
-    page.name.setText("<b>&x")                                                         # shown as typed, not as markup
-    page._name_edited()
-    assert "&lt;b&gt;&amp;x" in page.open_tag.text()
+
+
+def test_a_small_window_has_a_button_for_the_blocks_and_a_mission_the_list(page, qapp):
+    page.resize(820, 560)
+    qapp.processEvents()
+    assert page.left.isHidden() and not page.block_btn.isHidden()
+    page.new()
+    page.block_btn.click()
+    page.popup.search.setText("delay")
+    page.popup.search.returnPressed.emit()
+    assert [n["type"] for n in page.graph.nodes] == ["delay"]
+    page.start_mission(0)                                                              # "Click Shaper in the list on the left"
+    assert not page.left.isHidden() and page.add_buttons["shaper"].isVisible()
+    page.end_mission()
+    assert page.left.isHidden()
+    page.resize(1300, 800)
+    assert not page.left.isHidden() and page.block_btn.isHidden()
+
+
+def test_the_groups_of_the_list_stay_as_they_were_left(page):
+    from gp100mods.app.fx_palette import BlockPalette
+    head = next(head for group, head, *_ in page.palette_panel._groups if group == "Drive")
+    was = head.isChecked()
+    head.click()
+    again = next(head for group, head, *_ in BlockPalette()._groups if group == "Drive")
+    assert again.isChecked() != was
+    head.click()
 
 
 # ---------------------------------------------------------------- Russian, names in Cyrillic, and the pedal going away

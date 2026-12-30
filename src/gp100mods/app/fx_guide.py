@@ -100,7 +100,7 @@ def _example():
     return Graph.load(fx.recipes_dir() / "tape_echo.ogfx")
 
 
-PLAY = "Press “Play riff” at the bottom and leave it on."
+PLAY = "Press the round play button at the bottom left and leave it on."
 MISSIONS = [
     Mission("sound", "First sound", "Build a distortion.", _chain(), [
         Step("Click “Shaper” in the list on the left.", _has("shaper"), "shaper"),
@@ -133,7 +133,7 @@ MISSIONS = [
         Step(PLAY, _plays),
         Step("Right-click “rate” on the LFO, then “Put on pedal knob”, “New knob”.",
              lambda page, _: any(m["param"] == "rate" for m in page.graph.maps)),
-        Step("Move its slider under Pedal knobs on the right.", lambda page, before: page.knob_values != before["at"]),
+        Step("Move its slider under “Knobs on the pedal” on the right.", lambda page, before: page.knob_values != before["at"]),
         Step("Press “⋯” beside its name and call it “Speed” (or anything else).",
              lambda page, before: [c["name"] for c in page.graph.controls] != before["knobs"]),
     ], "Only values on a knob can be turned on the pedal. One knob can move several values."),
@@ -141,14 +141,14 @@ MISSIONS = [
         Step(PLAY, _plays),
         Step("Drag any value on any block until you like it. Undo takes it back.", lambda page, before: len(page.graph._undo) > before["edits"]),
         Step("Type a new name at the top and press Enter.", lambda page, before: page.graph.name != before["name"]),
-        Step("Press “Save”.", lambda page, _: page._is_mine()),
+        Step("Press “Save” at the top.", lambda page, _: page._is_mine()),
     ], "It is in My effects now. “Send to pedal…” puts it on the pedal, in the User group."),
 ]
 
 RULES = [("Orange cable", "Sound. It must get from In to Out.", "#ff8c42"),
          ("Purple cable", "Movement. It turns a value for you.", "#ba68c8"),
          ("“wet”", "Only the effect. Mix it with In to keep the clean guitar.", ""),
-         ("The bars at the bottom", "What the effect costs. Red does not fit on the pedal.", "")]
+         ("Power and echo memory, below the knobs", "What the effect costs. Red does not fit on the pedal.", "")]
 KEYS = [("Add a block", "Click it on the left, or double-click the canvas"),
         ("Remove", "Click a block or cable, then Delete"),
         ("Unplug", "Pull the cable off the dot it ends in"),
@@ -260,9 +260,9 @@ class BlockCard(QFrame):
             w.hide()
             w.deleteLater()
         color = theme.family_color(CATEGORY.get(name, -1)) if name else C["border"]
+        self.setVisible(name is not None)
         self.setStyleSheet(f"QFrame#blockCard {{ background: {C['raised']}; border-radius: 8px; border-left: 3px solid {color}; }}")
         if name is None:
-            self.box.addWidget(label(tr("Click a block to see what it does."), role="small"))
             return
         self.box.addWidget(label(title(name), role="strong"))
         self.box.addWidget(label(fx_texts.about(name)))

@@ -6,7 +6,8 @@ import pytest
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QFileDialog, QInputDialog, QMenu  # noqa: E402
+from PySide6.QtWidgets import QFileDialog, QInputDialog  # noqa: E402
+from gp100mods.app.widgets import Menu as QMenu  # noqa: E402
 
 from gp100mods.editor import model, preset_file, protocol as P  # noqa: E402
 from test_editor_gui import qapp, wait_for  # noqa: E402,F401

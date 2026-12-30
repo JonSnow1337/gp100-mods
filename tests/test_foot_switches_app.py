@@ -2,7 +2,7 @@
 import json
 
 import pytest
-from PySide6.QtWidgets import QMenu
+from gp100mods.app.widgets import Menu as QMenu  # noqa: E402
 
 from conftest import themed_app
 from fake_og import FakeOg, make_record

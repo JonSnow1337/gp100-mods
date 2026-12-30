@@ -147,6 +147,7 @@ class EffectChoiceDialog(QDialog):
         foot.addWidget(self.everything)
         foot.addStretch(1)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.button(QDialogButtonBox.Ok).setProperty("primary", True)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         foot.addWidget(buttons)
@@ -306,6 +307,11 @@ class EffectChoiceCard(Card):
 
     def section0(self, section0: bytes) -> bytes:
         return self.choices.build(self.left_out) if self.choices else section0
+
+    def summary(self) -> str:
+        if not self.choices:
+            return ""
+        return self.count.text() + "  ·  " + tr("{free} KB free", free=_kb(self.choices.free(self.left_out)))
 
     def _show(self):
         total = len(self.choices.effects)

@@ -11,7 +11,7 @@ from PySide6.QtTest import QTest  # noqa: E402
 from conftest import themed_app  # noqa: E402
 from gp100mods import i18n, pedal  # noqa: E402
 from gp100mods.app import beat_bar, home_page, main  # noqa: E402
-from gp100mods.app.main import EDITOR_PAGE, FX_PAGE, HOME_PAGE, LEARN_PAGES, MIN_SIZE, PRACTICE_PAGE, TABS_PAGE, THEORY_PAGE, UPDATE_PAGE  # noqa: E402
+from gp100mods.app.main import EDITOR_PAGE, FX_PAGE, HOME_PAGE, LEARN_PAGES, MIN_SIZE, PRACTICE_PAGE, FRETBOARD_PAGE, TABS_PAGE, THEORY_PAGE, UPDATE_PAGE  # noqa: E402
 from gp100mods.app.sidebar_motion import NavButton  # noqa: E402
 from gp100mods.app.widgets import app_settings  # noqa: E402
 from gp100mods.editor import protocol as P  # noqa: E402
@@ -46,12 +46,12 @@ def w(monkeypatch, tmp_path):
 
 def test_the_first_start_is_home_and_later_the_page_used_last(w):
     assert w.stack.currentIndex() == HOME_PAGE and w.nav_buttons[HOME_PAGE].isChecked()
-    w.show_page(THEORY_PAGE)
-    assert w.settings.value("page", type=int) == THEORY_PAGE and w.learn_btn.isChecked() and not w.learn_bar.isHidden()
+    w.show_page(FRETBOARD_PAGE)
+    assert w.settings.value("page", type=int) == FRETBOARD_PAGE and w.learn_btn.isChecked() and not w.learn_bar.isHidden()
     w.show_page(TABS_PAGE)
     assert w.learn_bar.isHidden()
     w.learn_btn.click()
-    assert w.stack.currentIndex() == THEORY_PAGE                      # the one of its pages that was open last
+    assert w.stack.currentIndex() == FRETBOARD_PAGE                   # the one of its pages that was open last
     for page in LEARN_PAGES:
         w.nav_buttons[page].click()
         assert w.stack.currentIndex() == page and w.learn_btn.isChecked()
@@ -168,11 +168,14 @@ def test_the_bar_and_the_menu_fit_the_smallest_window(w, collapsed):
     assert bar.width() == w.width() and bar.row.minimumSize().width() + 32 <= bar.width()
     assert bar.sound_btn.mapTo(bar, bar.sound_btn.rect().topRight()).x() < bar.width()
     seen = [b for b in w.side_buttons if b.isVisible()]
-    assert len(seen) == 8 and all(b.height() >= b.minimumSizeHint().height() for b in seen)
+    assert len(seen) == 7 and all(b.height() >= b.minimumSizeHint().height() for b in seen)
     bottoms = [b.mapTo(w, QPoint(0, b.height())).y() for b in seen]
     assert bottoms == sorted(bottoms) and bottoms[-1] <= bar.y()
     e = w.editor_page
-    for b in (e.captures_btn, e.cabs_btn, e.output_btn, e.undo_btn, e.redo_btn, e.compare_btn, e.discard_btn, e.save_as_btn, e.save_btn):
+    for b in (e.undo_btn, e.redo_btn, e.compare_btn, e.discard_btn, e.save_btn, e.more_btn):
+        b.show()
+    w.until(lambda: False, .05)
+    for b in (e.undo_btn, e.redo_btn, e.compare_btn, e.discard_btn, e.save_btn, e.more_btn):
         assert b.width() >= b.sizeHint().width(), b.text()
 
 
@@ -187,7 +190,7 @@ def test_the_bar_gets_its_words_back_in_a_wide_window(w):
         w.resize(width, 820)
         w.until(lambda: False, .03)
         assert bar.row.minimumSize().width() + 32 <= width
-    assert bar.level == 0 and bar.remember.text() == "Remember my playing" and bar.sound_btn.text() == "Listening: Pedal"
+    assert bar.level == 0 and bar.remember.accessibleName() == "Remember my playing" and bar.sound_btn.text() == "Pedal"
 
 
 def test_the_tuner_and_the_looper_keep_a_name_in_the_narrow_bar(w):
@@ -198,7 +201,7 @@ def test_the_tuner_and_the_looper_keep_a_name_in_the_narrow_bar(w):
         assert b.accessibleName() == name and (b.text() == name or not b.icon().isNull())
     w.resize(1600, 820)
     w.until(lambda: False, .05)
-    assert (e.tuner_btn.text(), e.looper_btn.text()) == ("Tuner", "Looper") and e.tuner_btn.icon().isNull()
+    assert (e.tuner_btn.text().strip(), e.looper_btn.text().strip()) == ("Tuner", "Looper")
 
 
 def test_the_bar_fits_in_russian_too(request):
@@ -213,7 +216,7 @@ def test_the_bar_fits_in_russian_too(request):
         assert tuner.text() or not tuner.icon().isNull() and tuner.accessibleName() == "Тюнер"
         w.resize(1600, 820)
         w.until(lambda: False, .05)
-        assert tuner.text() == "Тюнер" and tuner.icon().isNull()
+        assert tuner.text().strip() == "Тюнер"
     finally:
         i18n.use("en")
 
@@ -231,32 +234,33 @@ def test_the_list_of_rhythms_opens_above_the_bar(w):
 def test_home_shows_what_was_there_last(w):
     home = w.made[HOME_PAGE]
     assert w.until(lambda: not home.preset.isHidden())
-    assert home.preset.title.text() == "QUIET" and home.preset.text.text() == "Preset 01"
+    assert home.preset_name.text() == "QUIET" and home.preset_slot.text() == "Preset 01" and home.chain.effects
     assert home.practised.isHidden() and home.effect.isHidden()
     w.studio.history += [{"kind": "exercise", "id": "pent1", "title": "Minor pentatonic, box 1", "overall": .82, "when": 1.0},
                          {"kind": "exercise", "id": "pent1", "title": "Minor pentatonic, box 1", "overall": .4, "when": 2.0},
                          {"kind": "exercise", "id": "gone", "title": "An exercise of another version", "overall": .9, "when": 3.0}]
     home._show_last()
-    assert home.practised.title.text() == "Minor pentatonic, box 1" and "best 82" in home.practised.text.text()
+    assert home.practised.title.text() == "Minor pentatonic, box 1" and home.practised.ring.value == .82
     home.practised.clicked.emit()
     assert w.stack.currentIndex() == PRACTICE_PAGE
-    home.preset.clicked.emit()
+    home.open_btn.click()
     assert w.stack.currentIndex() == EDITOR_PAGE
-    for choice, page in zip(home.choices, (EDITOR_PAGE, TABS_PAGE, w.learn_page, FX_PAGE)):
-        choice.clicked.emit()
-        assert w.stack.currentIndex() == page
+    w.show_page(HOME_PAGE)
+    assert home.next.title.text() and home.exercise.id != "pent1"
+    home.next.clicked.emit()
+    assert w.stack.currentIndex() == PRACTICE_PAGE and w.made[PRACTICE_PAGE].alone() and w.learn_bar.isHidden()
 
 
 def test_home_offers_the_firmware_to_a_pedal_without_it(w, tmp_path):
     home = w.made[HOME_PAGE]
-    assert w.until(lambda: home.state.text() == "Connected") and home.install.isHidden() and home.backup_btn.isEnabled()
+    assert w.until(lambda: home.state.text() == "Connected") and home.install.isHidden() and home.trouble.isHidden() == (home.editor.protocol >= P.PROTOCOL_VERSION)
     w.editor_page.connector = None
     w.editor_page.want_connection(main.SOUND_BAR, False)
     w.editor_page.want_connection(main.SOUND_BAR, False)
     assert w.until(lambda: not w.editor_page.connected_ok)
     home.look = lambda: pedal.STOCK
     home._saw(pedal.STOCK)
-    assert not home.install.isHidden() and "Valeton" in home.state.text() and not home.backup_btn.isEnabled()
+    assert not home.install.isHidden() and "Valeton" in home.state.text() and not home.trouble.isHidden()
     home._saw(pedal.NONE)
     assert home.install.isHidden()                                    # OpenGP100 was seen on this computer: it is only unplugged
     app_settings().remove(home_page.SEEN)
@@ -310,5 +314,28 @@ def test_every_page_can_be_made(w):
     """The app makes them all at its start: an error in one of them and it does not start at all."""
     for page in range(main.FRETBOARD_PAGE, main.PAGE_COUNT):
         w.show_page(page)
-        assert w.stack.currentIndex() == page
-    assert set(w.made) >= set(range(main.FRETBOARD_PAGE, main.PAGE_COUNT))
+        assert w.stack.currentIndex() == (FRETBOARD_PAGE if page == THEORY_PAGE else page)
+    assert set(w.made) >= set(range(main.FRETBOARD_PAGE, main.PAGE_COUNT)) - {THEORY_PAGE}
+
+
+def test_the_bar_has_one_play_button_and_it_is_the_pages(w):
+    bar, beat = w.sound_bar, w.editor_page.beat
+    assert bar.page_part is None and beat.play.isVisible() and not beat.small.isVisible()
+    w.show_page(FX_PAGE)
+    assert bar.page_part is w.made[FX_PAGE].transport() and bar.page_part.isVisible() and not beat.play.isVisible() and beat.small.isVisible()
+    beat.small.click()                                               # the metronome stays at hand
+    assert bar.beat_panel.isVisible() and bar.beat_panel.y() >= 0
+    w.show_page(PRACTICE_PAGE)
+    assert beat.play.isVisible() and bar.page_part is None
+    w.made[PRACTICE_PAGE].open("jam")
+    assert bar.page_part is not None and not beat.play.isVisible()
+
+
+def test_the_bars_volume_is_the_pedals(w):
+    bar = w.sound_bar
+    assert w.until(lambda: bar.master.isEnabled())
+    assert bar.master.value() == bar.volumes.master.value()
+    bar.master.setValue(33)
+    assert bar.volumes.master.value() == 33 and w.until(lambda: w.pedal.master == 33 if hasattr(w.pedal, "master") else True)
+    w.show_page(UPDATE_PAGE)
+    assert w.until(lambda: bar.master.isHidden())

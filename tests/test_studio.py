@@ -183,11 +183,9 @@ def test_every_page_follows_instrument_language_of_colours_and_theme(studio, car
     from gp100mods.app.fretboard_page import FretboardPage
     from gp100mods.app.practice_page import PracticePage
     from gp100mods.app.progress_page import ProgressPage
-    from gp100mods.app.theory_page import TheoryPage
-    pages = [FretboardPage(studio), TheoryPage(studio), PracticePage(studio), ProgressPage(studio)]
+    pages = [FretboardPage(studio), FretboardPage(studio), PracticePage(studio), ProgressPage(studio)]
     pages[2].open("chords_145")
-    pages[1].kind.set_value("chord")
-    pages[1]._fill("dom7")
+    pages[1].show_scale("dom7", "E")
     studio.remember({"kind": "exercise", "id": "pent1", "title": "Minor pentatonic, box 1", "overall": .7, "seconds": 90, "mistakes": {"late": 2}})
     try:
         for name in theme.THEMES:
@@ -275,7 +273,7 @@ def test_recording_is_switched_to_dry_from_the_app(pedal_page):
 
 def test_momentary_footswitches_are_chosen_from_the_app(pedal_page):
     page, fake = pedal_page(16)
-    assert page.momentary.isEnabled() and "Update pedal" not in page.momentary.toolTip()
+    assert page.momentary.isEnabled() and "Pedal → Firmware" not in page.momentary.toolTip()
     page.momentary.click()
     wait(lambda: fake.settings["stomp"] == 2 and page.values["stomp"] == 2)
     page.rows["stomp"].choice.buttons[1].click()
@@ -291,22 +289,19 @@ def test_a_pedal_set_to_momentary_shows_it(pedal_page):
 
 def test_firmware_without_momentary_greys_the_button_and_says_so(pedal_page):
     page, fake = pedal_page(15)
-    assert not page.momentary.isEnabled() and "Update pedal" in page.momentary.toolTip()
+    assert not page.momentary.isEnabled() and "Pedal → Firmware" in page.momentary.toolTip()
     page.rows["stomp"].choice.buttons[1].click()                   # the other two still work
     wait(lambda: fake.settings["stomp"] == 1)
 
 
-def test_cards_fold_and_stay_as_they_were_left(pedal_page):
-    from gp100mods.app.widgets import Card
-
-    def cards(page):
-        return {c.title.text(): c for c in page.findChildren(Card) if hasattr(c, "fold")}
-    first = cards(pedal_page(15)[0])
-    assert {name for name, c in first.items() if c.part.isHidden()} == {"PEDAL MEMORY", "FACTORY RESET"} and len(first) == 9
-    first["PEDAL MEMORY"].fold.click()
-    first["PLAYING"].fold.click()
-    again = cards(pedal_page(15)[0])
-    assert {name for name, c in again.items() if c.part.isHidden()} == {"PLAYING", "FACTORY RESET"}
+def test_the_menu_beside_the_pedal_page_shows_one_part(pedal_page):
+    from gp100mods.app.main import PEDAL_PAGE, PEDAL_PARTS
+    page = pedal_page(15)[0]
+    assert [key for key, number in PEDAL_PARTS if number == PEDAL_PAGE] == ["sound", "switches", "tempo", "drums", "limiter", "reset"]
+    for key, number in PEDAL_PARTS:
+        if number == PEDAL_PAGE:
+            page.show_part(key)
+            assert page.parts[key] and all(c.isHidden() == (part != key) for part, cards in page.parts.items() for c in cards), key
 
 
 def test_older_firmware_is_shown_but_not_changed(pedal_page):
@@ -634,6 +629,85 @@ def test_a_piece_of_a_long_recording_is_what_was_played_there():
 
 
 # ---- Songsterr
+def test_the_song_library_shows_results_and_opens_with_a_click(studio, tmp_path, monkeypatch):
+    import time
+    from datetime import date, timedelta
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from gp100mods.app import tab_view, tabs_page
+    monkeypatch.setattr(tab_view, "available", lambda: False)
+    page = tabs_page.TabsPage(studio)
+    for name in ("One", "Two"):
+        (tmp_path / f"{name}.gp5").write_bytes(name.encode())
+    page.add_files([tmp_path / "One.gp5", tmp_path / "Two.gp5"])
+    one = next(k for k, s in page.songs.all.items() if s["title"] == "One")
+    page.songs.update(one, opened=time.time(), artist="Somebody")
+    for overall in (.7, .9, .5):
+        studio.remember({"kind": "tab", "id": one, "title": "One", "overall": overall, "seconds": 60})
+    page.library.refresh()
+    rows = page.library.rows
+    assert list(rows)[0] == one and rows[one].ring.value == .9 and [r.ring.value for r in rows.values()][1] is None
+    opened = []
+    rows[one].open.connect(opened.append)
+    QTest.mouseClick(rows[one], Qt.LeftButton)
+    assert opened == [one] and page.transport() is None                       # the library has nothing to play
+    page.library.search.setText("somebody")
+    assert list(page.library.rows) == [one]
+    yesterday = time.time() - 86400
+    assert tabs_page.when_text(time.time()) == "Today" and tabs_page.when_text(yesterday) == "Yesterday" and tabs_page.when_text(None) == "Not played yet"
+    assert date.fromtimestamp(yesterday) == date.today() - timedelta(days=1)
+
+
+def test_the_song_page_keeps_every_choice_and_plays_from_the_bar(studio, tmp_path, monkeypatch):
+    from PySide6.QtCore import Signal
+    from PySide6.QtWidgets import QWidget
+    from gp100mods.app import tab_view, tabs_page
+    calls = []
+
+    class View(QWidget):
+        event = Signal(str, object)
+
+        def call(self, name, *args, then=None):
+            calls.append((name, *args))
+
+        def send_sound_to(self, _to):
+            pass
+    monkeypatch.setattr(tab_view, "available", lambda: True)
+    monkeypatch.setattr(tab_view, "TabView", View)
+    page = tabs_page.TabsPage(studio)
+    told = []
+    page.partChanged.connect(lambda: told.append(page.transport()))
+    f = tmp_path / "One.gp5"
+    f.write_bytes(b"x")
+    page.add_files([f])                                                      # a single one is opened
+    p = page.player
+    assert page.transport() is p.bar and told[-1] is p.bar and p.bar.isAncestorOf(p.map) and p.bar.isAncestorOf(p.play_btn)
+    guitar = {"name": "Lead", "program": 29, "tuning": [40, 45, 50, 55, 59, 64], "capo": 0, "percussion": False}
+    p.view.event.emit("loaded", {"title": "Song", "artist": "", "tempo": 100, "bars": 8, "tracks": [guitar]})
+    p.view.event.emit("ready", {"bars": 8})
+    assert p.play_btn.isEnabled() and p.title.text() == "Song" and p.tempo_text.text() == "100 BPM" and not p.panel.isVisibleTo(page)
+    p.trainer.click()
+    assert p.loop.isChecked()                                                # faster every time needs the repeats
+    p.part.click()
+    assert p.bars_row.isVisibleTo(p.options) and p._chosen() == (0, 7)
+    p.first.setValue(3)
+    assert calls[-1] == ("range", 2, 7)
+    p.mine.click()
+    assert ("mixer", 0, True, False, 1.0) in calls
+    p.metronome.click()
+    assert next(c for c in reversed(calls) if c[0] == "options")[1]["metronome"] > 0
+    p.tracks_btn.click()
+    assert p.panel.isVisibleTo(p)
+    p.play_btn.click()
+    assert calls[-1] == ("play",)
+    p.view.event.emit("state", {"playing": True})
+    assert p.play_btn.plays()
+    p.play_btn.click()
+    assert calls[-1] == ("pause",)
+    p._leave()
+    assert page.transport() is None and told[-1] is None
+
+
 def test_songsterr_links_and_names():
     from gp100mods.app.tabs_page import songsterr_address
     link = "https://www.songsterr.com/a/wsa/korn-blind-tab-s2743"
@@ -818,27 +892,113 @@ def test_the_fretboard_opens_the_exercise_of_the_shape_it_shows(studio):
 
 def test_a_scale_is_practised_in_either_position_system(studio):
     from gp100mods.app.fretboard_page import CAGED, PER_STRING, FretboardPage
-    from gp100mods.app.theory_page import TheoryPage
     from gp100mods.app.widgets import app_settings
     app_settings().setValue("scales/system", CAGED)
-    page = TheoryPage(studio)
-    page.kind.set_value("scale")
-    page.root.set_root("D")
-    page._fill("dorian")
-    assert list(page.positions.buttons) == list("EDCAG") and page.exercise.id == "dorian_caged_E"
+    page = FretboardPage(studio)
+    page.show_scale("dorian", "D")
+    assert len(page.shapes.buttons) == 6 and page.exercise.id.startswith("dorian_caged_")     # the whole neck and five shapes
     page.system.buttons[PER_STRING].click()
-    assert list(page.positions.buttons) == list("1234567") and page.exercise.id == "dorian_nps_1"
-    page.positions.buttons["3"].click()
-    assert page.exercise.id == "dorian_nps_3"
-    page._fill("major")
-    page.positions.buttons["1"].click()
-    assert page.exercise.id == "major"                                       # the tile's exercise, not a second one
-    neck = FretboardPage(studio)                                              # the choice is shared
-    assert neck.system.value() == PER_STRING
-    neck.show_scale("dorian", "D")
-    assert len(neck.shapes.buttons) == 8                                      # whole neck and seven positions
-    neck.system.buttons[CAGED].click()
-    assert len(neck.shapes.buttons) == 6
-    page._fill("minor_pentatonic")                                            # boxes only: nothing to choose
-    assert page.system.isHidden() and page.exercise.id == "pent1"
+    assert len(page.shapes.buttons) == 8 and page.exercise.id.startswith("dorian_nps_")
+    assert FretboardPage(studio).system.value() == PER_STRING                 # remembered
+    page.show_scale("minor_pentatonic", "D")                                  # boxes only: nothing to choose
+    assert page.system.isHidden() and page.exercise.id.startswith("pent")
     app_settings().setValue("scales/system", CAGED)
+
+
+def test_the_fretboard_tells_about_scales_and_shows_the_grips_of_a_chord(studio, card):
+    from gp100mods.app.fretboard_page import FretboardPage
+    page = FretboardPage(studio)
+    page.show_scale("major", "C")
+    assert "Bdim" in page.about.text() and page.grips_card.isHidden()
+    page.show_scale("maj", "C")
+    assert page.cards and not page.grips_card.isHidden() and "Its chords" not in page.about.text()
+    grip = page.cards[0].shape
+    page._pick(grip)
+    assert page.cards[0].current and {p for p, m in page.neck.marks.items() if not m.dim} == set(grip.places)
+    page._pick(grip)
+    assert page.grip is None and not any(m.dim for m in page.neck.marks.values())
+    page._pick(grip)
+    page.show_scale("5", "C")                                                 # another thing: the grip is gone with its chord
+    assert page.grip is None and page.grips_card.isHidden()
+
+
+def test_every_exercise_is_within_reach_in_the_library(studio):
+    from gp100mods.app.pieces import ClickRow
+    from gp100mods.app.practice_page import ANY_LEVEL, PracticePage
+    from gp100mods.music.exercises import EXERCISES, TOPICS
+    page = PracticePage(studio)
+    library, opened = page.library, []
+    library.level.set_value(ANY_LEVEL)
+    library._level_chosen(ANY_LEVEL)
+    rows = lambda: [r for p in library.panels for r in p.findChildren(ClickRow)]           # noqa: E731
+    assert len(rows()) < len([e for e in EXERCISES if e.listed or e.bends])                # the long ones are cut at first
+    library.open_topics.update(TOPICS)
+    library.refresh()
+    assert {r.exercise for r in rows()} == {e.id for e in EXERCISES if e.listed or e.bends}
+    library.chosen.connect(opened.append)
+    rows()[0].clicked.emit()
+    assert opened == [rows()[0].exercise] and page.alone()
+
+
+def test_something_else_goes_round_and_favourites_keep_the_level(studio):
+    from gp100mods.app.practice_page import FAVOURITES, PracticePage
+    s = app_settings()
+    s.setValue("practice/level", 2)
+    s.setValue("practice/favourites", "pent1")
+    library = PracticePage(studio).library
+    first, seen = library.next.id, []
+    library.other.click()
+    while library.next.id != first:
+        seen.append(library.next.id)
+        library.other.click()
+    assert seen and len(set(seen)) == len(seen)
+    library.favourites.click()
+    assert s.value("practice/level", type=int) == FAVOURITES and len(library.panels) == 1
+    again = PracticePage(studio).library
+    assert again.favourites.isChecked() and again.level.value() == 2
+    again.favourites.click()
+    assert s.value("practice/level", type=int) == 2
+    s.setValue("practice/favourites", "")
+    s.setValue("practice/level", 1)
+
+
+def test_the_practice_page_gives_the_bar_what_plays(studio):
+    from gp100mods.app.practice_page import PracticePage
+    page, told = PracticePage(studio), []
+    page.partChanged.connect(lambda: told.append((page.alone(), page.transport())))
+    assert not page.alone() and page.transport() is None
+    page.open("pent1")
+    page._back()
+    page.open("jam")
+    page.open("bends")
+    page._back()
+    assert told == [(True, page.player.bar), (False, None), (True, page.jam.bar), (True, page.bends.bar), (False, None)]
+    page.player.open(page.player.exercise)
+    page.player.count_in.setChecked(False)
+    assert page.player.start_note.text() == ""
+    page.player.count_in.setChecked(True)
+    assert page.player.start_note.text()
+
+
+def test_the_progress_page_says_what_to_work_on(studio):
+    from types import SimpleNamespace
+    from gp100mods.app.learn_widgets import MISTAKES
+    from gp100mods.app.progress_page import ProgressPage, advice
+    assert set(advice()) == set(MISTAKES)                                     # every kind of mistake has its words
+    repeated, now = [], time.time()
+    studio.window = SimpleNamespace(practise_again=repeated.append)
+    page = ProgressPage(studio)
+    assert page.full.isHidden()
+    base = {"when": now, "kind": "exercise", "id": "pent1", "title": "Minor pentatonic, box 1", "overall": .7, "seconds": 90, "bpm": 80}
+    studio.remember({**base, "mistakes": {"late": 5, "missed": 1}})
+    studio.remember({**base, "id": "spider", "mistakes": {}})
+    assert not page.work.isHidden() and "late" in page.work_title.text() and "5" in page.work_text.text()
+    page.work_btn.click()
+    assert repeated[-1]["id"] == "pent1" and app_settings().value("practice/bpm/pent1", type=int) == 70
+    studio.remember({"when": now, "kind": "song", "id": "x", "title": "Song", "overall": .5, "seconds": 90, "speed": 80, "mistakes": {"early": 40}})
+    page.work_btn.click()
+    assert repeated[-1]["id"] == "x" and repeated[-1]["speed"] == 70
+    studio.remember({**base, "mistakes": {"bend too low": 99}})
+    page.work_btn.click()
+    assert repeated[-1]["id"] == "bends"
+    app_settings().remove("practice/bpm/pent1")

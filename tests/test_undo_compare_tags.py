@@ -7,7 +7,7 @@ pytest.importorskip("PySide6")
 from PySide6.QtCore import QMetaObject, Qt  # noqa: E402
 from PySide6.QtGui import QColor  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QMenu  # noqa: E402
+from gp100mods.app.widgets import Menu as QMenu  # noqa: E402
 
 from fake_og import make_record  # noqa: E402
 from gp100mods.app.editor_worker import EditorWorker  # noqa: E402
@@ -383,7 +383,7 @@ def test_favorites_and_tags_filter_the_list(page, qapp, monkeypatch):           
     page.preset_search.clear()
     page._show_only("big rock")
     page._mark_presets([(0, "ONE")], page.labels.set_tag, "big rock", False)                     # the last one with it
-    assert page.only is None and len(shown(page)) == 99
+    assert page.only is None and shown(page) == [0, 1]                                    # the empty slots stay hidden
     menu = QMenu()
     page._fill_preset_menu(menu, page.preset_list.item(5))
     assert not next(a for a in menu.actions() if a.text() == "Favorite").isEnabled()                # an empty slot

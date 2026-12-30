@@ -1,17 +1,18 @@
 """How the app itself looks and behaves: theme, language, practice."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtCore import QRectF, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import QApplication, QCheckBox, QGridLayout, QHBoxLayout, QVBoxLayout, QWidget
 
-from gp100mods import i18n, listen
+from gp100mods import __version__, i18n, listen, update_check
 from gp100mods.i18n import tr
 from gp100mods.music import audio
 
 from . import last_minutes, scale, theme
 from .menu_order import MenuRows
-from .learn_widgets import InstrumentBox, Segments, button, heading, scrolled
+from .learn_widgets import InstrumentBox, Segments, button, scrolled
+from .pieces import READING_WIDTH
 from .theme import C
 from .widgets import Card, app_settings, label, option
 
@@ -80,10 +81,11 @@ class AppSettingsPage(QWidget):
         super().__init__()
         self.studio, s = studio, app_settings()
         inner = QWidget()
+        inner.setMaximumWidth(READING_WIDTH)
         v = QVBoxLayout(inner)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(14)
-        v.addLayout(heading(tr("App settings")))
+        self.parts = {"general": [], "menu": [], "practice": [], "about": []}
         card = Card(tr("Theme"))
         grid = QGridLayout()
         grid.setSpacing(12)
@@ -94,31 +96,22 @@ class AppSettingsPage(QWidget):
             grid.addWidget(t, i // 3, i % 3)
             self.tiles.append(t)
         card.body.addLayout(grid)
-        v.addWidget(card)
+        self._put(v, card, "general")
 
-        card = Card(tr("Language"))
-        row = QHBoxLayout()
+        card = Card()
         self.language = Segments(list(i18n.LANGUAGES.items()), i18n.language())
         self.language.changed.connect(self._language)
-        row.addWidget(self.language)
-        row.addStretch(1)
-        card.body.addLayout(row)
+        self._row(card, tr("Language"), self.language)
         self.language_note = label("", role="small")
         self.language_note.hide()
         card.body.addWidget(self.language_note)
-        v.addWidget(card)
-
-        card = Card(tr("Size of the interface"))
-        row = QHBoxLayout()
         self.size = Segments([(n, tr("By the screen") if n == scale.AUTO else f"{n}%") for n in scale.CHOICES], s.value(scale.SETTING, scale.AUTO, int))
         self.size.changed.connect(self._size)
-        row.addWidget(self.size)
-        row.addStretch(1)
-        card.body.addLayout(row)
+        self._row(card, tr("Size of the interface"), self.size)
         self.size_note = label(tr("The size changes when you open the app the next time."), role="small")
         self.size_note.hide()
         card.body.addWidget(self.size_note)
-        v.addWidget(card)
+        self._put(v, card, "general")
 
         card = Card(tr("When the app opens"))
         self.home = QCheckBox(tr("Start on Home every time"))
@@ -130,12 +123,12 @@ class AppSettingsPage(QWidget):
         self.remember.toggled.connect(lambda on: app_settings().setValue(last_minutes.ALWAYS, on))
         if listen.POSSIBLE:                                      # as its button in the bar below
             card.body.addLayout(option(self.remember, tr("Otherwise it stays as you left it. While it is on the pedal has a little less power for effects.")))
-        v.addWidget(card)
+        self._put(v, card, "general")
 
         card = self.menu_card = Card(tr("Menu on the left"))
-        card.body.addWidget(label(tr("Drag the pages into your order and untick the ones you do not use. Home, Firmware and App settings are "
+        card.body.addWidget(label(tr("Drag the pages into your order and untick the ones you do not use. Home, Pedal and Settings are "
                                      "always there, and a page that is not in the menu still opens from Home."), role="small"))
-        names = (tr("Effects"), tr("Tabs"), tr("Learn"), tr("Effect builder"), tr("Pedal settings"))
+        names = (tr("Effects"), tr("Tabs"), tr("Learn"), tr("Effect builder"))
         from .main import MENU_CHOICES             # main imports this module
         self.menu_rows = MenuRows(dict(zip(MENU_CHOICES, names)), self.studio.window.menu_order)
         self.menu_rows.moved.connect(lambda order: self.studio.window.set_menu_order(order))
@@ -147,7 +140,7 @@ class AppSettingsPage(QWidget):
         reset = button(tr("Reset"), lambda: self.studio.window.reset_menu(), link=True)
         reset.setStyleSheet("padding: 2px 0 2px 35px;")          # under the tick boxes
         card.body.addWidget(reset, 0, Qt.AlignLeft)
-        v.addWidget(card)
+        self._put(v, card, "menu")
 
         card = Card(tr("Practice"))
         self._row(card, tr("Instrument"), InstrumentBox(studio))
@@ -164,17 +157,30 @@ class AppSettingsPage(QWidget):
         self.forget = button(tr("Measure again"), self._forget)
         row.addWidget(self.forget)
         card.body.addLayout(row)
-        v.addWidget(card)
+        self._put(v, card, "practice")
+
+        card = Card("OpenGP100 Studio")
+        card.body.addWidget(label(tr("Version {version}", version=__version__), role="small"))
+        card.body.addWidget(label(tr("A free app and firmware for the Valeton GP-100, made by its players. Not a product of Valeton."), role="small"))
+        card.body.addWidget(button(tr("The project on GitHub"), lambda: QDesktopServices.openUrl(QUrl(update_check.RELEASES_URL)), link=True), 0, Qt.AlignLeft)
+        self._put(v, card, "about")
         v.addStretch(1)
         out = QVBoxLayout(self)
         out.setContentsMargins(0, 0, 0, 0)
         self.area = scrolled(inner)
         out.addWidget(self.area)
+        self.show_part("general")
 
-    def show_menu_card(self):
-        def go():                                                # once the page has its size
-            self.area.verticalScrollBar().setValue(self.menu_card.mapTo(self.area.widget(), QPoint(0, 0)).y())
-        QTimer.singleShot(0, self, go)
+    def _put(self, layout, card, part):
+        layout.addWidget(card)
+        self.parts[part].append(card)
+
+    def show_part(self, key: str):
+        """One of the parts in the menu beside the page (main._settings_menu)."""
+        for part, cards in self.parts.items():
+            for card in cards:
+                card.setVisible(part == key)
+        self.area.verticalScrollBar().setValue(0)
 
     @staticmethod
     def _row(card, title, widget):

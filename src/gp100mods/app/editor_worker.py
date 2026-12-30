@@ -59,9 +59,9 @@ def real_connector():
         raise Unavailable(tr("More than one GP-100 is connected. Leave only one plugged in."))
     d = devices[0]
     if d.is_recovery:
-        raise Unavailable(tr("The pedal is in recovery mode. Install firmware on Firmware → Update pedal, or restart the pedal."))
+        raise Unavailable(tr("The pedal is in recovery mode. Install firmware on Pedal → Firmware, or restart the pedal."))
     if d.is_stock or not d.is_opengp100:
-        raise Unavailable(tr("The pedal runs Valeton's firmware. Live editing needs OpenGP100: install it on Firmware → Update pedal."))
+        raise Unavailable(tr("The pedal runs Valeton's firmware. Live editing needs OpenGP100: install it on Pedal → Firmware."))
     midi = u.Midi(d)
     try:
         midi.__enter__()
@@ -273,7 +273,7 @@ class EditorWorker(QObject):
         if hello is None:
             self._drop()
             self.searching.emit(tr("The pedal does not answer yet. If this stays, it needs OpenGP100 0.3.4 or newer "
-                                   "(Firmware → Update pedal)."))
+                                   "(Pedal → Firmware)."))
             return
         if hello["protocol"] > protocol.PROTOCOL_VERSION:
             self._drop(); self.unavailable.emit(tr("This pedal's editing protocol is newer than this app. Update the app.")); return

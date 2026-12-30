@@ -9,7 +9,7 @@ from html import escape
 
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPainter, QPixmap, QShortcut
-from PySide6.QtWidgets import (QButtonGroup, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
+from PySide6.QtWidgets import (QButtonGroup, QDialog, QDialogButtonBox, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
                                QWidget)
 
 from gp100mods.i18n import language, tr, trn
@@ -19,7 +19,7 @@ from .effect_list import PLACE, STARRED, EffectList, GroupList
 from .search_field import Nothing, SearchField, step
 from .theme import C
 from .side_panels import SidePanels
-from .widgets import NoWheelComboBox, app_settings, label
+from .widgets import Menu, NoWheelComboBox, app_settings, label
 
 ALL, FAVORITES = "All effects", "Favorites"        # the names in the settings; the screen shows TITLES
 TITLES = {ALL: tr("All effects"), FAVORITES: tr("Favorites")}
@@ -120,8 +120,8 @@ class AddEffectDialog(QDialog):
         absent = sum(catalog.missing(e) for e in catalog._by_index.values() if catalog.listed(e))
         about = position_text
         if absent:
-            about += " " + trn(absent, "{n} effect is not in the pedal's firmware: Firmware → Build adds it.",
-                               "{n} effects are not in the pedal's firmware: Firmware → Build adds them.")
+            about += " " + trn(absent, "{n} effect is not in the pedal's firmware: Pedal → Firmware adds it.",
+                               "{n} effects are not in the pedal's firmware: Pedal → Firmware adds them.")
         top.addWidget(label(about.strip(), role="small"), 1)
         top.addWidget(self.build_btn)
         outer.addLayout(top)
@@ -139,7 +139,7 @@ class AddEffectDialog(QDialog):
         self.genre_btn.setCheckable(True)
         self.genre_btn.setMinimumHeight(34)
         self.genre_btn.setAutoDefault(False)
-        self.genre_menu = QMenu(self)
+        self.genre_menu = Menu(self)
         for key, text in ((None, tr("Any genre")), *catalog.genres.items()):
             action = self.genre_menu.addAction(text, lambda key=key: self.set_genre(None if key == self.genre else key))
             action.setData(key)

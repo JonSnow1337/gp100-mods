@@ -41,7 +41,9 @@ def test_quiet_on_errors(monkeypatch):
 def test_button_only_when_newer(qapp, tmp_path):
     from gp100mods.app.main import MainWindow
     w = MainWindow(firmwares=[], valeton_dir=tmp_path / "v")
+    w.set_collapsed(False)
     w.show()
+    w.resize(1280, 820)
     assert not w.update_link.isVisible()
     w._update_found(0, None)
     assert not w.update_link.isVisible()
@@ -72,6 +74,7 @@ def test_startup_check_shows_button_and_click_opens_releases(qapp, tmp_path, mon
     monkeypatch.setattr(app_main.update_check, "latest_newer", lambda current: "v9.9.9")
     w = app_main.MainWindow(firmwares=[], valeton_dir=tmp_path / "v")
     w.show()
+    w.resize(1280, 820)
     end = time.time() + 4
     while not w.update_link.isVisible() and time.time() < end:
         qapp.processEvents()

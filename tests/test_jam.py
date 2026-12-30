@@ -249,3 +249,17 @@ def test_a_sound_error_is_shown(page):
     Player.broken = ""
     page.start()
     assert page.note.text() == "" and page.player is not None
+
+
+def test_the_cards_show_the_whole_progression_and_where_it_is(page):
+    choose(page.chords, "1-6-3-7")
+    assert page.cards.names == ["Am", "F", "C", "G"] and page.cards.at == 0
+    page.bars.buttons[2].click()
+    page.start()
+    wait(lambda: page.now_at == 1)
+    assert page.cards.at == 0 and page.cards.part >= .5                             # the second bar of the first chord
+    wait(lambda: page.cards.at == 1)
+    page.stop()
+    assert page.cards.at == 0 and page.cards.part == 0 and not page.moving.isActive()
+    choose(page.chords, "-".join(map(str, jam.BLUES)))
+    assert len(page.cards.names) == 12 and not page.cards.grab().isNull()

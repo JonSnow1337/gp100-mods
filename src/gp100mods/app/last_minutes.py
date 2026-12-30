@@ -13,7 +13,7 @@ from gp100mods.i18n import tr, trn
 from gp100mods.music import takes
 
 from .clip_dialog import AFTER_MS, ClipDialog
-from .widgets import app_settings
+from .widgets import Menu, app_settings
 from .workers import Job
 
 ON, LENGTH = "studio/remember_playing", "studio/remember_minutes"
@@ -196,7 +196,7 @@ class LastMinutesButton(QPushButton):
             return
         seconds = last.memory.seconds
         if not last.on:
-            self._write(tr("Remember my playing"))
+            self._write(tr("Remember my playing"), " ")
             self.setToolTip(tr("Remember my playing") + ". " + tr("Keeps the last {n} minutes you played in memory, without pauses, so that a good idea is not lost. Nothing is "
                                "written to the disk until you save it. While it is on the pedal has a little less power for effects, as always "
                                "when it sends its sound to the computer.", n=last.minutes))
@@ -212,7 +212,7 @@ class LastMinutesButton(QPushButton):
             self.last.switch(True)
             return
         self._show()
-        menu = QMenu(self)
+        menu = Menu(self)
         self.fill(menu)
         menu.exec(self.mapToGlobal(QPoint(0, -menu.sizeHint().height() - 4)))
         menu.deleteLater()

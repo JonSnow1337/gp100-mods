@@ -14,7 +14,7 @@ from shiboken6 import isValid
 from gp100mods.i18n import tr
 
 from .theme import C
-from .widgets import NoWheelComboBox
+from .widgets import Menu, NoWheelComboBox
 
 DRAG_PIXELS = 220          # pixels of mouse travel for the whole range
 FINE_FACTOR = 5            # Shift = this much finer
@@ -101,7 +101,7 @@ class Control(QWidget):
 
     # -- menu
     def _menu(self) -> QMenu:
-        menu = QMenu(self)
+        menu = Menu(self)
         menu.addAction(tr("Reset to {value}", value=self.text(self.default)), lambda: self._user_set(self.default))
         return menu
 
@@ -473,6 +473,35 @@ class Switch(QAbstractButton):
         p.drawEllipse(QRectF(x, 2, 14, 14))
 
 
+class Light(Switch):
+    """The same switch as a small light under an effect; the place to click is larger than what one sees."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(44, 26)
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        middle, on = QRectF(self.rect()).center(), self.isChecked()
+        if on or self.underMouse():
+            glow = QColor(C["ok"] if on else C["text"])
+            glow.setAlpha(110 if self.underMouse() else 60)
+            p.setBrush(glow)
+            p.drawEllipse(middle, 9, 9)
+        p.setBrush(QColor(C["ok"] if on else C["led_off"]))
+        p.drawEllipse(middle, 5, 5)
+
+    def enterEvent(self, e):
+        super().enterEvent(e)
+        self.update()
+
+    def leaveEvent(self, e):
+        super().leaveEvent(e)
+        self.update()
+
+
 MIME = "application/x-gp100-block"
 
 # what switches an effect on and off (model.FS_*): the short name, and the tags drawn on its tile
@@ -570,7 +599,8 @@ class Tile(QWidget):
     contextRequested = Signal(object)     # global position
     keyPressed = Signal(str)              # left / right: select a neighbour, move-left / move-right, more-left / more-right, remove
 
-    W, H, MIN_W = 112, 134, 64
+    W, H, MIN_W = 140, 134, 64
+    MIDDLE = 45                           # the height of the line through the pictures
 
     def __init__(self, family: str, name: str, enabled: bool, selected: bool, picture=None, position: int = 0, exp: bool = False,
                  color: str = "", footswitch: int = 0):
@@ -589,7 +619,8 @@ class Tile(QWidget):
         on_switch = "\n" + tr("Footswitch: {name}", name=FOOTSWITCH_NAMES[footswitch]) if 0 < footswitch < len(FOOTSWITCH_NAMES) else ""
         self.setToolTip(f"{family}: {name}{on_switch}\n" + tr("Click to edit  ·  drag to move  ·  right-click for more") + "\n"
                         + tr("Ctrl or Shift + click: several  ·  Ctrl+C, Ctrl+V: copy, also into another preset"))
-        self.switch = Switch()
+        self.setAttribute(Qt.WA_Hover)
+        self.switch = Light()
         self.switch.setFocusPolicy(Qt.NoFocus)                  # the tile takes the keys: Space switches it
         self.switch.setAccessibleName(tr("{name} on", name=name))
         self.switch.setParent(self)
@@ -599,7 +630,7 @@ class Tile(QWidget):
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self.switch.move((self.width() - self.switch.width()) // 2, self.height() - 26)
+        self.switch.move((self.width() - self.switch.width()) // 2, self.height() - 28)
 
     def mousePressEvent(self, e):
         if e.button() == Qt.LeftButton:
@@ -669,13 +700,11 @@ class Tile(QWidget):
         color = QColor(self.color)
         box = QRectF(1, 1, self.width() - 2, self.height() - 2)
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(C["raised"]))
-        p.drawRoundedRect(box, 10, 10)
-        tint = QColor(color)
-        tint.setAlpha(34 if self.selected else 0)
-        p.setBrush(tint)
-        p.setPen(QPen(color if self.selected else QColor(C["border"]), 2 if self.selected else 1))
-        p.drawRoundedRect(box, 10, 10)
+        if self.selected or self.underMouse():
+            tint = QColor(color if self.selected else C["text"])
+            tint.setAlpha(42 if self.selected else 12)
+            p.setBrush(tint)
+            p.drawRoundedRect(box, 12, 12)
         if self.marked:
             veil = QColor(C["accent"])
             veil.setAlpha(40)
@@ -683,11 +712,8 @@ class Tile(QWidget):
             p.setPen(QPen(QColor(C["accent"]), 2, Qt.DashLine))
             p.drawRoundedRect(box, 10, 10)
         p.setOpacity(1.0 if on else 0.35)
-        p.setPen(Qt.NoPen)
-        p.setBrush(color)
-        p.drawRoundedRect(QRectF(14, 6, self.width() - 28, 4), 2, 2)
         if self.picture is not None:
-            p.drawPixmap(int((self.width() - self.picture.width()) / 2), 17, self.picture)
+            p.drawPixmap(int((self.width() - self.picture.width()) / 2), int(self.MIDDLE - self.picture.height() / 2), self.picture)
         p.setOpacity(1.0)
         area = QRectF(4, 71, self.width() - 8, 34)
         text, f = self._name_lines(int(area.width()))
@@ -721,6 +747,7 @@ class AddTile(QWidget):
 
     def __init__(self, enabled: bool = True):
         super().__init__()
+        self.setAttribute(Qt.WA_Hover)
         self.setFixedSize(44, Tile.H)
         self.setEnabled(enabled)
         self.setCursor(Qt.PointingHandCursor)
@@ -744,16 +771,16 @@ class AddTile(QWidget):
     def paintEvent(self, _):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
-        col = QColor(C["accent"] if self.isEnabled() else C["border"])
-        p.setBrush(Qt.NoBrush)
-        p.setPen(QPen(col, 1, Qt.DashLine))
-        p.drawRoundedRect(QRectF(1, 1, self.width() - 2, self.height() - 2), 8, 8)
-        p.setPen(QPen(col, 3, Qt.SolidLine, Qt.RoundCap))
-        cx, cy = self.width() / 2, self.height() / 2 - 6
-        p.drawLine(int(cx - 9), int(cy), int(cx + 9), int(cy))
-        p.drawLine(int(cx), int(cy - 9), int(cx), int(cy + 9))
-        f = QFont(self.font()); f.setPointSize(9); p.setFont(f)
-        p.drawText(QRectF(0, cy + 14, self.width(), 20), Qt.AlignCenter, tr("Add ").strip())      # a key of its own: this tile is narrow
+        cx, cy = self.width() / 2, Tile.MIDDLE
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(C["button_hover"] if self.underMouse() else C["button"]))
+        p.drawEllipse(QPointF(cx, cy), 18, 18)
+        p.setPen(QPen(QColor(C["text"] if self.isEnabled() else C["disabled"]), 2, Qt.SolidLine, Qt.RoundCap))
+        p.drawLine(QPointF(cx - 6, cy), QPointF(cx + 6, cy))
+        p.drawLine(QPointF(cx, cy - 6), QPointF(cx, cy + 6))
+        f = QFont(self.font()); f.setPixelSize(12); p.setFont(f)
+        p.setPen(QColor(C["muted"]))
+        p.drawText(QRectF(0, 71, self.width(), 34), Qt.AlignCenter, tr("Add ").strip())      # a key of its own: this tile is narrow
         if self.hasFocus():
             focus_ring(p, QRectF(1, 1, self.width() - 2, self.height() - 2), 8)
 
@@ -835,8 +862,17 @@ class ChainStrip(QWidget):
             self.moveRequested.emit(source, target)
 
     def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(QColor(C["off"]), 2))                  # the cable from one effect to the next
+        shown = [w for i in range(self.row.count()) if (w := self.row.itemAt(i).widget()) and not w.isHidden()]
+        half = lambda w: (w.picture.width() / 2 if getattr(w, "picture", None) is not None else 18) + 8      # noqa: E731
+        for a, b in zip(shown, shown[1:]):
+            y = a.y() + Tile.MIDDLE
+            x0, x1 = a.geometry().center().x() + half(a), b.geometry().center().x() - half(b)
+            if x1 - x0 > 3:
+                p.drawLine(QPointF(x0, y), QPointF(x1, y))
         if self._marker is not None:
-            p = QPainter(self)
             p.setPen(QPen(QColor(C["accent"]), 3, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(self._marker, 4, self._marker, self.height() - 4)
 

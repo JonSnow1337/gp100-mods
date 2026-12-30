@@ -8,10 +8,10 @@ import time
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QObject, QPoint, QPointF, QPropertyAnimation, QTimer, Qt, Signal
+from PySide6.QtCore import QAbstractAnimation, QEasingCurve, QEvent, QObject, QPoint, QPointF, QPropertyAnimation, QRectF, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLabel,
-                               QLineEdit, QMenu, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QStackedWidget, QVBoxLayout,
+                               QLineEdit, QMessageBox, QProgressBar, QPushButton, QScrollArea, QSizePolicy, QSlider, QSpinBox, QStackedWidget, QVBoxLayout,
                                QWidget, QWidgetAction)
 
 from gp100mods import fxbuilder as fx
@@ -28,20 +28,22 @@ from .fx_graph_view import KNOB_COLORS, GraphScene, GraphView, choices, is_int
 from .fx_guide import MISSIONS, BlockCard, Coach, GuidePage
 from .fx_library import AskAiWindow, JsonWindow, LibraryWidget
 from .fx_palette import BlockPalette, QuickAdd, block_names
+from .pieces import Panel, RoundPlay, SegmentBox, hair, quiet, round_button, section, soft, transport
 from .side_panels import SidePanels
-from .widgets import app_settings, ask_save_path, label
+from .widgets import NoWheelComboBox, Menu, app_settings, ask_save_path, label
 
 C = theme.C
+NARROW = 1000                 # width of the page below which the list of blocks is behind a button
 UNITS = ["", "Hz", "ms", "%", "dB", "x"]
 
 
 class CpuBar(QWidget):
-    """The effect's cost as a health bar: fills, turns amber past half and red (and shakes) when it does not fit."""
+    """What the effect costs, as a thin line with its number: amber past half, red (and shaking) when it does not fit."""
 
     def __init__(self, what: str):
         super().__init__()
-        self.setFixedHeight(26)
-        self.setMinimumWidth(150)
+        self.setFixedHeight(32)
+        self.setMinimumWidth(120)
         self.what = what
         self.cost, self.limit, self.calm = 0, 76, False
         self._shake = 0.0
@@ -69,20 +71,20 @@ class CpuBar(QWidget):
         frac = min(1.0, self.cost / self.limit) if self.limit else 0.0
         pct = round(100 * self.cost / self.limit) if self.limit else 0
         col = QColor(C["danger"] if self.over else C["warn"] if frac > 0.5 else C["ok"])
-        r = self.rect().adjusted(2, 3, -2, -3)
-        r.translate(int(self._shake), 0)
-        p.setPen(QPen(QColor(C["border"]), 1))
-        p.setBrush(QColor(C["input"]))
-        p.drawRoundedRect(r, 9, 9)
+        p.translate(self._shake, 0)
+        words = QRectF(2, 2, self.width() - 4, 18)
+        p.setPen(QColor(C["muted"]))
+        p.drawText(words, Qt.AlignVCenter | Qt.AlignLeft, self.what)
+        p.setPen(col if frac > 0.5 else QColor(C["text"]))
+        p.drawText(words, Qt.AlignVCenter | Qt.AlignRight, f"{pct}%")
+        line = QRectF(2, 24, self.width() - 4, 4)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(C["track"]))
+        p.drawRoundedRect(line, 2, 2)
         if frac > 0:
-            fill = r.adjusted(2, 2, -2, -2)
-            fill.setWidth(max(14, int(fill.width() * frac)))
-            p.setPen(Qt.NoPen)
+            line.setWidth(max(4.0, line.width() * frac))
             p.setBrush(col)
-            p.drawRoundedRect(fill, 7, 7)
-        p.setPen(QColor(C["text"]))
-        text = self.what.format(pct=pct) + ("  " + tr("too much: it does not fit") if self.over else "")
-        p.drawText(r.adjusted(12, 0, -12, 0), Qt.AlignVCenter | Qt.AlignRight, text)
+            p.drawRoundedRect(line, 2, 2)
 
 
 class SendDialog(QDialog):
@@ -98,9 +100,12 @@ class SendDialog(QDialog):
         self.picked = slot is not None                # the person chose the slot: a fresh list from the pedal does not move it
         self.sending = False
         lay = QVBoxLayout(self)
+        lay.setContentsMargins(24, 20, 24, 18)
+        lay.setSpacing(10)
+        lay.addWidget(label(tr("Send to the pedal"), role="h2"))
         lay.addWidget(label(tr("Put “{name}” into one of the pedal's 16 user effect slots. It then shows in the User group, "
-                               "on the pedal and in the Editor.", name=name)))
-        self.combo = QComboBox()
+                               "on the pedal and in the Editor.", name=name), role="small"))
+        self.combo = NoWheelComboBox()
         self.combo.addItems([str(i + 1) for i in range(16)])
         self.combo.setCurrentIndex(slot or 0)
         lay.addWidget(self.combo)
@@ -434,7 +439,7 @@ class SwitchRow(_ControlRow):
         d.addWidget(self.add)
         line = QHBoxLayout()
         line.addWidget(label(tr("starts on"), role="small", wrap=False))
-        self.start = _wide(QComboBox())
+        self.start = _wide(NoWheelComboBox())
         self.start.addItems(names)
         self.start.setCurrentIndex(int(c["default"]))
         self.start.activated.connect(lambda i: self.edited.emit(index, "default", float(i)))
@@ -456,7 +461,7 @@ class SwitchRow(_ControlRow):
             line.addWidget(what, 1)
             listed = choices(prm)
             if listed:
-                w = QComboBox()
+                w = NoWheelComboBox()
                 for v, name in listed:
                     w.addItem(tr(name), float(v))
                 w.setCurrentIndex(max(0, w.findData(float(round(value)))))
@@ -535,7 +540,7 @@ class KnobRow(_ControlRow):
         self.name.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)     # the panel is narrow: share what there is
         self.name.editingFinished.connect(lambda: self.edited.emit(index, "name", self.name.text().strip() or c["name"]))
         top.addWidget(self.name, 1)
-        self.unit = QComboBox()
+        self.unit = NoWheelComboBox()
         self.unit.addItems([tr(u) if u else tr("no unit") for u in UNITS])
         self.unit.setCurrentIndex(UNITS.index(c.get("unit", "")))
         self.unit.currentIndexChanged.connect(lambda i: self.edited.emit(index, "unit", UNITS[i]))
@@ -667,80 +672,84 @@ class FxPage(QWidget):
         outer.setSpacing(8)
         head = QHBoxLayout()
         head.setSpacing(8)
-        self.back_btn = QPushButton("←")
-        self.back_btn.setToolTip(tr("Back to the effects"))
-        self.back_btn.setAccessibleName(tr("Back to the effects"))
-        self.back_btn.setStyleSheet("QPushButton { padding-left: 10px; padding-right: 10px; }")
-        self.back_btn.clicked.connect(self.leave)
+        self.back_btn = round_button("‹", tr("Back to the effects"), self.leave.emit)
         head.addWidget(self.back_btn)
-        title = self.title = label(tr("Effect builder"), role="h1", wrap=False)
-        title.setContentsMargins(0, 0, 10, 0)
-        head.addWidget(title)
         self.name = QLineEdit()
+        self.name.setObjectName("presetName")
+        self.name.setAccessibleName(tr("Effect name"))
+        self.name.setToolTip(tr("Click to rename"))
         self.name.setMaxLength(fx.compile.NAME_MAX)
-        self.name.setFixedWidth(110)
         self.name.setPlaceholderText(tr("Effect name"))
         self.name.editingFinished.connect(self._name_edited)
+        self.name.textChanged.connect(self._fit_name)
         head.addWidget(self.name)
+        self.open_tag = QLabel()                      # what kind of effect is open, and whether it is saved
+        self.open_tag.setTextFormat(Qt.RichText)
+        self.open_tag.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        head.addWidget(self.open_tag, 1)
         self.btn = {}
+        self.block_btn = soft(tr("+ Block"), self._pick_block, tr("Add a block"))      # where the list of blocks has no room
+        self.block_btn.hide()
+        head.addWidget(self.block_btn)
+        self.btn["save"] = soft(tr("Save"), self.save, tr("Keep it in My effects (Ctrl+S)"))          # only while there is something to save
+        self.btn["undo"] = round_button("↶", tr("Undo (Ctrl+Z)"), self.undo)
+        self.btn["redo"] = round_button("↷", tr("Redo (Ctrl+Shift+Z)"), self.redo)
+        self.btn["guide"] = round_button("?", tr("Learn the builder in six short missions, and what every block does"), self.show_guide)
+        self.btn["more"] = round_button("⋯", tr("Save, open, examples, panels"))
+        for key in ("save", "undo", "redo", "guide", "more"):
+            head.addWidget(self.btn[key])
+        self.btn["guide"].setAccessibleName(tr("Guide"))
+        self.btn["save_new"] = QPushButton(tr("Save as new…"), self)              # stands in the menu, which presses it
+        self.btn["save_new"].clicked.connect(lambda _=False: self.save_as_new())
+        self.btn["save_new"].hide()
+        self.send_btn = QPushButton(tr("Send to pedal…"))
+        self.send_btn.setProperty("primary", True)
+        self.send_btn.clicked.connect(lambda: self.send())      # not the click's `checked` value: False would mean slot 1
+        head.addSpacing(4)
+        head.addWidget(self.send_btn)
 
-        def button(key, text, fn=None, tip=""):
-            b = QPushButton(text)
-            if fn is not None:
-                b.clicked.connect(lambda _=False, fn=fn: fn())
-            b.setStyleSheet("QPushButton { padding-left: 8px; padding-right: 8px; }")          # the title fits beside them
-            b.setToolTip(tip)
-            self.btn[key] = b
-            head.addWidget(b)
-            return b
-
-        button("undo", tr("Undo"), self.undo, tr("Undo (Ctrl+Z)"))
-        button("redo", tr("Redo"), self.redo, tr("Redo (Ctrl+Shift+Z)"))
-        button("fit", tr("Fit ").strip(), lambda: self.view.fit(), tr("Show the whole effect"))      # "Fit" alone is the size of a picture elsewhere
-        head.addStretch(1)
-        button("guide", tr("Guide"), self.show_guide, tr("Learn the builder in six short missions, and what every block does"))
-        self.btn["guide"].setProperty("primary", True)
-        button("file", tr("File"))
-        button("save", tr("Save"), self.save, tr("Keep it in My effects (Ctrl+S)"))
-        button("save_new", tr("Save as new…"), self.save_as_new).hide()          # only for an effect that is already in My effects
-        button("panels", tr("Panels"))
-        self.file_menu = QMenu(self)
+        self.file_menu = Menu(self)
+        self.save_action = self.file_menu.addAction(tr("Save"), self.save)
+        self.save_new_action = self.file_menu.addAction(tr("Save as new…"), self.save_as_new)     # only for an effect that is already in My effects
+        self.file_menu.addSeparator()
         self.file_menu.addAction(tr("Empty ").strip(), self.new)                 # not the "Empty" of a slot
         self.examples_menu = self.file_menu.addMenu(tr("From an example"))
         for e in library.examples():
             self.examples_menu.addAction(e.name, lambda e=e: self.open_entry(e)).setToolTip(fx_texts.effect(e.path.stem))
         self.examples_menu.setToolTipsVisible(True)
         self.file_menu.addAction(tr("Ask an AI…"), self.show_ask_ai)
-        self.file_menu.addAction(tr("View or edit as JSON…"), self.show_json)
         self.file_menu.addSeparator()
         self.file_menu.addAction(tr("Open…"), self.open)
         export = self.file_menu.addAction(tr("Export…"), self.export_file)
         export.setToolTip(tr("Save a copy of the effect as a file anywhere (to share it)."))
+        self.file_menu.addAction(tr("View or edit as JSON…"), self.show_json)
+        self.file_menu.addSeparator()
+        self.file_menu.addAction(tr("Show the whole effect"), lambda: self.view.fit())
         self.file_menu.setToolTipsVisible(True)
-        self.btn["file"].setMenu(self.file_menu)
+        self.file_menu.aboutToShow.connect(self._fill_menu)
+        self.btn["more"].setMenu(self.file_menu)
+        self.btn["more"].setStyleSheet("QPushButton::menu-indicator { image: none; width: 0; }")
         outer.addLayout(head)
 
-        self.sides = mid = SidePanels(8)
+        self.sides = mid = SidePanels(14)
 
         # ---- left: the blocks, or the effects
-        self.left = QWidget()
-        lv = QVBoxLayout(self.left)
-        lv.setContentsMargins(0, 0, 0, 0)
-        lv.setSpacing(6)
-        tabs = QHBoxLayout()
-        tabs.setSpacing(4)
+        self.left = Panel(margins=(12, 12, 10, 12), spacing=10)
+        lv = self.left.body
+        tabs = SegmentBox()
+        tabs.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         self.left_stack = QStackedWidget()
         self.tabs = []
         for i, text in enumerate((tr("Blocks"), tr("Effects"))):
             b = QPushButton(text)
             b.setCheckable(True)
             b.setAutoExclusive(True)
-            b.setStyleSheet(f"QPushButton {{ padding: 6px 4px; border: none; border-radius: 6px; font-weight: 600; background: transparent; "
-                            f"color: {C['muted']}; }} QPushButton:checked {{ background: {C['raised']}; color: {C['accent']}; }}")
+            b.setProperty("seg", True)
+            b.setStyleSheet("padding-left: 4px; padding-right: 4px;")
             b.clicked.connect(lambda _=False, i=i: self.show_tab(i))
-            tabs.addWidget(b, 1)
+            tabs.row.addWidget(b, 1)
             self.tabs.append(b)
-        lv.addLayout(tabs)
+        lv.addWidget(tabs)
         self.palette_panel = BlockPalette()
         self.palette_panel.picked.connect(self.add_block)
         self.add_buttons = self.palette_panel.buttons
@@ -756,10 +765,7 @@ class FxPage(QWidget):
         self.library.changed.connect(self._show_open_effect)
         self.left_stack.addWidget(self.library)
         lv.addWidget(self.left_stack, 1)
-        ask = QPushButton(tr("Ask an AI…"))                 # under both tabs: always in sight
-        ask.setToolTip(tr("Let a chatbot design an effect for you."))
-        ask.setStyleSheet(f"QPushButton {{ border-color: {C['accent']}; color: {C['accent']}; font-weight: 600; }}")
-        ask.clicked.connect(self.show_ask_ai)
+        ask = soft("✦  " + tr("Ask an AI…"), self.show_ask_ai, tr("Let a chatbot design an effect for you."))      # under both tabs: always in sight
         self.btn["ask"] = ask
         lv.addWidget(ask)
         mid.add_panel(self.left, "fx/left_width", 206, 206)
@@ -767,16 +773,10 @@ class FxPage(QWidget):
         # ---- the canvas
         frame = QFrame()
         frame.setObjectName("graphFrame")
-        frame.setStyleSheet(f"QFrame#graphFrame {{ border: 1px solid {C['border']}; border-radius: 12px; }}")
+        frame.setStyleSheet("QFrame#graphFrame { border: none; }")
         fl = QVBoxLayout(frame)
         fl.setContentsMargins(2, 2, 2, 2)
         fl.setSpacing(0)
-        self.open_tag = QLabel()                      # which effect is open, always in sight
-        self.open_tag.setTextFormat(Qt.RichText)
-        self.open_tag.setStyleSheet(f"QLabel {{ background: {C['raised']}; border: none; border-left: 3px solid {C['accent']}; "
-                                    "border-top-left-radius: 10px; border-top-right-radius: 10px; padding: 6px 12px; }")
-        self.open_tag.setWordWrap(True)
-        fl.addWidget(self.open_tag)
         self.coach = Coach(self)
         self.coach.ended.connect(self.end_mission)
         self.coach.show_guide.connect(lambda: (self.end_mission(), self.show_guide()))
@@ -790,18 +790,18 @@ class FxPage(QWidget):
         # ---- right: the pedal knobs
         kn = QWidget()
         kl = QVBoxLayout(kn)
-        kl.setContentsMargins(0, 2, 4, 0)
-        kl.setSpacing(6)
+        kl.setContentsMargins(0, 0, 4, 0)
+        kl.setSpacing(8)
         self.block_card = BlockCard()
         kl.addWidget(self.block_card)
         self.scene.selected.connect(self._show_block)
-        cap = label(tr("PEDAL KNOBS"), role="caps", wrap=False)
+        cap = section(tr("Knobs on the pedal"))
         cap.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)           # must not widen the panel (Windows fonts are wide)
         kl.addWidget(cap)
         self.knobs = QVBoxLayout()
         self.knobs.setSpacing(6)
         kl.addLayout(self.knobs)
-        add = QPushButton(tr("Add knob"))
+        add = quiet("+  " + tr("Add knob"))
         add.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
         add.clicked.connect(self.add_knob)
         kl.addWidget(add)
@@ -811,37 +811,40 @@ class FxPage(QWidget):
         self.right.setFrameShape(QFrame.NoFrame)
         self.right.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.right.setWidget(kn)
-        mid.add_panel(self.right, "fx/right_width", 214, 214)
+        self.cpu, self.mem = CpuBar(tr("Power")), CpuBar(tr("Echo memory"))
+        self.cpu.setToolTip(tr("How much of the pedal's power the effect takes"))
+        self.mem.setToolTip(tr("Delays and diffusers keep their sound in memory: longer times need more. The pedal has a fixed amount for one effect."))
+        self.right_side = Panel(margins=(14, 14, 10, 12), spacing=8)
+        self.right_side.body.addWidget(self.right, 1)
+        self.right_side.body.addWidget(hair())
+        self.right_side.body.addWidget(self.cpu)
+        self.right_side.body.addWidget(self.mem)
+        mid.add_panel(self.right_side, "fx/right_width", 238, 238)
         outer.addWidget(mid, 1)
 
-        self.panels_menu = QMenu(self)
+        self.panels_menu = Menu(self)
         self.panel_actions = {}
-        for key, text, widget in (("left", tr("Blocks and effects"), self.left), ("right", tr("Pedal knobs"), self.right)):
+        for key, text, widget in (("left", tr("Blocks and effects"), self.left), ("right", tr("Pedal knobs"), self.right_side)):
             act = self.panels_menu.addAction(text)
             act.setCheckable(True)
             on = app_settings().value(f"fx/panel_{key}", True, type=bool)
             act.setChecked(on)
-            widget.setVisible(on)
-            act.toggled.connect(lambda on, key=key, w=widget: (w.setVisible(on), app_settings().setValue(f"fx/panel_{key}", on)))
+            act.toggled.connect(lambda on, key=key: (app_settings().setValue(f"fx/panel_{key}", on), self._place_panels()))
             self.panel_actions[key] = act
-        self.btn["panels"].setMenu(self.panels_menu)
+        self.panels_menu.setTitle(tr("Panels"))
+        self.file_menu.addMenu(self.panels_menu)
+        self.in_mission = False                       # a mission points at the list of blocks: then it is there in a small window too
         self.show_tab(int(app_settings().value("fx/tab", 0)))
 
         self.problem = label("", role="small")
         outer.addWidget(self.problem)
 
-        # ---- bottom: hear it, what it costs, send it
-        bar = QHBoxLayout()
-        bar.setSpacing(8)
-        self.play = QPushButton(tr("▶  Play riff"))
-        self.play.setFixedWidth(108)
-        self.play.clicked.connect(self.toggle_play)
-        bar.addWidget(self.play)
-        self.source_box = QComboBox()
+        # ---- in the bar below every page: hear it
+        self.play = RoundPlay(tr("▶  Play riff"), self.toggle_play, tr("Play a riff through the effect"))
+        self.source_box = NoWheelComboBox()
         self.source_box.addItems([tr("Built-in riff"), tr("My WAV file…")])
         self.source_box.activated.connect(self._source_picked)
         self.source_box.setFixedWidth(max(130, self.source_box.sizeHint().width()))
-        bar.addWidget(self.source_box)
         riff = QWidget()                              # the rarer settings of the riff player, in a menu
         rl = QVBoxLayout(riff)
         rl.setContentsMargins(10, 8, 10, 8)
@@ -859,43 +862,52 @@ class FxPage(QWidget):
         self.export_btn = QPushButton(tr("Save sound…"))
         self.export_btn.setToolTip(tr("Render the riff through the effect into a WAV file."))
         rl.addWidget(self.export_btn)
-        self.riff_menu = QMenu(self)
+        self.riff_menu = Menu(self)
         act = QWidgetAction(self.riff_menu)
         act.setDefaultWidget(riff)
         self.riff_menu.addAction(act)
         self.export_btn.clicked.connect(lambda: (self.riff_menu.close(), self.export_wav()))
-        more = QPushButton(tr("Riff options"))
-        more.setToolTip(tr("Amp, motion, save the sound as a file"))
+        more = quiet(tr("Riff options"), None, tr("Amp, motion, save the sound as a file"))
         more.setMenu(self.riff_menu)
         self.btn["riff"] = more
-        bar.addWidget(more)
-        bars = QVBoxLayout()
-        bars.setSpacing(0)
-        self.cpu = CpuBar(tr("{pct}% of the DSP"))
-        self.mem = CpuBar(tr("{pct}% echo memory"))
-        self.mem.setToolTip(tr("Delays and diffusers keep their sound in memory: longer times need more. The pedal has a fixed amount for one effect."))
-        bars.addWidget(self.cpu)
-        bars.addWidget(self.mem)
-        bar.addLayout(bars, 1)
-        self.send_btn = QPushButton(tr("Send to pedal…"))
-        self.send_btn.setProperty("primary", True)
-        self.send_btn.clicked.connect(lambda: self.send())      # not the click's `checked` value: False would mean slot 1
-        bar.addWidget(self.send_btn)
-        outer.addLayout(bar)
+        room = QWidget()
+        self.bar = transport(self.play, label(tr("Riff"), role="strong", wrap=False), label(tr("through this effect"), role="small", wrap=False),
+                             self.source_box, more, (room, 1))
         self.guide = None                             # made when it is opened
         guard_wheel(self)
         QShortcut(QKeySequence.Save, self, activated=self.save)
 
-    def _fit_title(self):
-        """In a small window the buttons need the room of the page's title: half a title helps nobody, the menu has it too."""
-        lay = self.layout().itemAt(0).layout()
-        others = sum(lay.itemAt(i).sizeHint().width() + lay.spacing() for i in range(1, lay.count()) if lay.itemAt(i).widget() is None or
-                     not lay.itemAt(i).widget().isHidden())
-        self.title.setVisible(self.title.sizeHint().width() + others <= self.width())
+    def transport(self) -> QWidget:
+        """What the bar below shows while this page is open."""
+        return self.bar
+
+    def _fit_name(self, _=""):
+        """As wide as the name, so that what belongs to it stands beside it."""
+        self.name.ensurePolished()
+        self.name.setFixedWidth(max(90, self.name.fontMetrics().horizontalAdvance(self.name.text() or self.name.placeholderText()) + 24))
+
+    def _fill_menu(self):
+        self.save_new_action.setVisible(not self.btn["save_new"].isHidden())
+
+    def _place_panels(self):
+        """In a small window the canvas needs the room of the list of blocks; "+ Block" has them too."""
+        narrow = self.width() < NARROW and not self.in_mission
+        shown = self.panel_actions["left"].isChecked() and not narrow
+        if shown == self.left.isHidden() and self.isVisible():
+            QTimer.singleShot(0, self.view, lambda: self.view.fit(readable=True))          # the canvas has another width now
+        self.left.setVisible(shown)
+        self.right_side.setVisible(self.panel_actions["right"].isChecked())
+        self.block_btn.setVisible(self.left.isHidden())
+        self.sides.place()
+
+    def _pick_block(self):
+        self.quick_add(self.view.mapToScene(self.view.viewport().rect().center()), None)
+        self.popup.open_at(self.block_btn.mapToGlobal(QPoint(0, self.block_btn.height() + 4)))
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self._fit_title()
+        self._place_panels()
+        self._show_open_effect()
         if self.guide is not None:
             self.guide.setGeometry(self.rect())
 
@@ -920,6 +932,8 @@ class FxPage(QWidget):
         self.show_tab(0)
         self.path, self.origin = None, "new"
         self.load_graph(MISSIONS[index].start())
+        self.in_mission = True
+        self._place_panels()
         self.coach.start(index)
         self._show_open_effect()
 
@@ -927,6 +941,8 @@ class FxPage(QWidget):
         """Back to the effect that was open before the missions, as it was."""
         if self._is_mine():                           # the last mission's effect was saved: go on with that one
             self.coach.stop()
+            self.in_mission = False
+            self._place_panels()
             if self.dirty:
                 self._draft_timer.start(2500)
             self._show_open_effect()
@@ -1024,6 +1040,8 @@ class FxPage(QWidget):
     # ------------------------------------------------------------ the graph as a document
     def load_graph(self, graph: Graph):
         self.coach.stop()                             # another effect is opened: the mission is over
+        self.in_mission = False
+        self._place_panels()
         if self.curve_window is not None:             # it draws a block of the effect that was open
             self.curve_window.close()
         self.knob_values.clear()                      # the knobs of the new effect start where it says
@@ -1196,23 +1214,26 @@ class FxPage(QWidget):
             self._set_name(self.saved_name)
 
     def _show_open_effect(self):
-        """The strip over the canvas, the highlighted list entry and the save buttons."""
+        """The words beside the name, the highlighted list entry and the save buttons."""
         mine = self._is_mine()
         example = isinstance(self.origin, str) and self.origin.endswith(".ogfx")
         where = (tr("in My effects") if mine else tr("example") if example else
                  tr("from pedal slot {slot}", slot=self.origin + 1) if isinstance(self.origin, int) else
                  tr("from an AI") if self.origin == "ai" else tr("practice, nothing is saved") if self.coach.practice else tr("new effect"))
-        text = (f"<span style='font-size:16px; font-weight:700'>{html.escape(self.graph.name)}</span>"
-                f"&nbsp;&nbsp;<span style='color:{C['muted']}; font-size:12px'>{where}</span>")
+        text = f"<span style='color:{C['muted']}'>{where}</span>"
         if self.dirty and not self.coach.practice:
-            text += f"&nbsp;&nbsp;<span style='color:{C['accent']}; font-size:12px'>● {tr('not saved')}</span>"
+            text += f"&nbsp;&nbsp;<span style='color:{C['warn']}'>● {tr('not saved')}</span>"
         if example and (about := fx_texts.effect(Path(self.origin).stem)):
-            text += f"<br><span style='font-size:12px'>{html.escape(about)}</span>"
+            if self.width() >= 1100:
+                text += f"<span style='color:{C['muted']}'>&nbsp;&nbsp;·&nbsp;&nbsp;{html.escape(about)}</span>"
+        else:
+            about = ""
         self.open_tag.setText(text)
+        self.open_tag.setToolTip(about)
         self.library.set_current(str(self.path) if mine else self.origin if example or isinstance(self.origin, int) else None, self.dirty)
         self.btn["save_new"].setVisible(mine)
         self.btn["save_new"].setToolTip(tr("Keep “{name}” as it is and save this as another effect", name=self.saved_name) if mine else "")
-        self._fit_title()
+        self.btn["save"].setVisible(self.dirty and not self.coach.practice)
         self.btn["save"].setToolTip(tr("Replaces “{name}” in My effects (Ctrl+S)", name=self.saved_name) if mine else tr("Keep it in My effects (Ctrl+S)"))
 
     def _finished(self) -> bool:

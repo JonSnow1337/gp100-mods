@@ -170,7 +170,7 @@ def test_generate_is_off_while_it_does_not_fit(og):
     with pytest.raises(ValueError):
         og.build_bytes()
     og.remove_presets([0])
-    assert og.generate.isEnabled() and og.why.text().startswith("Ready.")
+    assert og.generate.isEnabled() and og.update_btn.isEnabled() and "2 minutes" in og.why.text()
     use_animation(og, F.AREA_BYTES - 100)                                        # too big even for the empty list of presets that always goes in
     assert not og.generate.isEnabled()
     og.clear_presets()

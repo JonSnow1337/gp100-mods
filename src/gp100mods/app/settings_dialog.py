@@ -238,7 +238,7 @@ class FirstRunDialog(QDialog):
         body.addWidget(self.picker)
         body.addStretch(1)
         foot = QHBoxLayout()
-        note = QLabel(tr("You can change this any time on the Pedal settings page."))
+        note = QLabel(tr("You can change this any time under Pedal → Sound and USB."))
         note.setProperty("role", "small")
         foot.addWidget(note)
         foot.addStretch(1)

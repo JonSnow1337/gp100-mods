@@ -260,7 +260,7 @@ class SpectrumCard(Card):
     def words(self) -> str:
         s = self.spectrum
         if self.sound.all_dry:
-            return tr("The pedal sends the guitar without effects. Choose “The guitar with effects” under Pedal settings to see the preset.")
+            return tr("The pedal sends the guitar without effects. Choose “The guitar with effects” under Pedal → Sound and USB to see the preset.")
         if not s.settled:
             return tr("Play for a few seconds, the way you want to use this sound.")
         if self.held is None:

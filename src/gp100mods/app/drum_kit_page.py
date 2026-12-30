@@ -8,7 +8,7 @@ import numpy as np
 from PySide6.QtCore import QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMessageBox, QPushButton, QScrollArea,
-                               QVBoxLayout, QWidget)
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 from gp100mods import drum_mix, drums
 from gp100mods.editor.protocol import GENRES, STYLES
@@ -17,12 +17,14 @@ from gp100mods.music import beats
 
 from .learn_widgets import button
 from .look import help_button
+from .pieces import READING_WIDTH, Panel, RoundPlay, hair, quiet, section, soft, transport
 from .theme import C, keyboard_focus
-from .widgets import Card, NoWheelComboBox, NoWheelSlider, app_settings, centred, label
+from .widgets import Card, NoWheelComboBox, NoWheelSlider, app_settings, label
 
 FIRST_STYLE = STYLES.index(("Rock", "Rock 1"))
 VOLUME = "drum_kits/volume"                               # percent, of this page only
-KITS_PER_ROW, STYLES_PER_ROW = 4, 8
+KITS_PER_ROW, STYLES_PER_ROW = 4, 7
+NARROW = 780                                              # width below which three kits stand side by side
 
 
 def clear(layout):
@@ -96,12 +98,15 @@ class KitCard(QPushButton):
         self.id = id_
         self.setProperty("segment", True)
         self.setCheckable(True)
-        self.setMinimumHeight(100)
+        self.setFixedHeight(68)
+        self.setCursor(Qt.PointingHandCursor)
         self.setAccessibleName(f"{name}, {about}")
+        self.setToolTip(credit)
+        self.credit = credit
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 8, 12, 8)
-        lay.setSpacing(2)
-        for text, role in ((name, "strong"), (about, "small"), (credit, "small")):
+        lay.setSpacing(1)
+        for text, role in ((name, "strong"), (about, "small")):
             w = label(text, role=role)
             w.setAttribute(Qt.WA_TransparentForMouseEvents)
             lay.addWidget(w)
@@ -147,42 +152,68 @@ class Steps(QWidget):
 
 
 class SoundRow:
-    """One of the 13 sounds in the table: hear it, where it comes from, how loud."""
+    """One of the 13 sounds: its fader in the mix, and what else can be set about it, which is shown for the chosen one."""
 
-    def __init__(self, page, grid, slot: int):
+    def __init__(self, page, faders, details, slot: int):
         self.slot = slot
         name = tr(drum_mix.SLOT_NAMES[slot])
-        self.hear = button(name, lambda: page.hear(slot), tip=tr("Click to hear it"))
+        self.level = NoWheelSlider(Qt.Vertical)
+        self.level.setAccessibleName(tr("{sound}: level", sound=name))
+        self.level.setRange(0, drum_mix.LOUDEST)
+        self.level.setSingleStep(5)
+        self.level.setFixedSize(26, 120)
+        self.level.valueChanged.connect(lambda v: page.set_level(slot, v))
+        self.level.sliderPressed.connect(lambda: page.select(slot))
+        self.level.sliderReleased.connect(lambda: page.hear_quietly(slot))
+        self.percent = label("", role="small", wrap=False)
+        self.percent.setAlignment(Qt.AlignCenter)
+        self.pick = QPushButton(name.replace(" ", "\n"))
+        self.pick.setCheckable(True)
+        self.pick.setProperty("quiet", True)
+        self.pick.setCursor(Qt.PointingHandCursor)
+        self.pick.setToolTip(tr("Click to hear it"))
+        self.pick.setAccessibleName(name)
+        self.pick.setStyleSheet(f"QPushButton {{ font-size: 11px; padding: 2px 0; min-height: 30px; }} QPushButton:checked {{ background: {C['raised']}; color: {C['text']}; }}")
+        self.pick.clicked.connect(lambda _=False: (page.select(slot), page.hear(slot)))
+        column = QVBoxLayout()
+        column.setSpacing(5)
+        column.addWidget(self.percent)
+        column.addWidget(self.level, 0, Qt.AlignHCenter)
+        column.addWidget(self.pick)
+        faders.addLayout(column, 1)
+
         self.source = NoWheelComboBox()
         self.source.setAccessibleName(tr("{sound}: kit", sound=name))
         for kit in drums.KITS:
             self.source.addItem(kit.name, kit.id)
         self.source.activated.connect(lambda _: page.set_source(slot, self.source.currentData()))
-        self.level = NoWheelSlider(Qt.Horizontal)
-        self.level.setAccessibleName(tr("{sound}: level", sound=name))
-        self.level.setRange(0, drum_mix.LOUDEST)
-        self.level.setSingleStep(5)
-        self.level.valueChanged.connect(lambda v: page.set_level(slot, v))
-        self.level.sliderReleased.connect(lambda: page.hear_quietly(slot))
-        self.percent = label("", role="small", wrap=False)
-        self.percent.setMinimumWidth(44)
+        self.hear = soft(tr("Hear it"), lambda: page.hear(slot))
         self.mute = QPushButton(tr("Mute"))
         self.mute.setProperty("chip", True)
         self.mute.setCheckable(True)
         self.mute.setAccessibleName(tr("{sound}: mute", sound=name))
         self.mute.clicked.connect(lambda on: page.set_mute(slot, on))
         self.note = label("", role="small", wrap=False)
-        self.note.setMinimumWidth(90)
-        for column, w in enumerate((self.hear, self.source, self.level, self.percent, self.mute, self.note)):
-            grid.addWidget(w, slot, column)
+        self.detail = QWidget()
+        row = QHBoxLayout(self.detail)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(12)
+        row.addWidget(label(name, role="strong", wrap=False))
+        row.addWidget(label(tr("from"), muted=True, wrap=False))
+        for w in (self.source, self.hear, self.mute, self.note):
+            row.addWidget(w)
+        row.addStretch(1)
+        details.addWidget(self.detail)
 
     def show(self, mix: drum_mix.Mix):
         self.source.setCurrentIndex(self.source.findData(mix.source(self.slot)))
         self.level.blockSignals(True)
         self.level.setValue(mix.levels.get(self.slot, 100))
         self.level.blockSignals(False)
-        self.percent.setText(f"{self.level.value()} %")
-        self.mute.setChecked(self.slot in mix.muted)
+        muted = self.slot in mix.muted
+        self.percent.setText(tr("off") if muted else f"{self.level.value()}%")
+        self.level.setEnabled(not muted)
+        self.mute.setChecked(muted)
 
 
 class DrumKitPage(QWidget):
@@ -196,62 +227,73 @@ class DrumKitPage(QWidget):
         self.player = self.groove = None
         self.extra, self.heard = [], []                       # sounds clicked while it plays; (time, tick) of what will be heard
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 16, 24, 0)
+        outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(12)
-        top = QHBoxLayout()
-        top.setSpacing(10)
-        top.addWidget(button("‹ " + tr("Firmware"), self.leave.emit, link=True))
-        top.addWidget(label(tr("Drum kit"), role="h2", wrap=False))
-        top.addWidget(label(tr("The selected kit goes into the firmware."), role="small"), 1)
-        outer.addLayout(top)
-        bar = QHBoxLayout()
-        bar.setSpacing(10)
-        self.play = button(tr("Play"), self.toggle, primary=True)
-        self.play.setMinimumWidth(90)
-        bar.addWidget(self.play)
-        bar.addWidget(button("‹", lambda: self.step(-1), tip=tr("Previous rhythm")))
-        self.now = label("", role="strong", wrap=False)
-        self.now.setAlignment(Qt.AlignCenter)
-        self.now.setMinimumWidth(170)
-        bar.addWidget(self.now)
-        bar.addWidget(button("›", lambda: self.step(1), tip=tr("Next rhythm")))
-        bar.addSpacing(10)
-        bar.addWidget(label(tr("Tempo"), wrap=False))
+        self.play = RoundPlay(tr("Play"), self.toggle, tr("Play the rhythm with this kit"))
+        self.now = quiet("", self.show_rhythms, tr("Choose another rhythm"))
+        self.now.setMinimumWidth(130)
         self.tempo = NoWheelSlider(Qt.Horizontal)
         self.tempo.setAccessibleName(tr("Tempo"))
         self.tempo.setRange(40, 240)
+        self.tempo.setMinimumWidth(60)
         self.bpm = label("", wrap=False)
         self.bpm.setMinimumWidth(66)
         self.tempo.valueChanged.connect(self._tempo_changed)
         self.tempo.setValue(120)
-        bar.addWidget(self.tempo, 1)
-        bar.addWidget(self.bpm)
-        bar.addWidget(label(tr("Volume"), wrap=False))
         self.volume = NoWheelSlider(Qt.Horizontal)
         self.volume.setAccessibleName(tr("Volume"))
+        self.volume.setToolTip(tr("Volume of the kit"))
         self.volume.setRange(0, 100)
         self.volume.setValue(app_settings().value(VOLUME, 100, int))
-        self.volume.setMaximumWidth(160)
+        self.volume.setFixedWidth(80)
         self.volume.valueChanged.connect(self._volume_changed)
-        bar.addWidget(self.volume, 1)
-        outer.addLayout(bar)
+        self.bar = transport(self.play, None, None, quiet("‹", lambda: self.step(-1), tr("Previous rhythm")), self.now,
+                             quiet("›", lambda: self.step(1), tr("Next rhythm")), 6, label(tr("Tempo"), role="small", wrap=False), (self.tempo, 1), self.bpm, 6,
+                             label(tr("Kit volume"), role="small", wrap=False), self.volume, 6)
         self.note = label("", role="small")
         self.note.hide()
         outer.addWidget(self.note)
 
         content = QWidget()
+        content.setMaximumWidth(READING_WIDTH)
         lay = QVBoxLayout(content)
-        lay.setContentsMargins(0, 0, 10, 24)
+        lay.setContentsMargins(0, 0, 10, 12)
         lay.setSpacing(12)
-        card = Card(tr("Kits"))
+        lay.addWidget(label(tr("Pick the kit your pedal plays; it goes into the firmware. Press play below to hear it."), muted=True))
         self.cards = QGridLayout()
-        self.cards.setSpacing(8)
-        for c in range(KITS_PER_ROW):
-            self.cards.setColumnStretch(c, 1)
-        card.body.addLayout(self.cards)
-        lay.addWidget(card)
+        self.cards.setSpacing(10)
+        self.per_row = KITS_PER_ROW
+        lay.addLayout(self.cards)
+        self.credit = label("", role="small")                 # who recorded the chosen kit, and its licence
+        lay.addWidget(self.credit)
 
-        card = Card(tr("Rhythm"))
+        head = QHBoxLayout()
+        head.setSpacing(8)
+        head.addWidget(section(tr("Mix")))
+        head.addStretch(1)
+        self.new = soft(tr("New from this kit"), self.copy)
+        self.rename = quiet(tr("Rename..."), self.ask_name)
+        self.delete = quiet(tr("Delete"), self.ask_delete)
+        for b in (self.rename, self.delete, self.new):
+            head.addWidget(b)
+        lay.addSpacing(4)
+        lay.addLayout(head)
+        mix = Panel(margins=(14, 14, 14, 12), spacing=10)
+        faders = QHBoxLayout()
+        faders.setSpacing(2)
+        self.details = QStackedWidget()
+        self.rows = [SoundRow(self, faders, self.details, slot) for slot in range(drums.SLOTS)]
+        self.sound_group = QButtonGroup(self)
+        for row in self.rows:
+            self.sound_group.addButton(row.pick)
+        mix.body.addLayout(faders)
+        mix.body.addWidget(hair())
+        mix.body.addWidget(self.details)
+        lay.addWidget(mix)
+        self.mix_note = label("", role="small")
+        lay.addWidget(self.mix_note)
+
+        card = self.rhythms = Card(tr("Rhythm"))
         self.genres = QHBoxLayout()
         self.genres.setSpacing(6)
         self.genre_buttons, self.genre_group = {}, QButtonGroup(self)
@@ -272,35 +314,17 @@ class DrumKitPage(QWidget):
         card.body.addWidget(self.steps)
         lay.addWidget(card)
 
-        card = Card(tr("Mix your own"))
-        head = QHBoxLayout()
-        self.mix_note = label("", role="small")
-        head.addWidget(self.mix_note, 1)
-        self.new = button(tr("New from this kit"), self.copy)
-        self.rename = button(tr("Rename..."), self.ask_name)
-        self.delete = button(tr("Delete"), self.ask_delete)
-        for b in (self.new, self.rename, self.delete):
-            head.addWidget(b)
-        card.body.addLayout(head)
-        table = QGridLayout()
-        table.setHorizontalSpacing(12)
-        table.setVerticalSpacing(6)
-        table.setColumnMinimumWidth(0, 120)
-        table.setColumnMinimumWidth(1, 170)
-        table.setColumnStretch(2, 1)
-        self.rows = [SoundRow(self, table, slot) for slot in range(drums.SLOTS)]
-        card.body.addLayout(table)
-        lay.addWidget(card)
+        card.make_foldable("drum_kits/rhythms_open", False)
         lay.addStretch(1)
-        holder = QWidget()
-        holder.setLayout(centred(content))
         self.area = QScrollArea()
         self.area.setWidgetResizable(True)
         self.area.setFrameShape(QFrame.NoFrame)
-        self.area.setWidget(holder)
+        self.area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.area.setWidget(content)
         outer.addWidget(self.area, 1)
+        self.select(1)
 
-        self.kit_group = QButtonGroup(self)
+        self.kit_group, self.kit_cards = QButtonGroup(self), []
         self.broken.connect(self._broken)
         self.timer = QTimer(self, interval=30)
         self.timer.timeout.connect(self._show_place)
@@ -317,6 +341,33 @@ class DrumKitPage(QWidget):
         b.setCheckable(True)
         group.addButton(b)
         return b
+
+    def transport(self) -> QWidget:
+        """What the bar below shows while this page is open."""
+        return self.bar
+
+    def show_rhythms(self):
+        if self.rhythms.part.isHidden():
+            self.rhythms.fold.click()
+        QTimer.singleShot(0, self, lambda: self.area.ensureWidgetVisible(self.rhythms))
+
+    def select(self, slot: int):
+        """The sound whose source and mute are shown below the faders."""
+        self.rows[slot].pick.setChecked(True)
+        self.details.setCurrentIndex(slot)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place_cards()
+
+    def _place_cards(self):
+        per_row = 3 if self.width() < NARROW else KITS_PER_ROW
+        if per_row != self.per_row:
+            self.per_row = per_row
+            for i, b in enumerate(self.kit_cards):
+                self.cards.addWidget(b, i // per_row, i % per_row)
+        for c in range(KITS_PER_ROW):
+            self.cards.setColumnStretch(c, 1 if c < per_row else 0)
 
     # ---- shown and left
     def showEvent(self, e):
@@ -347,6 +398,7 @@ class DrumKitPage(QWidget):
         for b in self.kit_group.buttons():
             self.kit_group.removeButton(b)
         clear(self.cards)
+        self.kit_cards = []
         every = [(k.id, k.name, tr(k.about), k.credit) for k in drums.KITS]
         every += [(id_, m.name, tr("Your own kit"), tr("From {kit}", kit=drums.BY_ID[m.base].name)) for id_, m in self.kits.own.items()]
         for i, kit in enumerate(every):
@@ -354,12 +406,14 @@ class DrumKitPage(QWidget):
             b.setChecked(b.id == self.kits.id)
             b.clicked.connect(lambda _=False, id_=b.id: self.choose(id_))
             self.kit_group.addButton(b)
-            self.cards.addWidget(b, i // KITS_PER_ROW, i % KITS_PER_ROW)
+            self.kit_cards.append(b)
+            self.cards.addWidget(b, i // self.per_row, i % self.per_row)
         keyboard_focus(self)
         self._show_mix()
 
     def _show_mix(self):
         mix, own = self.kits.mix(), self.kits.id in self.kits.own
+        self.credit.setText(next((b.credit for b in self.kit_cards if b.id == self.kits.id), ""))
         self.rename.setVisible(own)
         self.delete.setVisible(own)
         self.mix_note.setText(tr("Changes are kept in “{kit}”.", kit=mix.name) if own else
@@ -475,7 +529,7 @@ class DrumKitPage(QWidget):
                 self.styles.addWidget(b, n // STYLES_PER_ROW, n % STYLES_PER_ROW)
         self.genre_buttons[genre].setChecked(True)
         self.style_buttons[style].setChecked(True)
-        self.now.setText(f"{style + 1}. {name}")
+        self.now.setText(f"{name}  ▾")
         self._show_pattern()
         if self.groove is not None:
             self.groove = beats.Groove(self.patterns[style], self.tempo.value(), self.groove.sounds)

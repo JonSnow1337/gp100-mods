@@ -387,6 +387,9 @@ def test_nothing_is_cut_off_and_nothing_lies_on_the_list(page, qapp, language): 
             d.add_btn.setText("Загрузить .wav файл…")
             d.del_btn.setText("Переименовать")
             d.fit()
+        assert d.list.isHidden() and "0 of" in d.used.text()          # empty slots only when one asks for them
+        d.all_btn.click()
+        assert not d.list.isHidden() and not d.list.isRowHidden(3)
         d._show("One line\nand another\nand one more")
         qapp.processEvents()
         for b in (d.add_btn, *d.slot_btns, d.close_btn):

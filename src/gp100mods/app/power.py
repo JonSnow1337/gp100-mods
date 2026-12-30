@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections import deque
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from gp100mods.i18n import tr, trn
 
@@ -211,11 +211,53 @@ class LoadGraph(QWidget):
         p.end()
 
 
+class PowerLine(QAbstractButton):
+    """The share of the pedal's power in one line; a click opens the card with all of it."""
+
+    def __init__(self, card):
+        super().__init__()
+        self.card = card
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setAttribute(Qt.WA_Hover)
+        self.setFixedSize(168, 28)
+        self.setAccessibleName(tr("Pedal power"))
+        self.setFocusPolicy(Qt.TabFocus)
+        card.changed.connect(self._show)
+
+    def _show(self):
+        self.setToolTip("\n".join(x for x in (tr("this preset: {percent}%", percent=self.card.percent_used), self.card.usb_note.text(),
+                                              tr("Click for the details")) if x))
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        used = self.card.percent_used
+        if self.underMouse() or self.isChecked() or self.hasFocus():
+            p.setPen(QPen(QColor(C["accent"])) if self.hasFocus() else Qt.NoPen)
+            p.setBrush(QColor(C["raised"]))
+            p.drawRoundedRect(QRectF(self.rect()).adjusted(.5, .5, -.5, -.5), 8, 8)
+        colour = C["danger"] if used > 100 else C["warn"] if self.card.warns else C["ok"]
+        p.setPen(QColor(C["muted"]))
+        p.drawText(QRectF(8, 0, 50, self.height()), Qt.AlignVCenter | Qt.AlignLeft, tr("Power"))
+        p.setPen(QColor(colour if colour != C["ok"] else C["text"]))
+        p.drawText(QRectF(self.width() - 48, 0, 40, self.height()), Qt.AlignVCenter | Qt.AlignRight, f"{used}%")
+        p.setPen(Qt.NoPen)
+        y, room = self.height() / 2 - 2, self.width() - 110
+        p.setBrush(QColor(C["track"]))
+        p.drawRoundedRect(QRectF(56, y, room, 4), 2, 2)
+        p.setBrush(QColor(colour))
+        p.drawRoundedRect(QRectF(56, y, max(4, room * min(used, 100) / 100), 4), 2, 2)
+
+
 class PowerCard(QFrame):
     """"Pedal power": the chain's expected share of the pedal's budget, and the load the pedal measures itself."""
+    changed = Signal()
 
     def __init__(self):
         super().__init__()
+        self.percent_used, self.warns = 0, False
         self.setObjectName("card")
         lay = QHBoxLayout(self)
         lay.setContentsMargins(14, 8, 14, 8)
@@ -224,7 +266,7 @@ class PowerCard(QFrame):
         left.setSpacing(5)
         top = QHBoxLayout()
         top.setSpacing(10)
-        title = QLabel(tr("PEDAL POWER"))
+        title = QLabel(tr("Pedal power"))
         title.setObjectName("cardTitle")
         top.addWidget(title)
         self.chip = QLabel(tr("●  USB audio ON"))                      # shown while the computer streams audio through the pedal
@@ -252,7 +294,7 @@ class PowerCard(QFrame):
         right.setSpacing(2)
         head = QHBoxLayout()
         head.setSpacing(8)
-        title = QLabel(tr("PEDAL LOAD"))
+        title = QLabel(tr("Pedal load"))
         title.setObjectName("cardTitle")
         head.addWidget(title)
         self.summary = QLabel("")
@@ -313,6 +355,8 @@ class PowerCard(QFrame):
             text, style = (tr("OK with USB audio") if self.usb_limit else ""), muted
         self.usb_note.setText(text)
         self.usb_note.setStyleSheet(style)
+        self.warns = style != muted
+        self.changed.emit()
 
     def set_measured(self, info):
         """`info`: the pedal's diagnostics asked with "reset peaks", so `cpu_peak` is the busiest block since the last question

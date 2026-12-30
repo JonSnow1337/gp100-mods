@@ -58,4 +58,4 @@ def test_translation_takes_the_same_values(english, counted):
 def test_messages_that_offer_the_update_page_name_it():
     """The page looks for these words to show the button that opens it (EditorPage._show_offline)."""
     for english, russian in RUSSIAN.items():
-        assert ("Firmware → Update pedal" in english) == (RUSSIAN["Firmware → Update pedal"] in russian), english
+        assert ("Pedal → Firmware" in english) == (RUSSIAN.get("Pedal → Firmware", "Pedal → Firmware") in russian), english

@@ -8,9 +8,9 @@ from pathlib import Path
 from PySide6.QtCore import QSettings, QTimer, Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QProgressBar, QPushButton,
-                               QScrollArea, QSizePolicy, QVBoxLayout, QWidget)
+                               QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
-from gp100mods import drums, features, frmw, presets as presets_mod, update_file
+from gp100mods import drums, features, frmw, presets as presets_mod, update_file, valeton
 from gp100mods.bundle import latest
 from gp100mods.defaults import DOGBOOT_GIF, dogboot_bytes
 from gp100mods.bootanim import encode as E
@@ -19,13 +19,14 @@ from gp100mods.i18n import tr, trn
 from gp100mods.stock import about_text, boot_gif, master_volume, wah_in_mod
 
 from .widgets import (Card, NoWheelComboBox, NoWheelDoubleSpinBox, NoWheelSlider, PreviewScreen, ask_save_path, centred, form_row, label)
+from .pieces import READING_WIDTH, Panel, RowsPanel, SettingRow, quiet, round_button, section
 from .preset_list import PresetList
 from .theme import C
 from .look import FoldCard, ToggleRow, help_button
 from .drum_kit_page import DrumKitRow
 from .effect_choice_card import EffectChoiceCard
 from .screen_theme_card import ScreenThemeCard
-from .learn_widgets import Segments, bar_with_gap
+from .learn_widgets import Segments, bar_with_gap, scrolled
 from .workers import Job
 
 MEDIA_FILTER = (tr("Animations, videos and images") + " (*.gif *.apng *.webp *.png *.jpg *.jpeg *.bmp "
@@ -37,7 +38,7 @@ INSTALL_HELP = (tr("1. Click Generate and save the file.\n"
                    "3. Use its firmware update and pick the saved file. Every firmware update erases your presets - back them up first.\n\n")
                 + RECOVERY_HELP)
 OPENGP100_HELP = (tr("1. Click Generate and save the file.\n"
-                     "2. Connect the GP-100 by USB and open Firmware → Update pedal.\n"
+                     "2. Connect the GP-100 by USB and open Pedal → Firmware.\n"
                      "3. Click Install on pedal. Presets and settings on an OpenGP100 pedal are kept.\n\n"
                      "Coming from Valeton's firmware? Export your presets in the official GP-100 app first.\n"
                      "Running OpenGP100 0.3.2 or older? It cannot enter recovery by itself: do it by hand (below) before you click "
@@ -450,6 +451,9 @@ class BasePage(QWidget):
     def __init__(self, title, subtitle, settings: QSettings, get_parts):
         super().__init__()
         self.settings, self.get_parts = settings, get_parts
+        self._frame(title, subtitle)
+
+    def _frame(self, title, subtitle):
         page = QWidget()
         outer = QHBoxLayout(page)
         outer.setContentsMargins(0, 0, 0, 0)
@@ -522,7 +526,7 @@ class BasePage(QWidget):
     def hint_text(self, ready: str) -> str:
         """The line under Generate: why it is disabled, or `ready`."""
         if self.get_parts() is None:
-            return tr("Select the official firmware file first (top of this page).")
+            return tr("Select the official firmware file first (at the top).")
         if self.media.ready:
             return ready
         if self.media.mode == "custom" and not self.media.media:
@@ -552,22 +556,142 @@ class BasePage(QWidget):
 # --------------------------------------------------------------------------------------------- mode 1: OpenGP100
 class OpenGP100Page(BasePage):
     install_help = OPENGP100_HELP
-    erase_note = tr("To install it, use Firmware → Update pedal.")
+    erase_note = tr("To install it, use Pedal → Firmware.")
     generated = Signal(str)               # the path of a finished firmware file
     installRequested = Signal(str)
+    updateRequested = Signal(str)         # the same, and the player has asked for the installing already
+
+    def _frame(self, _title, _subtitle):
+        """The first page has the firmware with one button for all of it; what one can change about it is behind the rows below."""
+        self.left = QVBoxLayout()                             # only to collect the cards: `finish` gives each its place
+        self.panel = PreviewPanel()
+        self.screen = self.panel.screen
+        self.generate = quiet(tr("Save as a file…"), self.generate_file, tr("Makes the firmware file without installing it"))
+        self.update_btn = QPushButton(tr("Update pedal"))
+        self.update_btn.setProperty("primary", True)
+        self.update_btn.setCursor(Qt.PointingHandCursor)
+        self.update_btn.clicked.connect(lambda _=False: self.update_pedal())
+        self.why = label("", role="small")
+
+    def finish(self):
+        column = QVBoxLayout(self)
+        column.setContentsMargins(0, 0, 0, 0)
+        self.parts = QStackedWidget()
+        column.addWidget(self.parts)
+        front = QWidget()
+        front.setMaximumWidth(READING_WIDTH)
+        v = QVBoxLayout(front)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(14)
+        hero = Panel(hero=True, margins=(24, 22, 24, 22))
+        across = QHBoxLayout()
+        across.setSpacing(22)
+        texts = QVBoxLayout()
+        texts.setSpacing(6)
+        self.on_pedal = label("", muted=True, wrap=False)
+        texts.addWidget(self.on_pedal)
+        texts.addWidget(self.version_label)
+        texts.addWidget(self.notes)
+        texts.addStretch(1)
+        row = QHBoxLayout()
+        row.addWidget(self.update_btn)
+        row.addWidget(self.generate)
+        row.addStretch(1)
+        texts.addSpacing(6)
+        texts.addLayout(row)
+        texts.addWidget(self.why)
+        across.addLayout(texts, 1)
+        self.small_screen = PreviewScreen(1.15, 8)
+        self.media.previewReady.connect(self.small_screen.play)
+        across.addWidget(self.small_screen, 0, Qt.AlignTop)
+        hero.body.addLayout(across)
+        v.addWidget(hero)
+        v.addSpacing(6)
+        v.addWidget(section(tr("Make it yours")))
+        rows = self.rows = RowsPanel()
+        self.part_rows = {}
+        for key, title, cards in (("effects", tr("Effects"), [self.effects_card]), ("animation", tr("Boot animation"), [self.panel, self.media]),
+                                  ("look", tr("Screen theme and effect names"), [self.theme_card, self.names_card]),
+                                  ("presets", tr("Presets"), [self.presets_card]), ("options", tr("Options"), [self.options_card])):
+            self.part_rows[key] = rows.add(SettingRow(title, " ", quiet(tr("Change") + "  ›", lambda k=key: self.open_part(k))))
+            self.parts.addWidget(self._part(title, cards))
+        v.addWidget(rows)
+        self.official = SettingRow(tr("Valeton's official file"), " ", quiet(tr("Change…")))
+        more = RowsPanel()
+        more.add(self.official)
+        v.addWidget(more)
+        v.addStretch(1)
+        self.front = scrolled(front)
+        self.parts.insertWidget(0, self.front)
+        self.parts.setCurrentIndex(0)
+        self.set_pedal_version("")
+
+    def _part(self, title, cards) -> QWidget:
+        page = QWidget()
+        page.setMaximumWidth(READING_WIDTH)
+        v = QVBoxLayout(page)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(14)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(round_button("‹", tr("Back"), lambda: self.open_part("")))
+        row.addWidget(label(title, role="h2", wrap=False), 1)
+        v.addLayout(row)
+        for card in cards:
+            v.addWidget(card)
+        v.addStretch(1)
+        return scrolled(page)
+
+    def open_part(self, key: str):
+        """"" = the first page."""
+        self._show_rows()
+        self.parts.setCurrentIndex(1 + list(self.part_rows).index(key) if key else 0)
+
+    def hideEvent(self, e):
+        super().hideEvent(e)
+        if not e.spontaneous():
+            self.open_part("")
+
+    def set_pedal_version(self, version: str):
+        """What is on the pedal, "" = not known."""
+        self.pedal_version = version
+        fw = self.current
+        self.on_pedal.setText(tr("Your pedal has this version") if fw and version == fw.version else
+                              tr("Your pedal has {version}", version=version) if version else tr("Firmware for your pedal"))
+
+    def _show_rows(self):
+        """What is chosen now, in one line for each row."""
+        if not hasattr(self, "part_rows"):
+            return
+        on = sum(row.isChecked() for row, _ in self.saved_options.values())
+        theme = self.theme_card.buttons.get(self.theme_card.theme())
+        for key, text, there in (("effects", self.effects_card.summary(), not self.effects_card.isHidden()),
+                                 ("animation", self.media.mode_box.currentText() + (f"  ·  {self.media.media.name}" if isinstance(self.media.media, Path) else ""), True),
+                                 ("look", "  ·  ".join(x for x in (theme.text() if theme else "", tr("Classic") if self.effect_names.value() == "classic" else tr("Real gear")) if x),
+                                  not (self.theme_card.isHidden() and self.names_card.isHidden())),
+                                 ("presets", self.presets_info.text().split("\n")[0], self.takes_presets),
+                                 ("options", tr("{n} of {all} on: MASTER steps, live preview, tap tempo, looper, drums", n=on, all=len(self.saved_options)),
+                                  not self.options_card.isHidden())):
+            self.part_rows[key].say(text)
+            self.rows.show_row(self.part_rows[key], there)
+
+    def update_pedal(self):
+        """Make the file and go on to the page that installs it. Nothing is written to the pedal before the player has said yes there."""
+        folder = valeton.user_data_dir() / "firmware"
+        folder.mkdir(parents=True, exist_ok=True)
+        dst = folder / self.default_name()
+        if self._make_file(dst):
+            self.updateRequested.emit(str(dst))
 
     def __init__(self, settings, get_parts, firmwares):
-        super().__init__("OpenGP100", tr("The new community firmware."), settings, get_parts)
+        self.pedal_version, self.current = "", None
+        super().__init__("OpenGP100", "", settings, get_parts)
         self.firmwares = firmwares
         self.feature_boxes = {}
         self.presets = []                 # converted presets (presets.Preset), slot P01 first
         self.takes_presets = False        # can the firmware carry any?
-        c1 = Card(tr("Firmware"))                              # always the newest bundled build, so there is no version picker
-        self.version_label = label("", role="h2")
-        c1.body.addWidget(self.version_label)
+        self.version_label = label("", role="huge")            # always the newest bundled build, so there is no version picker
         self.notes = label("", role="small")
-        c1.body.addWidget(self.notes)
-        self.left.addWidget(c1)
         self.effects_card = EffectChoiceCard(settings)
         self.left.addWidget(self.effects_card)
 
@@ -586,10 +710,10 @@ class OpenGP100Page(BasePage):
         self.left_hold_tap = ToggleRow(tr("Hold left footswitch for tap tempo"), tr("Off: holding it switches Patch/Stomp mode."),
                                        tr("Off, holding either footswitch switches between Patch and Stomp mode. On, holding the left "
                                           "footswitch starts tap tempo instead, like the stock firmware; hold again to leave it."))
-        self.global_bpm = ToggleRow(tr("Global BPM"), tr("One BPM for all patches. Change it in Pedal settings or on the pedal: Global > Global BPM."),
+        self.global_bpm = ToggleRow(tr("Global BPM"), tr("One BPM for all patches. Change it under Pedal → Tempo or on the pedal: Global > Global BPM."),
                                     tr("On: every patch plays one shared BPM. Off: each patch keeps its own BPM. This only sets the "
                                        "start on a new install or after a factory reset; an updated pedal keeps its setting. You can "
-                                       "change it any time in Pedal settings (Tempo) or on the pedal: Global > Global BPM."))
+                                       "change it any time under Pedal → Tempo or on the pedal: Global > Global BPM."))
         self.loud_count_in = ToggleRow(tr("Loud count-in"), tr("The looper counts in with a bell on every beat, not with the hi-hat."),
                                        tr("Before a loop is recorded the pedal can count one bar. On: every beat is a ride bell, and the first "
                                           "has a kick with it. For a loud room, or drum sounds with a quiet hi-hat."))
@@ -608,7 +732,7 @@ class OpenGP100Page(BasePage):
             self.options_card.body.addWidget(row)
         self._remember_option("loud_count_in", self.loud_count_in, False)
         self.options_card.body.addWidget(self.loud_count_in)
-        self.options_card.body.insertWidget(2, self.drum_kit)
+        self.options_card.body.insertWidget(2, self.drum_kit)   # hidden: it has its own place in the menu beside the page
         self.fine_master_note, self.live_preview_note = self.fine_master, self.live_preview
 
         self.theme_card = ScreenThemeCard(settings)
@@ -681,12 +805,12 @@ class OpenGP100Page(BasePage):
         fw = self.current_firmware()
         if not fw:
             return
-        self.version_label.setText(f"{fw.label}  v{fw.version}")
+        self.version_label.setText(f"{fw.label} {fw.version}")
         self.notes.setText(tr(fw.notes or ""))
         self.effects_card.set_firmware(fw)
         has_drums = "drum samples" in {f.name for f in fw.fills}     # only builds that have the drum-sample region
         self.has_drums = has_drums
-        self.drum_kit.setVisible(has_drums)
+        self.drum_kit.hide()
         while self.options_card.body.count() > 8:           # keep the fixed rows (fine MASTER, live preview, drum kit, left-hold tap tempo, Global BPM, Looper, drums, count-in)
             it = self.options_card.body.takeAt(8)
             if it.widget():
@@ -828,7 +952,9 @@ class OpenGP100Page(BasePage):
         too_big = self._show_space()
         can = bool(self.current_firmware()) and self.get_parts() is not None and self.media.ready
         self.generate.setEnabled(can and not too_big)
-        self.why.setText(too_big if can and too_big else self.hint_text(tr("Ready. {note}", note=self.erase_note)))
+        self.update_btn.setEnabled(can and not too_big)
+        self._show_rows()
+        self.why.setText(too_big if can and too_big else self.hint_text(tr("About 2 minutes. Your presets and settings stay.")))
 
     def _info(self, text, _permille):
         self.panel.info.setText(text)
@@ -895,8 +1021,10 @@ class OpenGP100Page(BasePage):
 
     def generate_file(self):
         dst = self.save_dialog(self.default_name())
-        if not dst:
-            return
+        if dst and self._make_file(dst):
+            self.done_message(dst)
+
+    def _make_file(self, dst) -> bool:
         try:
             Path(dst).write_bytes(self.build_bytes())
             check = update_file.inspect(dst)
@@ -904,11 +1032,11 @@ class OpenGP100Page(BasePage):
                 raise RuntimeError(tr("the generated file failed its self-check: {reason}", reason=check.message))
         except Exception as e:                            # noqa: BLE001
             QMessageBox.critical(self, tr("Could not generate the firmware"), str(e))
-            return
+            return False
         self.settings.setValue("last_package_kit", json.dumps([str(dst), *self.drum_kit.kits.state()] if self.has_drums else []))
-        self.settings.setValue("last_package", dst)       # the Update pedal page starts with it next time
+        self.settings.setValue("last_package", str(dst))       # the Update pedal page starts with it next time
         self.generated.emit(str(dst))                     # and shows it now, whatever it had before
-        self.done_message(dst)
+        return True
 
     def done_message(self, dst):
         box = QMessageBox(QMessageBox.Information, tr("Firmware ready"), tr("Saved {file}.", file=Path(dst).name), parent=self)

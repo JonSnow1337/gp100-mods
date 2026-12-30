@@ -10,7 +10,6 @@ import time
 
 import numpy as np
 from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QListView, QListWidget, QListWidgetItem, QPushButton, QSpinBox,
                                QStackedWidget, QVBoxLayout, QWidget)
 
@@ -18,9 +17,11 @@ from gp100mods.editor.protocol import GENRES, STYLES
 from gp100mods.i18n import tr
 from gp100mods.music import audio, beats, synth
 
+from .look import nav_icon
 from .output_problem import OutputProblem
 from .listening import HERE as COMPUTER, PEDAL as PEDALS_JACKS
-from .theme import C
+from .pieces import RoundPlay
+from .theme import C, changed
 from .widgets import NoWheelSlider, app_settings, label
 
 SLOWEST, FASTEST = 30, 250                                    # the pedal's drums end there too
@@ -58,30 +59,13 @@ class Clicks:
         return out
 
 
-class PlayButton(QPushButton):
+class PlayButton(RoundPlay):
     """A triangle, or a square while it plays."""
 
     def __init__(self):
-        super().__init__()
+        super().__init__(tip=tr("Metronome and drums: play or stop (Space or Ctrl+M)"))
         self.setCheckable(True)
-        self.setFixedSize(40, 32)
         self.setAccessibleName(tr("Metronome and drums"))
-        self.setToolTip(tr("Metronome and drums: play or stop (Space or Ctrl+M)"))
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        on = self.isChecked()
-        p.setPen(QColor(C["text"] if self.hasFocus() else C["accent"]))
-        p.setBrush(QColor(C["accent"] if on else C["accent_hover"] if self.underMouse() else C["soft"]))
-        p.drawRoundedRect(self.rect().adjusted(0, 0, -1, -1), 9, 9)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(C["on_accent"] if on or self.underMouse() else C["accent"]))
-        x, y = self.width() // 2, self.height() // 2
-        if on:
-            p.drawRoundedRect(x - 5, y - 5, 10, 10, 2, 2)
-        else:
-            p.drawPolygon([QPoint(x - 4, y - 7), QPoint(x - 4, y + 7), QPoint(x + 7, y)])
 
 
 def _chip(text, tip, width=0, checkable=False):
@@ -173,7 +157,23 @@ class BeatBar(QWidget):
         self.tap = _chip(tr("Tap"), tr("Click it a few times in your tempo (Ctrl+T)"), 44)
         self.tap.pressed.connect(self.tapped)
         self.before = _chip("‹", tr("The rhythm before it (Ctrl+PgUp)"), 24)
-        self.name = _chip("", tr("Choose a click or a rhythm"), 132, True)
+        self.name = QPushButton()
+        self.name.setObjectName("beatName")
+        self.name.setCheckable(True)
+        self.name.setCursor(Qt.PointingHandCursor)
+        self.name.setAccessibleName(tr("Choose a click or a rhythm"))
+        self.tempo_text = label("", role="small", wrap=False)
+        self.small = QPushButton()                            # all there is of it while the page has its own play button in the bar
+        self.small.setProperty("side", True)
+        self.small.setCheckable(True)
+        self.small.setIconSize(QSize(18, 18))
+        self.small.setAccessibleName(tr("Metronome and drums"))
+        self.small.setToolTip(tr("Metronome and drums (Ctrl+M: play or stop)"))
+        self.small.clicked.connect(lambda _=False: self.name.click())
+        self.small.hide()
+        self.mini = False
+        changed.signal.connect(self._draw)
+        self._draw()
         self.after = _chip("›", tr("The next rhythm (Ctrl+PgDn)"), 24)
         self.before.clicked.connect(lambda: self.step(-1))
         self.after.clicked.connect(lambda: self.step(1))
@@ -182,8 +182,18 @@ class BeatBar(QWidget):
         self.volume.setAccessibleName(tr("Volume of the metronome and drums"))
         self.volume.setToolTip(tr("Volume of the metronome and drums"))
         self.volume.valueChanged.connect(self._volume_changed)
-        for w in (self.play, self.bpm, self.tap, self.before, self.name, self.after):
-            row.addWidget(w)
+        row.setSpacing(14)
+        row.addWidget(self.play)
+        self.words = QWidget()
+        texts = QVBoxLayout(self.words)
+        texts.setContentsMargins(0, 0, 0, 0)
+        texts.setSpacing(1)
+        texts.addStretch(1)
+        texts.addWidget(self.name)
+        texts.addWidget(self.tempo_text)
+        texts.addStretch(1)
+        row.addWidget(self.words)
+        row.addWidget(self.small)
         self.problem = OutputProblem()                        # the bar shows it above the line
         self.problem.changed.connect(lambda good: good and self._update())
         self.where_note = WhereNote()                         # there too
@@ -198,9 +208,15 @@ class BeatBar(QWidget):
         self.studio = studio
         studio.place.changed.connect(self._update)            # the player listens somewhere else now: so the beat goes there
 
-    def set_narrow(self, on: bool, tight: bool = False):
-        self.name.setFixedWidth(96 if tight else 104 if on else 132)
-        self._show()
+    def set_mini(self, on: bool):
+        """The page shown now has something of its own to play: then this is one small button."""
+        self.mini = on
+        for w in (self.play, self.words):
+            w.setVisible(not on)
+        self.small.setVisible(on)
+
+    def _draw(self):
+        self.small.setIcon(nav_icon("practice"))
 
     # ---- on and off
     def _begin(self) -> bool:
@@ -491,8 +507,11 @@ class BeatBar(QWidget):
     def _show(self):
         self.play.setChecked(self.on)
         self.where_note.tell(self.on and self.connected and self.where == PEDAL and self.by_foot and self.studio.place.where == COMPUTER)
+        self.small.setChecked(self.on)
         text = self.title()
-        self.name.setText(self.name.fontMetrics().elidedText(text, Qt.ElideRight, self.name.width() - 14))
+        self.name.setFixedWidth(180)
+        self.name.setText(self.name.fontMetrics().elidedText(text, Qt.ElideRight, 160) + "  ▾")
+        self.tempo_text.setText(self.bpm.text())
         self.name.setToolTip(text + "\n" + tr("Choose a click or a rhythm"))
         self._setting = True
         if not self.volume.isSliderDown():
@@ -512,13 +531,14 @@ class BeatBar(QWidget):
 class BeatPanel(QFrame):
     """Clicks and rhythms to choose from, and whose tempo they have. It lies over the page and stays open: one click after the
     other, and the knobs go on working."""
-    W, H = 500, 264
+    W, H = 520, 284
 
     def __init__(self, bar: BeatBar, page: QWidget):
         super().__init__(page)
         self.bar = bar
         bar.panel = self
         self.setObjectName("card")
+        self.setProperty("popup", True)
         self.setFixedSize(self.W, self.H)
         column = QVBoxLayout(self)
         column.setContentsMargins(10, 10, 10, 10)
@@ -585,8 +605,15 @@ class BeatPanel(QFrame):
         row.addWidget(close, 0, Qt.AlignTop)
         below = QHBoxLayout()
         below.setSpacing(10)
-        below.addWidget(bar.follow)
+        self.toggle = QPushButton()
+        self.toggle.setProperty("soft", True)
+        self.toggle.setMinimumWidth(70)
+        self.toggle.clicked.connect(lambda _=False: bar.toggle())
+        for w in (self.toggle, bar.before, bar.after):
+            below.addWidget(w)
         below.addStretch(1)
+        for w in (bar.follow, bar.tap, bar.bpm):
+            below.addWidget(w)
         column.addLayout(below)
         self.kinds.currentRowChanged.connect(self.pages.setCurrentIndex)
         self.kinds.itemClicked.connect(lambda _i: self.kinds.currentRow() == 0 and self.bar.source != CLICK and self.bar.choose(CLICK))
@@ -610,7 +637,7 @@ class BeatPanel(QFrame):
 
     def place(self):
         """Above its button if there is no room below."""
-        name, over = self.bar.name, self.parentWidget()
+        name, over = self.bar.small if self.bar.mini else self.bar.play, self.parentWidget()
         at = name.mapTo(over, QPoint(0, 0))
         y = at.y() + name.height() + 6
         if y + self.H > over.height():
@@ -630,6 +657,7 @@ class BeatPanel(QFrame):
 
     def show_choice(self):
         """Mark what plays."""
+        self.toggle.setText(tr("Stop") if self.bar.on else tr("Play"))
         for group, n in zip(self.groups, (self.bar.bar, self.bar.parts)):
             group.button(n).setChecked(True)
         for box in self.lists:

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QDialog, QFileDialog, QHBoxLay
 
 from gp100mods.i18n import tr
 
+from .search_field import Nothing
 from .theme import C
 from .widgets import app_settings, ask_pedal_name, label, pedal_text
 
@@ -25,15 +26,34 @@ class SlotDialog(QDialog):
         super().__init__(parent or page)
         self.page, self.path = page, path
         self.setWindowTitle(self.TITLE)
+        self.setAcceptDrops(True)
         lay = QVBoxLayout(self)
-        lay.addWidget(label(self.INTRO))
+        lay.setContentsMargins(24, 20, 24, 18)
+        lay.setSpacing(10)
+        head = QHBoxLayout()
+        head.addWidget(label(self.TITLE, role="h2", wrap=False), 1)
+        self.used = label("", role="small", wrap=False)
+        head.addWidget(self.used)
+        lay.addLayout(head)
+        lay.addWidget(label(self.INTRO, role="small"))
         self.list = QListWidget()
         self.list.setMinimumHeight(200)                     # a long message takes its lines from the list
         self.list.setSelectionMode(QAbstractItemView.ExtendedSelection)      # Shift, Ctrl and Ctrl+A: several, to remove them
         QShortcut(QKeySequence(QKeySequence.Delete), self.list, self._remove, context=Qt.WidgetShortcut)
         self.list.itemDoubleClicked.connect(lambda _i: self._add())
         self.list.itemSelectionChanged.connect(self._enable)
-        lay.addWidget(self.list)
+        lay.addWidget(self.list, 1)
+        self.nothing = Nothing()
+        self.nothing.setText(tr("Nothing here yet. Add a file, or drop one on this window."))
+        self.nothing.setMinimumHeight(200)
+        lay.addWidget(self.nothing, 1)
+        self.all_btn = QPushButton()                        # to put something into a slot of one's own choice
+        self.all_btn.setProperty("link", True)
+        self.all_btn.setCursor(Qt.PointingHandCursor)
+        self.all_btn.setAutoDefault(False)
+        self.all_btn.clicked.connect(lambda: self.show_empty(not self.with_empty))
+        self.with_empty = False
+        lay.addWidget(self.all_btn, 0, Qt.AlignLeft)
         self.status = label("")
         lay.addWidget(self.status)
         self.bar = QProgressBar()
@@ -69,6 +89,7 @@ class SlotDialog(QDialog):
         for signal, slot in self._signals:
             signal.connect(slot)
         self.finished.connect(self._disconnect_signals)
+        self.add_btn.setFocus()
         self._show(tr("Reading the pedal..."))
         load.emit()
 
@@ -128,7 +149,27 @@ class SlotDialog(QDialog):
             for i in range(self.SLOTS):
                 self.list.item(i).setSelected(i in chosen)
         self.list.blockSignals(False)
+        self.show_empty(self.with_empty)
         self._enable()
+
+    def show_empty(self, on: bool):
+        self.with_empty = on
+        full = [info is not None for info in self.slots]
+        for i, there in enumerate(full):
+            self.list.setRowHidden(i, not (there or on))
+        self.list.setVisible(on or any(full))
+        self.nothing.setVisible(not on and not any(full))
+        self.used.setText(tr("{n} of {total} slots used", n=sum(full), total=self.SLOTS))
+        self.all_btn.setText(tr("Hide empty slots") if on else tr("Show empty slots, to choose one"))
+        self.all_btn.setVisible(not all(full))
+
+    def dragEnterEvent(self, e):
+        if self.pedal_ok and not self.busy and any(u.isLocalFile() for u in e.mimeData().urls()):
+            e.acceptProposedAction()
+
+    def dropEvent(self, e):
+        paths = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        QTimer.singleShot(0, self, lambda: self._add(paths[0]) if len(paths) == 1 else self._add_several(paths))
 
     def _rows(self) -> list:
         return sorted(self.list.row(i) for i in self.list.selectedItems())
@@ -159,6 +200,8 @@ class SlotDialog(QDialog):
             QTimer.singleShot(0, self, lambda: self._add(path))
 
     def _stage(self, text, sent, total):
+        if not self.busy:
+            return                                           # the pedal was lost meanwhile: that message must stay
         self._show(text)
         self.bar.show()
         self.bar.setRange(0, total if total else 0)       # 0, 0 = busy bar

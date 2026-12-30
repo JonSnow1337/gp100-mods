@@ -6,7 +6,8 @@ import pytest
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QMenu, QMessageBox  # noqa: E402
+from PySide6.QtWidgets import QMessageBox  # noqa: E402
+from gp100mods.app.widgets import Menu as QMenu  # noqa: E402
 
 from fake_og import FakeOg, make_record  # noqa: E402
 from gp100mods.app import expression_dialog as X  # noqa: E402

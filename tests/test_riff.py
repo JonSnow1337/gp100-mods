@@ -10,7 +10,7 @@ import pytest
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QMenu  # noqa: E402
+from gp100mods.app.widgets import Menu as QMenu  # noqa: E402
 
 from conftest import themed_app  # noqa: E402
 from fake_og import FakeOg, make_record  # noqa: E402
@@ -377,7 +377,7 @@ def test_older_firmware_cannot(world):
     page.pedal.protocol = 14
     page.hide()
     page.show()
-    assert page.wait(lambda: page.protocol == 14 and page.riff_btn.isVisible()) and not page.riff_btn.isEnabled()
+    assert page.wait(lambda: page.protocol == 14 and page.connected_ok) and not page.riff_btn.isEnabled() and page.riff_btn.isHidden()
 
 
 # ---- several presets

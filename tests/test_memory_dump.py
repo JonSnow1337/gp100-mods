@@ -96,7 +96,7 @@ def window(tmp_path, monkeypatch):
     from gp100mods.app.widgets import app_settings
     app_settings().setValue("editor/usb_mode_asked", True)           # no first-run card in the way
     w = MainWindow(firmwares=[], valeton_dir=tmp_path / "v")
-    w.show_page(0)                                                    # OpenGP100 tab: the Editor is hidden and not connected
+    w.show_page(2)                                                    # Update and backup: the Editor is hidden and not connected
     w.show()
     yield qapp, w, fake_og.CURRENT
     from PySide6.QtCore import QThreadPool
@@ -128,8 +128,8 @@ def test_the_pedal_settings_page_connects_and_saves_a_flash_dump(window, tmp_pat
     files = M.open_dump(out)
     assert files["flash"] == bytes(fake.memory[0x60000000])
     assert files["dump.json"]["pedal"] == "OpenGP100 (editing protocol 9)"
-    w.show_page(0)
-    assert _wait(qapp, lambda: not w.editor_page.connected_ok)       # another tab: the port is given back
+    w.show_page(2)
+    assert _wait(qapp, lambda: not w.editor_page.connected_ok)       # Update and backup: the port is given back
 
 
 def test_cancel_and_close_while_dumping(window, tmp_path, monkeypatch):

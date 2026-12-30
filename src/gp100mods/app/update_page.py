@@ -10,19 +10,21 @@ from pathlib import Path
 
 import threading
 
-from PySide6.QtCore import QSettings, QTimer, Qt, Signal
+from PySide6.QtCore import QDate, QLocale, QSettings, QTimer, Qt, Signal
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar,
                                QPushButton, QScrollArea, QVBoxLayout, QWidget)
 
 from gp100mods import pedal, update_file
-from gp100mods.i18n import tr
+from gp100mods.i18n import language, tr
 from gp100mods.pedal import portable
 
 from .look import Dot, FoldCard, Step, ToggleRow
+from .pieces import READING_WIDTH, Panel, soft
 from .theme import C
 from .widgets import Card, ask_save_path, label
 from .workers import Job, tr_foreign
 
+LAST_BACKUP = "last_backup"               # setting: the day
 PACKETS = re.compile(r"^(.*): (\d+)/(\d+) packets$")
 ERROR_NUMBER = re.compile(r"^\[Errno \d+\] ")
 BACKUP_FILTER = tr("OpenGP100 user-data backup") + " (*.ogpbackup)"
@@ -85,6 +87,7 @@ class UpdatePage(QWidget):
         self.chosen_kit = lambda: None                       # drum_mix.Kits.state of the Build page
         self.busy = False
         self.state, self.state_text = pedal.NONE, ""
+        self.asked = self.backing_up = False                 # asked: the install starts by itself as soon as the pedal is seen
         self._job_id = 0
         self.pedal_version = self.file_version = None        # of the firmware, None = not known
 
@@ -94,11 +97,10 @@ class UpdatePage(QWidget):
         wrap = QHBoxLayout(left)
         wrap.setContentsMargins(0, 0, 8, 0)
         column = QWidget()
-        column.setMaximumWidth(820)
+        column.setMaximumWidth(READING_WIDTH)
         lv = QVBoxLayout(column)
         lv.setContentsMargins(0, 0, 0, 0)
         lv.setSpacing(14)
-        wrap.addStretch(1)
         wrap.addWidget(column, 100)
         wrap.addStretch(1)
         scroll = self.scroll = QScrollArea()
@@ -106,9 +108,6 @@ class UpdatePage(QWidget):
         scroll.setWidget(left)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         outer.addWidget(scroll)
-
-        lv.addWidget(label(tr("Update pedal"), role="h1"))
-        lv.addWidget(label(tr("Close the official GP-100 app and other MIDI software first."), muted=True))
 
         c = Card()
         row = QHBoxLayout()
@@ -124,8 +123,10 @@ class UpdatePage(QWidget):
         row.addLayout(texts, 1)
         c.body.addLayout(row)
         lv.addWidget(c)
+        progress_at = lv.count()
+        lv.addWidget(self._backup_panel())
 
-        c = Card(tr("Install OpenGP100"))
+        c = Card(tr("Install a firmware file"))
         c.body.setSpacing(16)
         self.step_connect = Step(1, tr("Connect the pedal by USB"))
         c.body.addWidget(self.step_connect)
@@ -136,7 +137,7 @@ class UpdatePage(QWidget):
         self.step_file = Step(2, tr("Choose a firmware file"))
         row = QHBoxLayout()
         self.package = QLineEdit()
-        self.package.setPlaceholderText(tr("Made on Firmware → Build (.bin, 0.3.3 or newer)"))
+        self.package.setPlaceholderText(tr("Made on the Firmware page (.bin, 0.3.3 or newer)"))
         self.package.textChanged.connect(self._read_file_version)
         self.package.textChanged.connect(self._update_buttons)
         self.browse_btn = QPushButton(tr("Choose file…"))
@@ -176,29 +177,16 @@ class UpdatePage(QWidget):
         self.log.setFixedHeight(150)
         self.progress_card.body.addWidget(self.log)
         self.progress_card.hide()
-        lv.addWidget(self.progress_card)
+        lv.insertWidget(progress_at, self.progress_card)
 
-        c = Card(tr("Back up your OpenGP100 data"))
-        row = QHBoxLayout()
-        row.addWidget(self._two_lines(tr("Back up and restore"), tr("Presets, settings, user cabinets and amps. Needs 0.3.3 or newer; "
-                                         "save preset edits first.")), 1)
-        self.backup_btn = QPushButton(tr("Back up…"))
-        self.backup_btn.clicked.connect(self.backup)
-        self.restore_btn = QPushButton(tr("Restore…"))
-        self.restore_btn.clicked.connect(self.restore)
-        row.addWidget(self.backup_btn)
-        row.addWidget(self.restore_btn)
-        c.body.addLayout(row)
-        lv.addWidget(c)
-
-        c = Card(tr("Return to Valeton firmware"))
+        c = Card(tr("Go back to Valeton"))
         row = QHBoxLayout()
         row.addWidget(self._two_lines(tr("Install Valeton V2.1"), tr("Replaces OpenGP100 and wipes ALL user data. Back it up first.")), 1)
         self.valeton_btn = QPushButton(tr("Restore Valeton…"))
         self.valeton_btn.clicked.connect(self.restore_valeton)
         row.addWidget(self.valeton_btn)
         c.body.addLayout(row)
-        self.valeton_note = label(tr("Needs the official Valeton file: add it on Firmware → Build."), role="small")
+        self.valeton_note = label(tr("Needs the official Valeton file: add it on Pedal → Firmware."), role="small")
         c.body.addWidget(self.valeton_note)
         lv.addWidget(c)
 
@@ -213,6 +201,30 @@ class UpdatePage(QWidget):
         self.timer = QTimer(self, interval=1500)
         self.timer.timeout.connect(self.poll)
         self._update_buttons()
+
+    def _backup_panel(self) -> QWidget:
+        hero = Panel(hero=True, margins=(24, 20, 24, 20), spacing=5)
+        hero.body.addWidget(label(tr("Last backup"), muted=True))
+        self.last_backup = label("", role="huge", wrap=False)
+        hero.body.addWidget(self.last_backup)
+        hero.body.addWidget(label(tr("Presets, settings, user cabinets and amps. Needs 0.3.3 or newer; save preset edits first."), role="small"))
+        self.backup_btn = QPushButton(tr("Back up…"))
+        self.backup_btn.setProperty("primary", True)
+        self.backup_btn.clicked.connect(self.backup)
+        self.restore_btn = soft(tr("Restore…"), self.restore)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(self.backup_btn)
+        row.addWidget(self.restore_btn)
+        row.addStretch(1)
+        hero.body.addSpacing(6)
+        hero.body.addLayout(row)
+        self._show_last_backup()
+        return hero
+
+    def _show_last_backup(self):
+        day = QDate.fromString(self.settings.value(LAST_BACKUP, "", str), Qt.ISODate)
+        self.last_backup.setText(QLocale(language()).toString(day, "d MMMM yyyy") if day.isValid() else tr("None yet"))
 
     @staticmethod
     def _two_lines(title, sub):
@@ -237,6 +249,7 @@ class UpdatePage(QWidget):
     def hideEvent(self, e):
         super().hideEvent(e)
         self.timer.stop()
+        self.asked = False
 
     def poll(self):
         """Ask which pedal is connected, in a background thread (the question can take a second and must not freeze the window)."""
@@ -274,6 +287,9 @@ class UpdatePage(QWidget):
                                "leave it."),
         }.get(self.state, ""))
         self._update_buttons()
+        if self.asked and self.install_btn.isEnabled():
+            self.asked = False
+            QTimer.singleShot(0, self, self.install)
 
     def _read_file_version(self):
         self.file_version = None
@@ -340,6 +356,12 @@ class UpdatePage(QWidget):
     def set_package(self, path):
         self.package.setText(str(path))
 
+    def install_when_ready(self, path):
+        """From the Firmware page's button: the player wants it installed, so only the pedal may be missing."""
+        self.set_package(path)
+        self.asked = True
+        self.poll()
+
     def pick_package(self):
         start = self.package.text().strip() or self.settings.value("out_dir", str(Path.home()))
         p, _ = QFileDialog.getOpenFileName(self, tr("OpenGP100 firmware file"), start,
@@ -372,6 +394,7 @@ class UpdatePage(QWidget):
             backup = self._backup_path()
             if not backup:
                 return
+            self.backing_up = True
         self._install(path, erase, backup)
 
     def _ask_install(self, path) -> tuple:
@@ -423,6 +446,7 @@ class UpdatePage(QWidget):
         if not p:
             return
         u = pedal.updater()
+        self.backing_up = True
         self.run(tr("Backing up."), lambda log: u.backup_user_data(Path(p), None, log), tr("Saved {file}.", file=Path(p).name))
 
     def restore(self):
@@ -515,6 +539,10 @@ class UpdatePage(QWidget):
 
     def _finished(self, success, error):
         self._idle(worked=not error)
+        if self.backing_up and not error:
+            self.settings.setValue(LAST_BACKUP, QDate.currentDate().toString(Qt.ISODate))
+            self._show_last_backup()
+        self.backing_up = False
         if error:
             text = explain(error)
             self.step.setText(tr("Stopped."))

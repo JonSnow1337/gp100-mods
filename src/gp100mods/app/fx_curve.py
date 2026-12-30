@@ -5,13 +5,13 @@ import math
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QKeySequence, QPainter, QPainterPath, QPen, QShortcut
-from PySide6.QtWidgets import QButtonGroup, QComboBox, QDialog, QHBoxLayout, QMenu, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QButtonGroup, QComboBox, QDialog, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 
 from gp100mods.fxbuilder.compile import MAX_POINTS, normalise_points, points_at
 from gp100mods.i18n import tr, trn
 
 from . import theme
-from .widgets import label
+from .widgets import NoWheelComboBox, Menu, label
 
 C = theme.C
 STRAIGHT = [[0.0, 0.0], [1.0, 1.0]]
@@ -332,7 +332,7 @@ class CurveDialog(QDialog):
         bar.addStretch(1)
         self.snap_text = label(tr("Grid"), role="small", wrap=False)
         bar.addWidget(self.snap_text)
-        self.snap = QComboBox()
+        self.snap = NoWheelComboBox()
         for n in (0, 4, 6, 8, 12, 16):
             self.snap.addItem(tr("Off") if n == 0 else trn(n, "{n} step", "{n} steps"), n)
         self.snap.setToolTip(tr("Points jump to the grid"))
@@ -340,7 +340,7 @@ class CurveDialog(QDialog):
         self.shapes = SHAPER_SHAPES if shaper else CURVE_SHAPES
         shapes = QPushButton(tr("Shapes"))
         shapes.setAutoDefault(False)
-        self.menu = QMenu(shapes)
+        self.menu = Menu(shapes)
         for name in self.shapes:
             self.menu.addAction(tr(name), lambda n=name: self.use_shape(n))
         self.menu.addSeparator()

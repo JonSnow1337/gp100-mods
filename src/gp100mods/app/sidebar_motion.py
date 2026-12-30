@@ -67,14 +67,19 @@ def fade(widget, openness: float):
 
 class NavButton(QPushButton):
     """One place of the menu: its icon with the name beside it, or, in the narrow bar, a tile with a short name below the icon."""
-    WIDE, TILE, LOW_TILE = 30, 60, 46                       # heights; the tiles move together in a low window
+    WIDE, TILE, LOW_TILE = 38, 60, 46                       # heights; the tiles move together in a low window
 
     def __init__(self, text: str, short: str = ""):
         super().__init__(text)
-        self.short, self.openness, self.beside = short or text, 1.0, ()
+        self.short, self.openness, self.beside, self.dot = short or text, 1.0, (), ""
         self.setCheckable(True)
         self.setCursor(Qt.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Maximum)
+
+    def set_dot(self, color: str):
+        """A small light at its end, "" = none."""
+        self.dot = color
+        self.update()
 
     def set_openness(self, openness: float):
         self.openness = openness
@@ -130,6 +135,11 @@ class NavButton(QPushButton):
         p.setOpacity(max(0.0, 1 - self.openness / TEXT_FROM))
         p.setFont(self.short_font(w - 4))
         p.drawText(QRectF(0, y + size + 2, w, 18), Qt.AlignCenter, self.short)
+        if self.dot:
+            p.setOpacity(1)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(self.dot))
+            p.drawEllipse(QRectF(self._between(w / 2 + 12, w - 18), self._between(y, h / 2 - 3), 7, 7))
         if self.hasFocus():
             p.setOpacity(1)
             p.setBrush(Qt.NoBrush)

@@ -10,10 +10,11 @@ from gp100mods.i18n import tr
 
 from .editor_page import PEDAL_SETTINGS
 from .editor_widgets import FOOT_MODES, FOOT_TIPS
-from .learn_widgets import Segments, button, heading, scrolled
-from .look import Dot, ToggleRow, hover_hint
+from .learn_widgets import Segments, button, scrolled
+from .look import ToggleRow, hover_hint
 from .memory_page import MemoryPage
 from .pedal_rows import SliderRow
+from .pieces import READING_WIDTH
 from .settings_dialog import UsbAudioCard
 from .theme import C
 from .widgets import Card, NoWheelComboBox, label, option
@@ -49,18 +50,22 @@ class PedalPage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(14)
-        self.dot, self.state = Dot(C["muted"]), label("", role="small", wrap=False)
-        outer.addLayout(heading(tr("Pedal settings"), self.dot, self.state))
+        self.state = label("", role="small")             # the head above says whether the pedal is there; this only what went wrong
+        self.state.setStyleSheet(f"color:{C['warn']}")
+        self.state.hide()
+        outer.addWidget(self.state)
+        self.parts = {}                                  # key of the menu beside it -> its cards
         self.old = Card()
         self.old.set_warn(True)
         row = QHBoxLayout()
         row.addWidget(label(tr("The firmware on the pedal can show these settings but not change them from here. Update it to switch them from "
                                "the computer; until then use the Global menu on the pedal.")), 1)
-        row.addWidget(button(tr("Update pedal…"), self._update))
+        row.addWidget(button(tr("Update pedal…"), lambda: self.studio.window.show_page(0)))
         self.old.body.addLayout(row)
         self.old.hide()
         outer.addWidget(self.old)
         inner = QWidget()
+        inner.setMaximumWidth(READING_WIDTH)
         v = QVBoxLayout(inner)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(14)
@@ -79,15 +84,15 @@ class PedalPage(QWidget):
         card.body.addSpacing(6)
         self._slider(card, "usb_record_db", tr("Recording level"), tr("dB"))
         self._slider(card, "usb_monitor_db", tr("Computer sound in the pedal"), tr("dB"), tr("How loud the computer plays in the pedal's outputs"))
-        self._menu_card(v, card, "recording")
+        self._menu_card(v, card, "sound")
 
         self.usb = UsbAudioCard(editor.default_limits)
         self.usb.changed.connect(lambda: self.editor.change_usb_audio(self.usb.mode(), *self.usb.limits()))
-        self.usb_old = label(tr("This pedal's firmware does not have these settings. Update it on Firmware → Update pedal."))
+        self.usb_old = label(tr("This pedal's firmware does not have these settings. Update it on Pedal → Firmware."))
         self.usb_old.setStyleSheet(f"color:{C['warn']}")
         self.usb_old.hide()
         self.usb.body.insertWidget(0, self.usb_old)
-        self._fold_card(v, self.usb, "usb")
+        self._put(v, self.usb, "sound")
 
         card = Card(tr("Playing"))
         self._slider(card, "input_db", tr("Input level"), tr("dB"), tr("For the loudness of your pickups"))
@@ -108,7 +113,7 @@ class PedalPage(QWidget):
         row.addLayout(text, 1)
         row.addWidget(button(tr("Calibrate…"), self._calibrate))
         card.body.addWidget(self.foot)
-        self._menu_card(v, card, "playing")
+        self._menu_card(v, card, "switches")
 
         card = Card(tr("Tempo"))
         self._choice(card, "global_tempo", tr("Tempo comes from"), ((0, tr("The preset")), (1, tr("One tempo for all"))))
@@ -120,7 +125,7 @@ class PedalPage(QWidget):
         self._menu_card(v, card, "tempo")
 
         card = Card(tr("Drums and looper"))
-        self.drums_old = label(tr("This pedal's firmware does not have these settings. Update it on Firmware → Update pedal."))
+        self.drums_old = label(tr("This pedal's firmware does not have these settings. Update it on Pedal → Firmware."))
         self.drums_old.setStyleSheet(f"color:{C['warn']}")
         self.drums_old.hide()
         card.body.addWidget(self.drums_old)
@@ -137,7 +142,7 @@ class PedalPage(QWidget):
         rows.addSpacing(6)
         self._choice(rows, "after_rec", tr("After recording"), ((0, tr("Play")), (1, tr("Overdub"))), 0)
         self._choice(rows, "loop_sync", tr("Sync the loop to the beat"), ((0, tr("Off")), (1, "1/4"), (2, "1/8"), (3, "1/16")), 1)
-        self._fold_card(v, card, "drums")
+        self._put(v, card, "drums")
 
         card = Card(tr("Output limiter"))
         self._toggle(card, "limiter", tr("Limiter"), tr("Keeps sudden peaks away from the outputs"))
@@ -148,14 +153,16 @@ class PedalPage(QWidget):
 
         card = Card(tr("Editing on the pedal"))
         self._toggle(card, "no_unsaved_warning", tr("No warning about unsaved changes"))
-        self._menu_card(v, card, "editing")
-        v.addWidget(label(tr("Outputs, the phones/jacks switch and the global EQ are on the Effects page, behind the output button."), role="small"))
+        self._menu_card(v, card, "switches")
+        note = label(tr("Outputs, the phones/jacks switch and the global EQ are on the Effects page, in the ⋯ menu."), role="small")
+        v.addWidget(note)
+        self.parts["sound"].append(note)
         card = Card(tr("Pedal memory"))
         card.body.addWidget(label(tr("Save a copy of the pedal's memory to a file, for example to send with a bug report. It only reads: nothing on "
                                      "the pedal changes."), role="small"))
         self.memory = MemoryPage(editor)
         card.body.addWidget(self.memory)
-        self._fold_card(v, card, "memory", False)
+        self._put(v, card, "reset")
         card = Card(tr("Factory reset"))
         card.body.addWidget(label(tr("Erases your presets, cabinets and settings on the pedal, as Global > Factory Reset does there."), role="small"))
         row = QHBoxLayout()
@@ -165,10 +172,12 @@ class PedalPage(QWidget):
         row.addStretch(1)
         card.body.addLayout(row)
         card.setProperty("danger", True)
-        self._fold_card(v, card, "reset", False)
+        self._put(v, card, "reset")
         self.reset_part = card.part
         v.addStretch(1)
-        outer.addWidget(scrolled(inner), 1)
+        self.area = scrolled(inner)
+        outer.addWidget(self.area, 1)
+        self.show_part("sound")
         self.sender = QTimer(self)                       # a slider sends while it moves, but not every single step
         self.sender.setSingleShot(True)
         self.sender.setInterval(60)
@@ -181,13 +190,22 @@ class PedalPage(QWidget):
         self._pedal_state(False, "")
 
     # ---- rows
-    def _fold_card(self, layout, card, key, open_=True):
-        card.make_foldable(f"pedal_settings/open/{key}", open_)
-        layout.addWidget(card)
+    def show_part(self, key: str):
+        """One of the parts in the menu beside the page (main.PEDAL_PARTS)."""
+        self.part = key
+        for part, cards in self.parts.items():
+            for card in cards:
+                card.setVisible(part == key)
+        self.area.verticalScrollBar().setValue(0)
 
-    def _menu_card(self, layout, card, key):
-        self._fold_card(layout, card, key)
-        self.menu.append(card.part)                       # greyed without its title, which still folds it
+    def _put(self, layout, card, part):
+        card.make_part()
+        layout.addWidget(card)
+        self.parts.setdefault(part, []).append(card)
+
+    def _menu_card(self, layout, card, part):
+        self._put(layout, card, part)
+        self.menu.append(card.part)                       # greyed without its title
 
     def _add(self, card, name, widget):
         assert name in SETTINGS
@@ -242,8 +260,7 @@ class PedalPage(QWidget):
             self.values = {}
         self.usb.forget()
         self.memory.set_connected(connected)
-        self.dot.set_color(C["ok" if connected else "muted"])
-        self.state.setText(tr("Connected") if connected else why or tr("Looking for the pedal…"))
+        self._say("" if connected else why or tr("Looking for the pedal…"))
         self.old.setVisible(connected and self.editor.protocol < SETTINGS_PROTOCOL)
         self.usb_old.setVisible(connected and self.editor.protocol < USB_AUDIO_PROTOCOL)
         self.drums_old.setVisible(connected and self.editor.protocol < REMOTE_PROTOCOL)
@@ -252,6 +269,10 @@ class PedalPage(QWidget):
             self.asked = True
             self.editor.change_settings({})
         self._enable()
+
+    def _say(self, text):
+        self.state.setText(text)
+        self.state.setVisible(bool(text))
 
     def _enable(self, *_):
         """Each part needs a firmware that has it; while the memory is read, everything else waits."""
@@ -263,19 +284,19 @@ class PedalPage(QWidget):
         has_momentary = self.editor.protocol >= MOMENTARY_PROTOCOL
         self.momentary.setEnabled(has_momentary)
         hover_hint(self.momentary, self.momentary_hint if has_momentary else self.momentary_hint + "<br><br>" +
-                   tr("This pedal's firmware does not have this yet. Update it on Firmware → Update pedal."))
+                   tr("This pedal's firmware does not have this yet. Update it on Pedal → Firmware."))
         self.reset_part.setEnabled(free)
         for w in (self.usb.picker, self.usb.advanced):
             w.setEnabled(free and self.editor.protocol >= USB_AUDIO_PROTOCOL)
 
     def _refused(self, text):
         if self.connected and self.isVisible() and not self.editor.dumping:
-            self.state.setText(text)
+            self._say(text)
 
     def _loaded(self, values, refused):
         self.asked = False
         if self.connected:
-            self.state.setText(refused or tr("Connected"))
+            self._say(refused or "")
         if values is not None:
             self._show(values)
         self._enable()

@@ -4,6 +4,18 @@
   "date": "2026-12-29",
   "app": [
    {
+    "en": "A new look for the whole app: fewer buttons, one play button at the bottom left for what the page is about, and a page fits a small window"
+   },
+   {
+    "en": "Pedal settings, Firmware, drum kits and backup are all under Pedal now. Update pedal makes the firmware and installs it"
+   },
+   {
+    "en": "Click an effect's name for a short list of effects; type to search all of them"
+   },
+   {
+    "en": "Windows: the Effect builder plays its riff on every computer. On many it stopped with Windows Error 0xc000001d"
+   },
+   {
     "en": "What you do on the pedal shows in the app at once: footswitches, knobs, effects. It took a second or more",
     "ru": "Всё, что вы делаете на процессоре, сразу видно в приложении: кнопки, ручки, эффекты. Раньше проходило до секунды и больше"
    },

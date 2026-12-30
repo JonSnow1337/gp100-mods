@@ -408,10 +408,10 @@ def test_expression_menu_under_the_chain(page, qapp, monkeypatch):
     """A knob is linked by its own menu; the button under the chain says what the pedal moves, and takes the links off."""
     shown = []
 
-    class Menu(editor_page.QMenu):                          # a real one would wait for a click
+    class Menu(editor_page.Menu):                          # a real one would wait for a click
         def exec(self, *_):
             shown.append({x.text(): x for x in self.actions()})
-    monkeypatch.setattr(editor_page, "QMenu", Menu)
+    monkeypatch.setattr(editor_page, "Menu", Menu)
     page._pedal_menu()
     assert not shown[-1]["Remove the expression link"].isEnabled()
     assert not shown[-1]["A knob: right click one below to choose it"].isEnabled()
@@ -611,6 +611,8 @@ def test_a_full_chain_fits_and_switching_an_effect_off_keeps_the_scroll_position
     p = page_with(qapp, [(1, "EHX Big Muff '74", {})] * 8, size=(800, 600))
     try:
         p.activateWindow()
+        p.presets_btn.click()                                      # a small window has the list behind a button
+        p.hide_empty.setChecked(False)
         presets = p.preset_list.verticalScrollBar()
         assert wait_for(lambda: len(p.chain.tiles) == 8 and presets.maximum() > 40, qapp)
         presets.setValue(40)
@@ -705,7 +707,7 @@ def test_redrawing_never_flashes_a_stray_window(page, qapp):
 
 
 def test_assigning_a_footswitch_shows_on_the_tile_and_under_the_chain(page, qapp):
-    from PySide6.QtWidgets import QMenu
+    from gp100mods.app.widgets import Menu as QMenu
     assert page.fs_overview.text() == "No effect is assigned to a footswitch." and page.fs_btn.isEnabled()
     assert page.fs_btn.text() == "Footswitch: None ▾"
     menu = QMenu(page)
@@ -1105,6 +1107,7 @@ def test_preset_arrow_keys_recall_and_respect_cancel(page, qapp, monkeypatch):
     from PySide6.QtCore import Qt
     from PySide6.QtTest import QTest
     page.fake.stored[1] = make_record("Other", [])
+    page.hide_empty.setChecked(False)
     QTest.keyClick(page.preset_list, Qt.Key_Down)
     assert wait_for(lambda: page.position == 1, qapp)
     assert page.patch.name == "Other" and page.preset_list.currentRow() == 1
@@ -1223,7 +1226,7 @@ def test_discard_cancels_pending_edits(page, qapp, boxes):
 # ------------------------------------------------------------------------------------------------ deleting a preset
 def preset_menu(page, row, choose=None):
     """Right-click a row of the preset list. `choose` = the start of the entry to click; returns {text: enabled}."""
-    menu = editor_page.QMenu(page)
+    menu = editor_page.Menu(page)
     page._fill_preset_menu(menu, page.preset_list.item(row))
     seen = {a.text(): a.isEnabled() for a in menu.actions() if a.text()}
     if choose:
@@ -1310,6 +1313,9 @@ def test_a_right_click_does_not_load_the_preset(page, qapp):
     page.preset_list.customContextMenuRequested.disconnect()
     page.preset_list.customContextMenuRequested.connect(asked.append)
     lst = page.preset_list
+    page.hide_empty.setChecked(False)
+    page.window().resize(1200, 760)
+    wait_for(lambda: False, qapp, 100)
     at = lst.viewport().mapTo(page.window(), lst.visualItemRect(lst.item(3)).center())
     QTest.mouseClick(page.window().windowHandle(), Qt.RightButton, Qt.NoModifier, QPoint(at))
     wait_for(lambda: False, qapp, 200)
@@ -1338,7 +1344,7 @@ def test_198_presets(qapp):
 
 def test_the_expression_pedal_can_leave_the_volume_alone(page, qapp):
     """Issue 40 of the author's repository: swells and a pedal that only turns a knob."""
-    from PySide6.QtWidgets import QMenu
+    from gp100mods.app.widgets import Menu as QMenu
 
     def action():
         menu = QMenu(page)
@@ -1383,7 +1389,7 @@ def test_a_block_whose_effect_the_pedal_does_not_have(qapp):
         p.hide()
         p.show()
         assert wait_for(lambda: p.protocol == 15 and p.cat.missing(muff) and not p.knobs, qapp)
-        assert "not in the pedal's firmware" in p.effect_title.text() and p.chain.tiles[0].toolTip().count("Firmware → Build") == 1
+        assert "not in the pedal's firmware" in p.effect_title.text() and p.chain.tiles[0].toolTip().count("Pedal → Firmware") == 1
         shown = [p.effect_combo.itemText(i) for i in range(p.effect_combo.count())]
         assert shown.count(p.cat.label(muff)) == 1 and len(shown) > 5                 # the one that is chosen, and what can replace it
     finally:

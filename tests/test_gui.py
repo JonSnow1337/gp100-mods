@@ -114,7 +114,7 @@ def test_official_file_is_remembered(window, tmp_path, official):
 
 
 def test_stock_mods_page_is_hidden(window):
-    assert window.nav_buttons[1].isHidden()
+    assert window.nav_buttons[1] is None
     window.show_page(2)
     window.show_page(1)                                     # e.g. the page an older version remembered
     assert window.stack.currentWidget() is window.og and window.nav_buttons[0].isChecked()
@@ -293,7 +293,7 @@ def test_opengp100_fine_master_checkbox_sets_the_flag(qapp, tmp_path, dialogs, m
     w.show_page(0)
     default_ready(w)
     page = w.og
-    assert page.fine_master.isVisibleTo(page) and page.fine_master.isChecked()
+    assert not page.fine_master.isHidden() and page.fine_master.isChecked()
     for checked in (True, False):
         page.fine_master.setChecked(checked)
         out = tmp_path / f"fm{checked}.bin"; save_to(monkeypatch, out)
@@ -310,7 +310,7 @@ def test_screen_theme_is_kept_and_shows_its_screens(qapp, tmp_path, monkeypatch)
     w.settings.clear()
     card = w.og.theme_card
     card.set_theme(screen_themes.DEFAULT)
-    assert card.isVisibleTo(w.og) and list(card.buttons) == [t.id for t in screen_themes.THEMES]
+    assert not card.isHidden() and not w.og.part_rows["look"].isHidden() and list(card.buttons) == [t.id for t in screen_themes.THEMES]
     assert all(not b.icon().isNull() for b in card.buttons.values())
     before = card.screens[0].pixmap().toImage()
     w.resize(w.minimumSize())
@@ -367,7 +367,7 @@ def test_opengp100_live_preview_checkbox_sets_the_flag(qapp, tmp_path, dialogs, 
     w.show_page(0)
     default_ready(w)
     page = w.og
-    assert page.live_preview.isVisibleTo(page) and page.live_preview.isChecked()
+    assert not page.live_preview.isHidden() and page.live_preview.isChecked()
     for checked in (True, False):
         page.live_preview.setChecked(checked)
         out = tmp_path / f"lp{checked}.bin"; save_to(monkeypatch, out)
@@ -390,7 +390,7 @@ def test_opengp100_left_hold_tap_tempo_checkbox_sets_the_flag(qapp, tmp_path, di
     w.show_page(0)
     default_ready(w)
     page = w.og
-    assert page.left_hold_tap.isVisibleTo(page) and page.left_hold_tap.isChecked()
+    assert not page.left_hold_tap.isHidden() and page.left_hold_tap.isChecked()
     for checked in (False, True):
         page.left_hold_tap.setChecked(checked)
         out = tmp_path / f"lh{checked}.bin"; save_to(monkeypatch, out)
@@ -414,7 +414,7 @@ def test_opengp100_looper_switches_set_their_flags(qapp, tmp_path, dialogs, monk
     default_ready(w)
     page = w.og
     rows = {features.NO_LOOPER: page.has_looper, features.NO_DRUMS: page.has_drum_machine, features.LOUD_COUNT_IN: page.loud_count_in}
-    assert [r.isVisibleTo(page) for r in rows.values()] == [True] * 3 and [r.isChecked() for r in rows.values()] == [True, True, False]
+    assert [(not r.isHidden()) for r in rows.values()] == [True] * 3 and [r.isChecked() for r in rows.values()] == [True, True, False]
     for turned in ((), (0,), (1,), (2,)):
         for i, row in enumerate(rows.values()):
             row.setChecked((i < 2) != (i in turned))
@@ -437,7 +437,7 @@ def test_opengp100_global_bpm_checkbox_sets_the_flag(qapp, tmp_path, dialogs, mo
     w.show_page(0)
     default_ready(w)
     page = w.og
-    assert page.global_bpm.isVisibleTo(page) and page.global_bpm.isChecked()
+    assert not page.global_bpm.isHidden() and page.global_bpm.isChecked()
     for checked in (True, False):
         page.global_bpm.setChecked(checked)
         out = tmp_path / f"gb{checked}.bin"; save_to(monkeypatch, out)
@@ -457,8 +457,8 @@ def test_the_left_bar_narrows_and_the_window_comes_back_as_it_was(qapp):
         w.show()
         w.set_collapsed(True)
         assert w.side.width() == SIDEBAR_NARROW or w.side.minimumWidth() == SIDEBAR_NARROW
-        assert not w.version_btn.isVisible() and w.sound_bar.isVisible()
-        assert w.nav_buttons[FX_PAGE].short == "Builder" and w.firmware_btn.short == "Firmware" and w.nav_buttons[3].openness == 0
+        assert w.sound_bar.isVisible() and w.nav_buttons[FX_PAGE].short == "Builder" and w.nav_buttons[3].openness == 0
+        w.settings.setValue("sidebar/collapsed", True)              # as the arrow and Ctrl+B do it
         w.resize(1200, 800)
         w.close()
         restored = []
@@ -543,10 +543,10 @@ def test_the_left_bar_glides_and_can_be_turned_round(qapp):
         assert not w.collapsed and w.side.width() == there
         assert there < part_way(.3) < SIDEBAR_WIDTH
         arrive()
-        assert w.side.width() == SIDEBAR_WIDTH and w.version_btn.isVisible() and w.version_btn.graphicsEffect() is None
+        assert w.side.width() == SIDEBAR_WIDTH and w.side_texts[0].isVisible() and w.side_texts[0].graphicsEffect() is None
         w.toggle_sidebar()
         arrive()
-        assert w.side.width() == SIDEBAR_NARROW and not w.version_btn.isVisible()
+        assert w.side.width() == SIDEBAR_NARROW and not w.side_texts[0].isVisible()
         assert w.nav_buttons[EDITOR_PAGE].height() > NavButton.WIDE                                 # its name is below the icon now
     finally:
         w.set_collapsed(False)
@@ -606,7 +606,7 @@ def menu_window(qapp):
 
 def settings_page(w):
     from gp100mods.app.main import SETTINGS_PAGE
-    w.show_page(SETTINGS_PAGE)
+    w.show_settings("menu")
     return w.made[SETTINGS_PAGE]
 
 
@@ -619,7 +619,7 @@ def test_menu_shows_every_page_until_one_is_taken_out(menu_window):
     from gp100mods.app.main import MENU_CHOICES
     w = menu_window()
     boxes = settings_page(w).menu_boxes
-    assert [b.text() for b in boxes.values()] == ["Effects", "Tabs", "Learn", "Effect builder", "Pedal settings"]
+    assert [b.text() for b in boxes.values()] == ["Effects", "Tabs", "Learn", "Effect builder"]
     assert list(boxes) == list(MENU_CHOICES) == list(w.menu_choices)
     assert all(b.isChecked() for b in boxes.values()) and not any(e.isHidden() for e in w.menu_choices.values())
 
@@ -637,13 +637,13 @@ def test_menu_follows_the_boxes_at_once_and_after_a_restart(menu_window, narrow)
         assert lit(w) is w.nav_buttons[SETTINGS_PAGE]
     for page in (HOME_PAGE, SETTINGS_PAGE):
         assert w.nav_buttons[page].isVisible()
-    assert w.firmware_btn.isVisible()
+    assert w.pedal_nav.isVisible()
     boxes["menu/tabs"].click()
     assert w.menu_choices["menu/tabs"].isVisible()
 
     again = menu_window()
     hidden = [key for key, e in again.menu_choices.items() if e.isHidden()]
-    assert hidden == ["menu/effects", "menu/learn", "menu/effect_builder", "menu/pedal_settings"]
+    assert hidden == ["menu/effects", "menu/learn", "menu/effect_builder"]
     assert [key for key, box in settings_page(again).menu_boxes.items() if not box.isChecked()] == hidden
 
 
@@ -653,33 +653,82 @@ def test_menu_keeps_an_earlier_choice_about_the_effect_builder(menu_window):
     app_settings().setValue("menu/effect_builder", False)            # as 0.6.0 stored it
     w = menu_window()
     assert w.nav_buttons[FX_PAGE].isHidden() and not settings_page(w).menu_boxes["menu/effect_builder"].isChecked()
-    assert [e.isHidden() for e in w.menu_choices.values()] == [False, False, False, True, False]
+    assert [e.isHidden() for e in w.menu_choices.values()] == [False, False, False, True]
 
 
-def test_hidden_pages_still_open_from_home_with_home_marked(menu_window):
-    from PySide6.QtCore import Qt
-    from PySide6.QtTest import QTest
+def test_hidden_pages_still_open_with_home_marked(menu_window):
     from gp100mods.app import main as M
     w = menu_window()
     for key in M.MENU_CHOICES:
         w.show_in_menu(key, False)
     w.show()
-    w.show_page(M.HOME_PAGE)
-    home = w.made[M.HOME_PAGE]
-    ways = [(home.choices[0], M.EDITOR_PAGE), (home.choices[1], M.TABS_PAGE), (home.choices[2], M.PRACTICE_PAGE),
-            (home.choices[3], M.FX_PAGE), (home.pedal_btn, M.PEDAL_PAGE)]
-    for button, page in ways:
+    for page in (M.EDITOR_PAGE, M.TABS_PAGE, M.PRACTICE_PAGE, M.FX_PAGE):
         w.show_page(M.HOME_PAGE)
-        home.pedal_btn.setEnabled(True)                              # as with a pedal connected
-        QTest.mouseClick(button, Qt.LeftButton)
+        w.show_page(page)
         assert w.stack.currentIndex() == page and lit(w) is w.nav_buttons[M.HOME_PAGE], page
-    w.show_page(M.THEORY_PAGE)                                       # a link from one learning page to another
-    assert lit(w) is w.nav_buttons[M.HOME_PAGE] and w.nav_buttons[M.THEORY_PAGE].isChecked() and not w.learn_bar.isHidden()
+    w.show_page(M.THEORY_PAGE)                                       # it is a part of the fretboard now; an older version stored its number
+    assert w.stack.currentIndex() == M.FRETBOARD_PAGE and w.nav_buttons[M.FRETBOARD_PAGE].isChecked() and not w.learn_bar.isHidden()
     w.show_in_menu("menu/learn", True)
-    assert lit(w) is w.learn_btn and w.nav_buttons[M.THEORY_PAGE].isChecked()
+    assert lit(w) is w.learn_btn
 
 
-@pytest.mark.parametrize("page", ("EDITOR_PAGE", "TABS_PAGE", "THEORY_PAGE", "FX_PAGE", "PEDAL_PAGE"))
+def test_everything_about_the_pedal_is_under_one_entry(menu_window):
+    from gp100mods.app import main as M
+    w = menu_window()
+    w.show()
+    for key, page in M.PEDAL_PARTS:
+        w.pedal_menu.buttons[key].click()
+        assert w.stack.currentIndex() == page and lit(w) is w.pedal_nav and w.pedal_menu.buttons[key].isChecked() and w.pedal_head.isVisible(), key
+    w.show_page(M.HOME_PAGE)
+    assert w.pedal_menu.isHidden() and w.pedal_head.isHidden()
+    w.pedal_nav.click()                                              # back to the part that was open last
+    assert w.made[M.PEDAL_PAGE].part == "reset" and w.stack.currentIndex() == M.PEDAL_PAGE
+    w.show_page(M.UPDATE_PAGE)                                       # by another way
+    assert w.pedal_menu.buttons["backup"].isChecked()
+
+
+def test_a_small_window_has_the_narrow_menu_until_one_says_otherwise(menu_window, qapp):
+    w = menu_window()
+    w.show()
+    w.resize(1040, 640)
+    assert w.collapsed and not w.settings.contains("sidebar/collapsed")
+    w.resize(1400, 820)
+    assert not w.collapsed
+    w.toggle_sidebar()
+    w.resize(1500, 820)
+    assert w.collapsed
+
+
+@needs_official
+def test_update_pedal_makes_the_file_and_asks_once_the_pedal_is_there(qapp, tmp_path, dialogs, monkeypatch):
+    from gp100mods import pedal
+    from gp100mods.app.main import UPDATE_PAGE
+    monkeypatch.setattr("gp100mods.app.pages.valeton.user_data_dir", lambda: tmp_path)
+    w = MainWindow(firmwares=bundle.load_manifest(), valeton_dir=tmp_path / "vreal")
+    try:
+        w.set_valeton(V21_FILE)
+        w.show()
+        w.show_page(0)
+        default_ready(w)
+        asked = []
+        monkeypatch.setattr(w.update_page, "install", lambda: asked.append(w.update_page.package.text()))
+        monkeypatch.setattr(w.update_page, "poll", lambda: None)
+        w.og.update_btn.click()
+        assert w.stack.currentIndex() == UPDATE_PAGE and Path(w.update_page.package.text()).parent == tmp_path / "firmware"
+        w.update_page._show_poll((pedal.NONE, "", None))
+        qapp.processEvents()
+        assert asked == []                                           # nothing to install it on yet
+        w.update_page._show_poll((pedal.OPENGP100, "OpenGP100", "0.6.1"))
+        qapp.processEvents()
+        w.update_page._show_poll((pedal.OPENGP100, "OpenGP100", "0.6.1"))
+        qapp.processEvents()
+        assert asked == [w.update_page.package.text()]               # and only once
+    finally:
+        w.close()
+        QThreadPool.globalInstance().waitForDone(10000)
+
+
+@pytest.mark.parametrize("page", ("EDITOR_PAGE", "TABS_PAGE", "FRETBOARD_PAGE", "FX_PAGE"))
 def test_the_app_still_opens_on_a_hidden_page_used_last(menu_window, page):
     from gp100mods.app import main as M
     page = getattr(M, page)
@@ -747,7 +796,7 @@ def test_menu_row_is_dragged_without_scrolling_the_page(menu_window, qapp):
     qapp.processEvents()
     bar = page.area.verticalScrollBar()
     scroll = bar.value()
-    assert scroll > 0                                                # the card was brought into view
+    assert page.menu_card.isVisible()
     rows = page.menu_rows
     grip = rows.rows["menu/learn"].findChild(Grip)
     QTest.mousePress(grip, Qt.LeftButton, pos=grip.rect().center())

@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QMimeData, QUrl, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QDrag, QFontDatabase, QGuiApplication
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMenu, QMessageBox, QPlainTextEdit,
+from PySide6.QtWidgets import (QAbstractItemView, QDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMessageBox, QPlainTextEdit,
                                QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout)
 
 from gp100mods.fxbuilder import ai, library, shown
@@ -13,7 +13,7 @@ from gp100mods.fxbuilder.compile import NAME_MAX
 from gp100mods.i18n import tr
 
 from . import fx_texts, theme
-from .widgets import Card, label
+from .widgets import Menu, Card, label
 
 C = theme.C
 MIME = "application/x-gp100-effect"
@@ -210,7 +210,7 @@ class LibraryWidget(_Tree):
 
     def _menu(self, pos):
         it = self.itemAt(pos)
-        menu = QMenu(self)
+        menu = Menu(self)
         if it is not None and it.data(0, KIND) == "mine":
             path = Path(it.data(0, DATA))
             ren = menu.addAction(tr("Rename…"))

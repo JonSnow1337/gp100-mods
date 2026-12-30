@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from PySide6.QtCore import QMimeData, QPoint, Qt, Signal
 from PySide6.QtGui import QDrag
-from PySide6.QtWidgets import (QApplication, QFrame, QGridLayout, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea,
+from PySide6.QtWidgets import (QApplication, QFrame, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QPushButton, QScrollArea,
                                QSizePolicy, QVBoxLayout, QWidget)
 
 from gp100mods import finding, fxbuilder as fx
@@ -12,12 +12,13 @@ from gp100mods.i18n import tr
 from . import fx_texts, theme
 from .fx_graph_view import BLOCK_MIME, CATEGORY, CONTROL, DRIVE, LEVEL, TIME, TITLE, TONE, title
 from .search_field import SearchField
-from .widgets import label
+from .widgets import app_settings, label
 
 C = theme.C
 GROUPS = (("Time", TIME), ("Tone", TONE), ("Drive", DRIVE), ("Level", LEVEL), ("Control", CONTROL))
 GLOW = f" QPushButton {{ border: 2px solid {C['accent']}; font-weight: 700; }}"
-SHORT = {"vca": "Gain"}                                     # two columns: the full title does not fit
+SHORT = {"vca": "Gain"}
+OPEN = "fx/groups"                                          # setting: the groups that are open, "Time" until the player says otherwise
 
 
 def block_names() -> list[str]:
@@ -75,6 +76,32 @@ class _BlockButton(QPushButton):
         super().mouseMoveEvent(e)
 
 
+class _GroupHead(QPushButton):
+    """The name of a group with its colour; a click opens and closes it."""
+
+    def __init__(self, text: str, color: str):
+        super().__init__()
+        self.setCheckable(True)
+        self.setProperty("part", True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFocusPolicy(Qt.TabFocus)
+        self.setAccessibleName(text)
+        self.setFixedHeight(32)
+        self.setStyleSheet("background: transparent;")
+        row = QHBoxLayout(self)
+        row.setContentsMargins(8, 0, 8, 0)
+        row.setSpacing(10)
+        dot = QLabel()
+        dot.setFixedSize(9, 9)
+        dot.setStyleSheet(f"background: {color}; border-radius: 4px;")
+        self.sign = label("", muted=True, wrap=False)
+        for w in (dot, label(text, role="strong", wrap=False), self.sign):
+            w.setAttribute(Qt.WA_TransparentForMouseEvents)
+            row.addWidget(w, 1 if isinstance(w, QLabel) and w.text() else 0)
+        self.toggled.connect(lambda on: self.sign.setText("⌄" if on else "›"))
+        self.sign.setText("›")
+
+
 class BlockPalette(QScrollArea):
     picked = Signal(str)
 
@@ -85,34 +112,40 @@ class BlockPalette(QScrollArea):
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         box = QWidget()
         v = QVBoxLayout(box)
-        v.setContentsMargins(0, 2, 4, 0)
-        v.setSpacing(4)
+        v.setContentsMargins(0, 0, 4, 0)
+        v.setSpacing(2)
         self.search = SearchField(tr("Find a block…"))
         self.search.textChanged.connect(self._filter)
         self.search.entered.connect(self._enter)
         v.addWidget(self.search)
+        v.addSpacing(6)
         self.buttons, self._groups = {}, []
+        opened = app_settings().value(OPEN, "Time", str).split(",")
         for group, family in GROUPS:
             color = theme.family_color(family)
             names = [n for n in block_names() if CATEGORY.get(n) == family]
-            head = label(tr(group).upper(), role="caps", wrap=False)
-            head.setStyleSheet(f"color:{color}; margin-top: 4px;")
+            head = _GroupHead(tr(group), color)
             v.addWidget(head)
-            grid = QGridLayout()
-            grid.setSpacing(4)
-            grid.setColumnStretch(0, 1)
-            grid.setColumnStretch(1, 1)
-            v.addLayout(grid)
+            box_ = QWidget()
+            column = QVBoxLayout(box_)
+            column.setContentsMargins(20, 0, 0, 4)
+            column.setSpacing(1)
+            v.addWidget(box_)
             for name in names:
                 b = _BlockButton(name)
                 b.setToolTip(fx_texts.block_tip(name))
-                b.setStyleSheet(f"QPushButton {{ text-align: left; padding: 5px 6px; font-size: 12px; border-radius: 6px; "
-                                f"border-left: 3px solid {color}; }}")
+                b.setCursor(Qt.PointingHandCursor)
+                b.setStyleSheet(f"QPushButton {{ text-align: left; padding: 4px 8px; font-weight: 500; background: transparent; border: 1px solid transparent; "
+                                f"border-radius: 7px; color: {C['text']}; }} QPushButton:hover {{ background: {C['raised']}; }} "
+                                f"QPushButton:focus {{ border-color: {C['accent']}; }}")
                 b.setMinimumWidth(0)
                 b.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
                 b.clicked.connect(lambda _=False, n=name: self.picked.emit(n))
                 self.buttons[name] = b
-            self._groups.append((head, grid, names))
+                column.addWidget(b)
+            head.setChecked(group in opened)
+            head.clicked.connect(self._opened)
+            self._groups.append((group, head, box_, names))
         v.addStretch(1)
         self.setWidget(box)
         self._filter("")
@@ -127,18 +160,29 @@ class BlockPalette(QScrollArea):
             b.setStyleSheet(plain + GLOW if n == name else plain)
         if name:
             self.search.clear()
+            self.open_group_of(name)
+            self.widget().layout().activate()
             self.ensureWidgetVisible(self.buttons[name])
 
+    def open_group_of(self, name: str):
+        for _, head, _, names in self._groups:
+            if name in names and not head.isChecked():
+                head.setChecked(True)
+        self._filter(self.search.text())
+
+    def _opened(self, _=False):
+        app_settings().setValue(OPEN, ",".join(group for group, head, _, _ in self._groups if head.isChecked()))
+        self._filter(self.search.text())
+
     def _filter(self, text):
-        for head, grid, names in self._groups:
-            for b in (self.buttons[n] for n in names):
-                grid.removeWidget(b)
-                b.setVisible(False)
+        """While one searches, every group that has something is open."""
+        searching = bool(text.strip())
+        for _, head, box, names in self._groups:
             fit = found(names, text)
-            for k, n in enumerate(fit):
-                grid.addWidget(self.buttons[n], k // 2, k % 2)
-                self.buttons[n].setVisible(True)
+            for n in names:
+                self.buttons[n].setVisible(n in fit)
             head.setVisible(bool(fit))
+            box.setVisible(bool(fit) and (searching or head.isChecked()))
 
     def _enter(self):
         fit = self.shown()

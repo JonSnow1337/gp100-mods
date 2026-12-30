@@ -1,7 +1,7 @@
 """Pieces the learning pages share: choosing a key and an instrument, the running tab, the tuner-like needle, chord grips, results."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import (QButtonGroup, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea,
                                QSpinBox, QVBoxLayout, QWidget)
@@ -13,8 +13,9 @@ from gp100mods.music.theory import ROOTS, note_name, parse_note
 
 from .look import ToggleRow
 from .neck import on
+from .pieces import SegmentBox
 from .theme import C
-from .widgets import Card, NoWheelComboBox, label
+from .widgets import Floating, Card, NoWheelComboBox, NoWheelSlider, label
 
 
 def heading(title: str, *right) -> QHBoxLayout:
@@ -58,15 +59,12 @@ def button(text: str, call=None, primary=False, link=False, tip="") -> QPushButt
     return b
 
 
-class Segments(QWidget):
+class Segments(SegmentBox):
     """A few choices side by side, one is on."""
     changed = Signal(object)
 
     def __init__(self, choices, current=None):
         super().__init__()
-        self.row = QHBoxLayout(self)
-        self.row.setContentsMargins(0, 0, 0, 0)
-        self.row.setSpacing(5)
         self.group, self.buttons = QButtonGroup(self), {}
         self.set_choices(choices, current)
 
@@ -81,7 +79,7 @@ class Segments(QWidget):
         for value, text in choices:
             b = QPushButton(text)
             b.setCheckable(True)
-            b.setProperty("chip", True)
+            b.setProperty("seg", True)
             b.setFocusPolicy(Qt.TabFocus)
             b.clicked.connect(lambda _=False, v=value: self.changed.emit(v))
             self.group.addButton(b)
@@ -96,6 +94,46 @@ class Segments(QWidget):
     def set_value(self, value):
         if value in self.buttons:
             self.buttons[value].setChecked(True)
+
+
+class Popup(Floating):
+    """What one sets now and then, under the button that opens it; a click elsewhere closes it. Add to .body."""
+
+    def __init__(self, opener: QPushButton):
+        super().__init__(opener)
+        self.opener = opener
+        self.body = QVBoxLayout(self)
+        self.body.setContentsMargins(18, 14, 18, 14)
+        self.body.setSpacing(10)
+        opener.clicked.connect(lambda _=False: self.open())
+
+    def open(self):
+        self.adjustSize()
+        corner = self.opener.mapToGlobal(QPoint(self.opener.width(), self.opener.height() + 6))
+        self.move(corner.x() - self.width(), corner.y())
+        self.show()
+
+    def add_row(self, text: str, widget: QWidget):
+        row = QHBoxLayout()
+        row.setSpacing(24)
+        row.addWidget(label(text, wrap=False), 1)
+        row.addWidget(widget)
+        self.body.addLayout(row)
+
+
+def tempo_controls(low: int, high: int) -> tuple:
+    """(slider, box), which show the same number."""
+    slider, box = NoWheelSlider(Qt.Horizontal), QSpinBox()
+    for w in (slider, box):
+        w.setRange(low, high)
+        w.setAccessibleName(tr("Tempo"))
+    slider.setMinimumWidth(60)
+    box.setSuffix(" BPM")
+    box.setAlignment(Qt.AlignCenter)
+    box.setFixedWidth(100)
+    slider.valueChanged.connect(box.setValue)
+    box.valueChanged.connect(slider.setValue)
+    return slider, box
 
 
 class RootBox(NoWheelComboBox):
@@ -161,7 +199,7 @@ class InstrumentDialog(QDialog):
         v.setContentsMargins(24, 20, 24, 18)
         v.setSpacing(12)
         top = QHBoxLayout()
-        self.which = QComboBox()
+        self.which = NoWheelComboBox()
         self.which.activated.connect(self._pick)
         top.addWidget(self.which, 1)
         top.addWidget(button(tr("New"), self._new))

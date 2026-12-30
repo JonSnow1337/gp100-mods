@@ -6,13 +6,14 @@ import json
 import re
 import sys
 import time
+from datetime import date, timedelta
 from pathlib import Path
 from urllib.parse import urlencode
 
-from PySide6.QtCore import QObject, QStandardPaths, QTimer, QUrl, Qt, Signal
+from PySide6.QtCore import QObject, QPoint, QStandardPaths, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QActionGroup, QDesktopServices, QKeySequence, QShortcut
-from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QMenu, QMessageBox, QProgressBar, QPushButton,
-                               QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QAbstractButton, QAbstractSlider, QApplication, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QMenu, QMessageBox, QProgressBar,
+                               QPushButton, QSpinBox, QStackedWidget, QVBoxLayout, QWidget)
 
 from gp100mods import finding, web_engine
 from gp100mods.i18n import tr
@@ -20,14 +21,17 @@ from gp100mods.music import midi_tab, score, tabs
 from gp100mods.music.theory import note_name
 
 from . import tab_view
-from .learn_widgets import ResultCard, button, heading, percent, scrolled, verdict_color
+from .learn_widgets import ResultCard, button, heading, scrolled, verdict_color
+from .look import Toggle
 from .neck import Neck
+from .pieces import ClickRow, Ring, RoundPlay, RowsPanel, hair, round_button, soft, transport
+from .progress_page import day_text
 from .search_field import SearchField
 from .session import Plan, Session
 from .side_panels import SidePanels
 from .song_parts import SongMap, TrackPanel
 from .studio import TAB_FILES, read_json, report_entry, write_json
-from .widgets import Card, NoWheelComboBox, NoWheelSlider, app_settings, label
+from .widgets import Menu, Card, NoWheelComboBox, NoWheelSlider, app_settings, centred, label
 from .workers import Job
 
 SIGNS = {score.MISSED: "×", score.WRONG: "×", score.UNSURE: "?"}
@@ -91,6 +95,8 @@ class Songs:
 
 
 class TabsPage(QWidget):
+    partChanged = Signal()                                 # the library or a song: the bar below follows
+
     def __init__(self, studio):
         super().__init__()
         self.studio, self.songs, self.player = studio, Songs(studio.directory), None
@@ -128,7 +134,12 @@ class TabsPage(QWidget):
             return
         self.prepare()
         self.stack.setCurrentWidget(self.player)
+        self.partChanged.emit()
         self.player.open(id_, **options)
+
+    def transport(self) -> QWidget | None:
+        """What the bar below the page plays while a song is open."""
+        return self.player.bar if self.player is not None and self.stack.currentWidget() is self.player else None
 
     def open_again(self, entry: dict):
         """From the Progress page: the same part of the same song."""
@@ -137,6 +148,7 @@ class TabsPage(QWidget):
     def _back(self):
         self.library.refresh()
         self.stack.setCurrentWidget(self.library)
+        self.partChanged.emit()
 
 
 def songsterr_address(text: str) -> str | None:
@@ -243,15 +255,16 @@ class SongLibrary(QWidget):
     def __init__(self, page: TabsPage):
         super().__init__()
         self.page = page
-        v = QVBoxLayout(self)
+        page = QWidget()
+        self.setLayout(centred(page, 1080))
+        v = QVBoxLayout(page)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(14)
         self.search = SearchField(tr("Find in my songs"), owner=self)
-        self.search.setFixedWidth(200)
+        self.search.setFixedWidth(220)
         self.search.textChanged.connect(self.refresh)
-        self.add = button(tr("Add tabs…"), self._choose, primary=True)
-        self.songsterr = button("Songsterr…", self._songsterr)
-        v.addLayout(heading(tr("Tabs"), self.search, self.songsterr, self.add))
+        self.add = button(tr("Add song"), self._add_menu, primary=True)
+        v.addLayout(heading(tr("Tabs"), self.search, self.add))
         self.fetch = SongsterrCard(self.page)
         self.fetch.hide()
         v.addWidget(self.fetch)
@@ -303,13 +316,29 @@ class SongLibrary(QWidget):
         for h in self.page.studio.history:
             if h.get("kind") == "tab" and h.get("overall") is not None:
                 best[h["id"]] = max(best.get(h["id"], 0), h["overall"])
+        self.rows = {}
+        panel = RowsPanel()
         for id_, s in sorted(songs.items(), key=lambda x: -x[1].get("opened", x[1].get("added", 0))):
             if not query or finding.matches(query, s["title"], s["artist"]):
-                row = SongRow(id_, s, best.get(id_))
+                row = self.rows[id_] = panel.add(SongRow(id_, s, best.get(id_)))
                 row.open.connect(self.page.open)
                 row.remove.connect(self._remove)
-                self.list.addWidget(row)
+        if self.rows:
+            self.list.addWidget(panel)
+        elif songs:
+            self.list.addWidget(label(tr("No song is called that."), muted=True))
+        if songs:
+            hint = label(tr("Drop Guitar Pro, MusicXML or MIDI files anywhere on this page."), role="small")
+            hint.setAlignment(Qt.AlignCenter)
+            self.list.addSpacing(6)
+            self.list.addWidget(hint)
         self.list.addStretch(1)
+
+    def _add_menu(self):
+        menu = self.add_menu = Menu(self)
+        menu.addAction(tr("From files…"), self._choose)
+        menu.addAction(tr("From Songsterr…"), self._songsterr)
+        menu.popup(self.add.mapToGlobal(QPoint(self.add.width() - menu.sizeHint().width(), self.add.height() + 4)))
 
     def _songsterr(self):
         self.fetch.setVisible(not self.fetch.isVisible())
@@ -367,42 +396,86 @@ class SongLibrary(QWidget):
         self.install_text.setText(text)
 
 
-class SongRow(QFrame):
+def when_text(seconds) -> str:
+    """The day a song was opened last."""
+    if not seconds:
+        return tr("Not played yet")
+    day, today = date.fromtimestamp(seconds), date.today()
+    return tr("Today") if day == today else tr("Yesterday") if day == today - timedelta(days=1) else day_text(day)
+
+
+class SongRow(ClickRow):
     open = Signal(str)
     remove = Signal(str)
 
     def __init__(self, id_, song, best):
-        super().__init__()
+        super().__init__(song["title"], 66)
         self.id = id_
-        self.setObjectName("card")
-        self.setCursor(Qt.PointingHandCursor)
-        row = QHBoxLayout(self)
-        row.setContentsMargins(16, 10, 12, 10)
-        row.setSpacing(14)
+        self.clicked.connect(lambda: self.open.emit(self.id))
+        self.ring = Ring(best, 42)
+        self.row.addWidget(self.ring)
         text = QVBoxLayout()
-        text.setSpacing(1)
-        text.addWidget(label(song["title"], role="strong"))
+        text.setSpacing(2)
+        text.addStretch(1)
+        text.addWidget(label(song["title"], role="strong", wrap=False))
         tempo, bars = song.get("tempo"), song.get("bars")
         text.addWidget(label("  ·  ".join(x for x in (song.get("artist"), song.get("tuning") or Path(song["file"]).suffix[1:].upper(),
-                                                      f"{round(tempo)} BPM" if tempo else "", tr("bars: {n}", n=bars) if bars else "",
-                                                      tr("best {result}", result=percent(best)) if best is not None else "") if x), role="small"))
-        row.addLayout(text, 1)
-        row.addWidget(button(tr("Remove"), lambda: self.remove.emit(self.id), link=True))
-        row.addWidget(button(tr("Open"), lambda: self.open.emit(self.id)))
+                                                      f"{round(tempo)} BPM" if tempo else "", tr("bars: {n}", n=bars) if bars else "") if x),
+                             role="small", wrap=False))
+        text.addStretch(1)
+        self.row.addLayout(text, 1)
+        self.row.addWidget(label(when_text(song.get("opened")), role="small", wrap=False))
+        self.more = round_button("⋯", tr("More about {song}", song=song["title"]), self._menu)
+        self.row.addWidget(self.more)
+        self.row.addWidget(label("›", muted=True, wrap=False))
 
-    def mouseReleaseEvent(self, e):
-        if e.button() == Qt.LeftButton and self.rect().contains(e.position().toPoint()):
-            self.open.emit(self.id)
+    def _menu(self):
+        menu = self.menu = Menu(self)
+        menu.addAction(tr("Open"), lambda: self.open.emit(self.id))
+        menu.addAction(tr("Remove…"), lambda: self.remove.emit(self.id))
+        menu.popup(self.more.mapToGlobal(QPoint(0, self.more.height() + 4)))
 
 
-def _chip(text, tip, keys="", on=False) -> QPushButton:
-    b = QPushButton(text)
-    b.setProperty("chip", True)
-    b.setCheckable(True)
-    b.setChecked(on)
-    b.setToolTip(tip + (f"  ({keys})" if keys else ""))
-    b.setFocusPolicy(Qt.TabFocus)                          # after a click the space bar still starts and stops the song
-    return b
+class Options(QFrame):
+    """What is chosen for practising a song, in a window that closes with a click beside it. The switches are what the player asks and presses."""
+
+    def __init__(self, parent):
+        super().__init__(parent, Qt.Popup)
+        self.setObjectName("card")
+        self.setProperty("popup", True)
+        self.setFixedWidth(330)
+        self.lay = QVBoxLayout(self)
+        self.lay.setContentsMargins(16, 10, 16, 10)
+        self.lay.setSpacing(2)
+
+    def add(self, text, tip, key="", on=False) -> Toggle:
+        toggle = Toggle()
+        toggle.setChecked(on)
+        toggle.setAccessibleName(text)
+        toggle.setFocusPolicy(Qt.TabFocus)
+        row = QHBoxLayout()
+        row.setSpacing(10)
+        row.addWidget(label(text, wrap=False), 1)
+        if key:
+            row.addWidget(label(key, role="small", wrap=False))
+        row.addWidget(toggle)
+        line = QWidget()
+        line.setFixedHeight(34)
+        row.setContentsMargins(0, 0, 0, 0)
+        line.setLayout(row)
+        line.setToolTip(tip)
+        self.lay.addWidget(line)
+        return toggle
+
+    def gap(self):
+        self.lay.addSpacing(4)
+        self.lay.addWidget(hair())
+        self.lay.addSpacing(4)
+
+    def open_at(self, b):
+        self.adjustSize()
+        self.move(b.mapToGlobal(QPoint(b.width() - self.width(), b.height() + 6)))
+        self.show()
 
 
 class SongPlayer(QWidget):
@@ -416,82 +489,93 @@ class SongPlayer(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(10)
+        s = app_settings()
         top = QHBoxLayout()
-        top.setSpacing(12)
-        top.addWidget(button("‹ " + tr("All songs"), self._leave, link=True))
-        self.title = label("", role="h2", wrap=False)
-        top.addWidget(self.title, 1)
+        top.setSpacing(10)
+        top.addWidget(round_button("‹", tr("All songs"), self._leave))
+        self.title, self.artist = label("", role="h2", wrap=False), label("", role="small", wrap=False)
+        for w in (self.title, self.artist):
+            w.setMinimumWidth(40)                          # a long name is cut, not the buttons
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        names.addWidget(self.title)
+        names.addWidget(self.artist)
+        top.addLayout(names, 1)
         self.track = NoWheelComboBox()
         self.track.setAccessibleName(tr("Instrument of the song"))
-        self.track.setMaximumWidth(230)
+        self.track.setMaximumWidth(190)
         self.track.setSizeAdjustPolicy(NoWheelComboBox.AdjustToContents)
         self.track.activated.connect(self._track)
         top.addWidget(self.track)
-        s = app_settings()
-        self.tracks_btn = _chip(tr("Instruments"), tr("The instruments of the song: show, mute, volume"), "I", s.value("tabs/panel", True, bool))
-        self.tracks_btn.toggled.connect(self._show_panel)
-        top.addWidget(self.tracks_btn)
-        self.look_btn = button(tr("View"))
-        self.look_btn.setMenu(self._look_menu())
+        self.options = Options(self)
+        self.options_btn = soft(tr("Practice options"), lambda: self.options.open_at(self.options_btn))
+        top.addWidget(self.options_btn)
+        self.look_btn = round_button("⋯", tr("View"))
+        self.look_menu = self._look_menu()
+        self.look_btn.clicked.connect(lambda: self.look_menu.popup(self.look_btn.mapToGlobal(QPoint(0, self.look_btn.height() + 4))))
         top.addWidget(self.look_btn)
+        self.practise_btn = button(tr("Play along"), self.practise, primary=True, tip=tr("Play with the song: the app listens and marks your notes"))
+        top.addWidget(self.practise_btn)
         v.addLayout(top)
 
+        # ---- the options
+        add = self.options.add
+        self.count_in = add(tr("Count-in"), tr("One bar of clicks before the start"), "C", s.value("tabs/count_in", True, bool))
+        self.metronome = add(tr("Metronome"), tr("Clicks along with the song"), "M", s.value("tabs/metronome", False, bool))
+        self.mine = add(tr("Hear my part"), tr("Hear the shown instrument. Switch it off to play it yourself with the band"), "P", True)
+        self.options.gap()
+        self.trainer = add(tr("5% faster every time"), tr("Every repeat is 5% faster, up to the full speed"), "U")
+        self.part = add(tr("Only some bars"), tr("Play only these bars. You can also drag over the song's map or over the tab"), "B")
+        self.first, self.last = QSpinBox(), QSpinBox()
+        self.bars_row = QWidget()
+        row = QHBoxLayout(self.bars_row)
+        row.setContentsMargins(0, 0, 0, 4)
+        row.addWidget(label(tr("Bars"), role="small", wrap=False), 1)
+        for box, name in ((self.first, tr("First bar")), (self.last, tr("Last bar"))):
+            box.setRange(1, 1)
+            box.setFixedWidth(76)
+            box.setAlignment(Qt.AlignCenter)
+            box.setAccessibleName(name)
+            box.setToolTip(name)
+            box.valueChanged.connect(self._bars_edited)
+            row.addWidget(box)
+        self.bars_row.hide()
+        self.options.lay.addWidget(self.bars_row)
+        self.options.gap()
+        self.tracks_btn = add(tr("Instruments and mix"), tr("The instruments of the song: show, mute, volume"), "I", s.value("tabs/panel", False, bool))
+        self.tracks_btn.toggled.connect(self._show_panel)
+        self.neck_on = add(tr("Fretboard"), tr("Shows where the notes are played, when the window is high enough"), "", s.value("tabs/neck", True, bool))
+        self.neck_on.toggled.connect(lambda on: (app_settings().setValue("tabs/neck", on), self._show_neck()))
+
+        # ---- the bar below the page
+        self.play_btn = RoundPlay(tr("Play"), self.toggle, tr("Play or stop (Space)"))
+        self.bar_text, self.tempo_text = label("", role="strong", wrap=False), label("", role="small", wrap=False)
+        self.bar_text.setFixedWidth(64)
+        self.start_btn = round_button("⏮", tr("To the beginning") + "  (Home)", lambda: self._seek(self._chosen()[0]))
         self.map = SongMap()
         self.map.seek.connect(self._seek)
         self.map.chosen.connect(lambda first, last: self._choose_bars(first, last, repeat=True))
-        v.addWidget(self.map)
-        bar = QHBoxLayout()
-        bar.setSpacing(8)
-        self.start_btn = button("⏮", lambda: self._seek(self._chosen()[0]), tip=tr("To the beginning") + "  (Home)")
-        self.start_btn.setAccessibleName(tr("To the beginning"))
-        self.start_btn.setFixedWidth(44)
-        bar.addWidget(self.start_btn)
-        self.play_btn = button(tr("Play"), self.toggle, tip=tr("Space bar"))
-        self.play_btn.setFixedWidth(92)
-        bar.addWidget(self.play_btn)
-        self.practise_btn = button(tr("Play along and mark me"), self.practise, primary=True)
-        bar.addWidget(self.practise_btn)
+        self.loop = round_button("↻", tr("Play the chosen bars, or the song, again and again") + "  (R)")
+        self.loop.setAccessibleName(tr("Repeat"))
+        self.loop.setCheckable(True)
+        for b in (self.start_btn, self.loop):              # the bar makes its buttons wider than round
+            b.setStyleSheet("min-width: 34px; max-width: 34px; min-height: 34px; max-height: 34px; padding: 0; border-radius: 17px;")
         self.speed = NoWheelSlider(Qt.Horizontal)
         self.speed.setRange(25, 150)
         self.speed.setPageStep(5)
-        self.speed.setMinimumWidth(70)
+        self.speed.setFixedWidth(96)
         self.speed.setAccessibleName(tr("Speed"))
         self.speed.setToolTip(tr("Speed") + "  (↑ ↓)")
-        self.speed_text = label("100%", wrap=False)
-        self.speed_text.setMinimumWidth(92)              # wider fonts (Windows) need more for "100%  100 BPM"
         self.speed.valueChanged.connect(self._speed)
-        bar.addWidget(label(tr("Speed"), muted=True, wrap=False))
-        bar.addWidget(self.speed, 1)
-        bar.addWidget(self.speed_text)
-        v.addLayout(bar)
-        bar = QHBoxLayout()
-        bar.setSpacing(6)
-        self.loop = _chip(tr("Repeat"), tr("Play the chosen bars, or the song, again and again"), "R")
-        self.trainer = _chip(tr("Speed up"), tr("Every repeat is 5% faster, up to the full speed"), "U")
-        self.count_in = _chip(tr("Count-in"), tr("One bar of clicks before the start"), "C", s.value("tabs/count_in", True, bool))
-        self.metronome = _chip(tr("Metronome"), tr("Clicks along with the song"), "M", s.value("tabs/metronome", False, bool))
-        self.mine = _chip(tr("My part"), tr("Hear the shown instrument. Switch it off to play it yourself with the band"), "P", True)
-        self.part = _chip(tr("Only bars"), tr("Play only these bars. You can also drag over the song's map or over the tab"), "B")
+        self.speed_text = label("100%", wrap=False)
+        self.speed_text.setMinimumWidth(38)
+        self.bar = transport(self.play_btn, self.bar_text, self.tempo_text, self.start_btn, (self.map, 1), self.loop, self.speed, self.speed_text)
         for box in (self.loop, self.count_in, self.metronome):
             box.toggled.connect(self._options)
         self.trainer.toggled.connect(lambda on: on and self.loop.setChecked(True))
         self.mine.clicked.connect(lambda on: self.panel.set_mute(self.track.currentIndex(), not on))
         self.part.toggled.connect(self._section)
-        for box in (self.loop, self.trainer, self.count_in, self.metronome, self.mine, self.part):
-            bar.addWidget(box)
-        self.first, self.last = QSpinBox(), QSpinBox()
-        for box, name in ((self.first, tr("First bar")), (self.last, tr("Last bar"))):
-            box.setRange(1, 1)
-            box.setFixedWidth(66)
-            box.setAlignment(Qt.AlignCenter)
-            box.setAccessibleName(name)
-            box.setToolTip(name)
-            box.valueChanged.connect(self._bars_edited)
-            box.hide()
-            bar.addWidget(box)
-        bar.addStretch(1)
-        v.addLayout(bar)
-        for b in (self.start_btn, self.play_btn, self.practise_btn, self.look_btn, self.speed, self.track):
+        for b in (self.practise_btn, self.speed, self.track):
             b.setFocusPolicy(Qt.TabFocus)
         self.note = label("", muted=True)
         v.addWidget(self.note)
@@ -552,7 +636,7 @@ class SongPlayer(QWidget):
 
     # ---- how it looks
     def _look_menu(self) -> QMenu:
-        s, menu = app_settings(), QMenu(self)
+        s, menu = app_settings(), Menu(self)
         self.look = {"profile": s.value("tabs/profile", "ScoreTab", str), "scale": max(.6, min(1.8, s.value("tabs/scale", .95, float))),
                      "line": s.value("tabs/line", False, bool)}
         for key, choices in (("profile", ((tr("Notes and tab"), "ScoreTab"), (tr("Tab only"), "Tab"), (tr("Notes only"), "Score"))),
@@ -567,11 +651,6 @@ class SongPlayer(QWidget):
             menu.addSeparator()
         menu.addAction(tr("Larger") + "\t+", lambda: self._zoom(1))
         menu.addAction(tr("Smaller") + "\t−", lambda: self._zoom(-1))
-        menu.addSeparator()
-        self.neck_on = menu.addAction(tr("Fretboard"))
-        self.neck_on.setCheckable(True)
-        self.neck_on.setChecked(s.value("tabs/neck", True, bool))
-        self.neck_on.toggled.connect(lambda on: (app_settings().setValue("tabs/neck", on), self._show_neck()))
         return menu
 
     def _set_look(self, key, value):
@@ -596,6 +675,15 @@ class SongPlayer(QWidget):
         super().resizeEvent(e)
         if (e.size().height() >= NECK_FROM) != (e.oldSize().height() >= NECK_FROM):
             self._show_neck()
+
+    def _show_artist(self, artist):
+        self.artist.setText(artist)
+        self.artist.setVisible(bool(artist))
+
+    def _show_bar(self):
+        text = tr("Bar {n}", n=self.map.bar() + 1)
+        if text != self.bar_text.text():                                # asked many times a second
+            self.bar_text.setText(text)
 
     def _say(self, text):
         self.note.setText(text)
@@ -653,6 +741,7 @@ class SongPlayer(QWidget):
             self.view.call("seek", bar)
             if self.map.starts:
                 self.map.set_place(self.map.starts[bar])
+                self._show_bar()
 
     def _choose_bars(self, first, last, repeat=False):
         if not self.loaded or self.session.running:
@@ -683,6 +772,8 @@ class SongPlayer(QWidget):
         self.neck.show_sounding({})
         song = self.songs.all[id_]
         self.title.setText(song["title"])
+        self._show_artist(song["artist"])
+        self._show_bar()
         self._say(tr("Opening…"))
         for w in (self.play_btn, self.practise_btn):
             w.setEnabled(False)
@@ -700,7 +791,8 @@ class SongPlayer(QWidget):
             self._ready(data["bars"])
         elif kind == "state":
             self.playing = data["playing"]
-            self.play_btn.setText(tr("Pause") if self.playing else tr("Play"))
+            if not self.session.running:
+                self.play_btn.setText(tr("Pause") if self.playing else tr("Play"))
             if self.playing:
                 QTimer.singleShot(150, self, lambda: self.view.send_sound_to(self.studio.output()))
         elif kind == "finished":                                        # with Repeat on it comes after every round, and the song goes on
@@ -716,8 +808,10 @@ class SongPlayer(QWidget):
     def _show_song(self, about):
         self.about = about
         title = about["title"] or self.songs.all[self.id]["title"]
-        self.songs.update(self.id, title=title, artist=about["artist"])
-        self.title.setText(title + (f"  ·  {about['artist']}" if about["artist"] else ""))
+        artist = about["artist"] or self.songs.all[self.id]["artist"]
+        self.songs.update(self.id, title=title, artist=artist)
+        self.title.setText(title)
+        self._show_artist(artist)
         self.track.clear()
         for t in about["tracks"]:
             self.track.addItem(t["name"] or tr("Track"))
@@ -808,7 +902,8 @@ class SongPlayer(QWidget):
 
     # ---- options
     def _speed(self, value):
-        self.speed_text.setText(f"{value}%  {round((self.about or {}).get('tempo', 0) * value / 100)} BPM")
+        self.speed_text.setText(f"{value}%")
+        self.tempo_text.setText(f"{round((self.about or {}).get('tempo', 0) * value / 100)} BPM")
         if self.id and self.loaded:
             self.songs.all[self.id]["speed"] = value
             self.view.call("options", {"speed": value / 100})
@@ -832,8 +927,9 @@ class SongPlayer(QWidget):
     def _section(self, *_):
         if not self.loaded:
             return
-        for box in (self.first, self.last):
-            box.setVisible(self.part.isChecked())
+        self.bars_row.setVisible(self.part.isChecked())
+        if self.options.isVisible():
+            self.options.adjustSize()
         self.map.set_range(self._chosen() if self.part.isChecked() else None)
         self.view.call("range", *(self._chosen() if self.part.isChecked() else (None, None)))
 
@@ -897,8 +993,10 @@ class SongPlayer(QWidget):
 
     def _show_running(self):
         on = self.session.running
-        self.practise_btn.setText(tr("Stop") if on else tr("Play along and mark me"))
-        for w in (self.play_btn, self.start_btn, self.speed, self.track, self.part, self.first, self.last, self.loop, self.count_in, self.trainer, self.map):
+        self.practise_btn.setText(tr("Stop") if on else tr("Play along"))
+        self.play_btn.setText(tr("Stop") if on else tr("Pause") if self.playing else tr("Play"))      # it stops both
+        self.play_btn.update()
+        for w in (self.start_btn, self.speed, self.track, self.part, self.first, self.last, self.loop, self.count_in, self.trainer, self.map):
             w.setEnabled(not on)
         if not on:
             self._section()
@@ -906,6 +1004,7 @@ class SongPlayer(QWidget):
     def _position(self, data):
         if self.data and self.map.starts:
             self.map.set_place(self.whole.seconds(data["tick"]))
+            self._show_bar()
         if data["seek"] or not self.playing or self.clock is None or data["tick"] <= self.first_tick:
             return                                                      # during the count-in the song stands still
         at, now = self.clock.seconds(data["tick"]), time.perf_counter()
@@ -995,5 +1094,6 @@ class SongPlayer(QWidget):
         self.back.emit()
 
     def hideEvent(self, e):
+        self.options.hide()
         self.stop()
         super().hideEvent(e)

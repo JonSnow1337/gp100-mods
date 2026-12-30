@@ -132,6 +132,7 @@ class SoundPanel(QFrame):
         super().__init__(parent)
         self.studio, self.computer, self.listening = studio, studio.computer, studio.place
         self.setObjectName("card")
+        self.setProperty("popup", True)
         self.setFocusPolicy(Qt.ClickFocus)
         self.button = SoundButton()
         self.button.clicked.connect(self._clicked)

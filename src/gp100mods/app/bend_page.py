@@ -12,7 +12,8 @@ from gp100mods.i18n import tr, trn
 from gp100mods.music import bends
 from gp100mods.music.theory import note_name
 
-from .learn_widgets import InstrumentBox, Segments, button, scrolled
+from .learn_widgets import Segments, scrolled
+from .pieces import Panel, RoundPlay, round_button, transport
 from .theme import C, changed
 from .widgets import Card, app_settings, label
 
@@ -154,15 +155,14 @@ class BendPage(QWidget):
         v.setSpacing(14)
         top = QHBoxLayout()
         top.setSpacing(10)
-        top.addWidget(button("‹ " + tr("All exercises"), self._leave, link=True))
+        top.addWidget(round_button("‹", tr("All exercises"), self._leave))
+        self.title = label("", role="h1", wrap=False)
+        top.addWidget(self.title)
         top.addStretch(1)
-        top.addWidget(InstrumentBox(studio))
         v.addLayout(top)
-        card = Card()
-        self.title = label("", role="h1")
-        card.body.addWidget(self.title)
         self.about = label("", muted=True)
-        card.body.addWidget(self.about)
+        v.addWidget(self.about)
+        card = Panel(margins=(22, 18, 22, 18), spacing=12)
         row = QHBoxLayout()
         row.setSpacing(10)
         row.addWidget(label(tr("Bend to"), muted=True, wrap=False))
@@ -179,12 +179,14 @@ class BendPage(QWidget):
         card.body.addWidget(self.word)
         self.text = label("", muted=True)
         card.body.addWidget(self.text)
-        row = QHBoxLayout()
-        self.start_btn = button(tr("Start"), self.toggle, primary=True)
-        row.addWidget(self.start_btn)
-        row.addStretch(1)
-        card.body.addLayout(row)
         v.addWidget(card)
+        self.start_btn = RoundPlay(tr("Start"), self.toggle)
+        self.start_word = label("", role="strong", wrap=False)
+        note = label(tr("The app listens to every note you bend or shake"), role="small", wrap=False)
+        note.setMinimumWidth(0)
+        self.bar = transport(self.start_btn, self.start_word, note, (QWidget(), 1))
+        self.bar.setParent(self)
+        self.bar.hide()
         self.before = Card(tr("The last ones"))
         self.lines = []
         for _ in range(SHOWN):
@@ -291,6 +293,7 @@ class BendPage(QWidget):
     # ---- showing
     def _show(self):
         self.start_btn.setText(tr("Stop") if self.running else tr("Start"))
+        self.start_word.setText(self.start_btn.text())
         word, colour = verdict(self.results[-1]) if self.results else ("", "text")
         self.word.setText(word)
         self.word.setStyleSheet(f"color:{C[colour]}")

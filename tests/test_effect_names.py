@@ -99,8 +99,13 @@ def test_names_are_unique_in_a_group_and_fit_the_editor(qapp, cat):
         room = p.effect_combo.width() - p.effect_combo.iconSize().width() - 60          # the frame and the arrow
         metrics = QFontMetrics(p.effect_combo.font())
         longest = max((e.name for _, members in cat.shelves() for e in members), key=metrics.horizontalAdvance)
-        assert metrics.horizontalAdvance(longest) <= room, longest
-        assert p.effect_title.text() == "DRIVE"
+        assert p.effect_combo.shown() == "Klon Centaur" and room > 0                    # as wide as its name ...
+        p.effect_combo.setItemText(p.effect_combo.currentIndex(), longest)
+        p._fit_effect_name()
+        qapp.processEvents()
+        assert p.effect_combo.shown() == longest                                        # ... also for the longest one
+        p._show_block()
+        assert p.effect_title.text() == "DRIVE" and p.effect_title.isHidden()
         assert "Valeton calls it: Penesas" in p.effect_combo.toolTip() and "Penesas" in p.chain.tiles[0].toolTip()
         listed = [p.effect_combo.itemText(i) for i in range(p.effect_combo.count())]
         assert listed == sorted(listed, key=str.lower)
@@ -430,6 +435,8 @@ def test_find_a_preset(qapp):
     try:
         assert wait_for(lambda: p.preset_list.count() == 99, qapp)
         rows = lambda: [i for i in range(99) if not p.preset_list.isRowHidden(i)]
+        assert rows() == [0]                                        # empty slots are hidden unless one wants them
+        p.hide_empty.setChecked(False)
         assert len(rows()) == 99
         p.names[4] = "Blues lead"
         p.preset_search.setText("blu")
