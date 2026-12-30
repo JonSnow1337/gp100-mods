@@ -6,7 +6,7 @@ from collections import deque
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPen, QPixmap, QPolygonF
-from PySide6.QtWidgets import QAbstractButton, QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractButton, QBoxLayout, QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
 
 from gp100mods.i18n import tr, trn
 
@@ -318,6 +318,11 @@ class PowerCard(QFrame):
         self.mode = "auto"
         self._blocks = self._cat = None
         self._links = ()
+
+    def set_upright(self, on: bool):
+        self.layout().setDirection(QBoxLayout.TopToBottom if on else QBoxLayout.LeftToRight)
+        self.layout().setSpacing(8 if on else 16)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Preferred if on else QSizePolicy.Fixed)
 
     def set_chain(self, blocks, cat, links=()):
         """`blocks`: the patch's blocks (Block objects), `links`: its expression links."""

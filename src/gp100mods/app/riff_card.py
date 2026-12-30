@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 from PySide6.QtCore import QTimer, Signal
-from PySide6.QtWidgets import QHBoxLayout, QPushButton
+from PySide6.QtWidgets import QHBoxLayout, QPushButton, QSizePolicy
 
 from gp100mods.editor import protocol
 from gp100mods.i18n import tr
@@ -37,14 +37,15 @@ class RiffCard(Card):
         self.record_btn, self.play_btn = QPushButton(), QPushButton()
         self.record_btn.clicked.connect(self._record_clicked)
         self.play_btn.clicked.connect(self._play_clicked)
-        row.addWidget(self.record_btn)
-        row.addWidget(self.play_btn)
+        for b in (self.play_btn, self.record_btn):
+            b.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            row.addWidget(b)
         self.text = label("", role="small")
         row.addWidget(self.text, 1)
         self.body.addLayout(row)
         self.problem = OutputProblem()
         self.problem.changed.connect(lambda _good: self._show())
-        self.body.addWidget(self.problem)
+        row.addWidget(self.problem, 1)
         self.again = QTimer(self)
         self.again.setInterval(AGAIN_MS)
         self.again.timeout.connect(lambda: self.setInput.emit(True))

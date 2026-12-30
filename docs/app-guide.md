@@ -32,7 +32,8 @@ Connect the pedal by USB and open the **Effects** page. The pedal must run the O
   preset. The expression pedal lets go of such a knob, and saving keeps the knob's first value.
 * **MIDI switch** (right click on an effect in the chain) puts it on one of 15 switches (CC 102 to 116), saved with the preset: your MIDI controller sends 0 for on and 127 for off. Several effects can
   share one. Without that, CC 48 to 56 switch all effects of one type; the menu shows which.
-* **⋯** at the top right has what you need now and then: save a copy, preset files, captures, cabinets, the outputs, a riff that repeats, and the spectrum.
+* **⋯** at the top right has what you need now and then: save a copy, preset files, captures, cabinets and the outputs.
+* **Riff** under the chain repeats something you played while you turn the knobs. **Spectrum** beside it shows how loud the sound is from bass to treble.
 * **⋯ > Captures...** loads your `.nam` files onto the pedal (ten slots); the NAM effect's Capture knob lists them by name.
 * **⋯ > Cab IRs...** loads your own cabinet impulse responses (`.wav`) into the 20 user cab slots, or takes some of the 13 that come with the app. See [cab IRs](user-irs.md).
 * **⋯ > Output** changes the settings of the output jacks and of the headphones, and which of the two plays. These belong to the pedal,

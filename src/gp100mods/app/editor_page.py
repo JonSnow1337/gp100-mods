@@ -55,7 +55,6 @@ RETRY_MS = 1500                # while the pedal is not found, look again this o
 USB_LIMIT_BEFORE_0_8 = 45      # the recommended USB limit then: saved as it was, it means "recommended", not a choice
 NARROW = 900                   # width of the page below which the list of presets is behind a button
 HIGH_WINDOW = 540              # height of the area under the chain from which the heel and toe knobs are stacked
-POWER_AND_FREQUENCIES = 560                          # pixels under the chain that are enough for both cards and the knobs
 SCROLL_BAR = 8                 # the width of a scroll bar (theme.py)
 SLOW_RETRY_MS = 3000           # the same after a problem that the user has to solve first (another firmware, recovery mode)
 SOUND_BAR = "sound bar"        # in _wanted_by
@@ -387,17 +386,14 @@ class EditorPage(QWidget):
         self.riff_btn = QPushButton(tr("Riff"))
         self.riff_btn.setCheckable(True)
         self.riff_btn.setProperty("chip", True)
-        self.riff_btn.setFixedHeight(37)
-        self.riff_btn.hide()
-        head.addWidget(self.riff_btn)
         self.spectrum_btn = QPushButton(tr("Spectrum"))
         self.spectrum_btn.setCheckable(True)
         self.spectrum_btn.setProperty("chip", True)
-        self.spectrum_btn.setFixedHeight(37)
         self.spectrum_btn.setToolTip(tr("Shows live how loud the sound is from bass to treble, behind all effects. The pedal sends its sound to the computer "
                                         "for it, which leaves less power for effects"))
-        self.spectrum_btn.hide()
-        head.addWidget(self.spectrum_btn)
+        for b in (self.riff_btn, self.spectrum_btn):         # they stand under the chain, beside the power
+            b.setFixedHeight(28)
+            b.hide()
         self.beat = BeatBar()                                # they need this page's connection to the pedal; the window shows them below every page
         self.tuner_btn = QPushButton(tr("Tuner"))
         self.tuner_btn.clicked.connect(self._open_tuner)
@@ -561,7 +557,8 @@ class EditorPage(QWidget):
         self.power_line = PowerLine(self.power)
         self.power_line.setChecked(app_settings().value("editor/power_open", False, type=bool))
         self.power_line.toggled.connect(lambda on: (app_settings().setValue("editor/power_open", on), self._show_power()))
-        under_chain.addWidget(self.power_line)
+        for b in (self.riff_btn, self.spectrum_btn, self.power_line):      # each opens its card below; none closes another
+            under_chain.addWidget(b)
         line = QFrame()
         line.setObjectName("divider")
         chain_card.body.addWidget(line)
@@ -591,25 +588,24 @@ class EditorPage(QWidget):
         self.lower.viewport().installEventFilter(self)
         self.preset_list.viewport().installEventFilter(self)
         self.preset_list.installEventFilter(self)
-        self.power.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
-        under.addWidget(self.power)
+        meters = QHBoxLayout()                               # side by side: both open take no more height from the knobs than one
+        meters.setSpacing(12)
+        under.addLayout(meters)
         self.power.set_mode(self.usb_mode())
         self.spectrum = SpectrumCard(self.computer)
         self.spectrum.cuts = lambda: model.cabinet_cuts(self.patch.blocks) if self.patch else []
         self.spectrum_btn.toggled.connect(self.spectrum.set_open)
         self.spectrum_btn.toggled.connect(self._show_power)
-        under.addWidget(self.spectrum)
+        meters.addWidget(self.spectrum, 3)
+        meters.addWidget(self.power, 2)
         self.riff = RiffCard()
         self.riff_btn.toggled.connect(self.riff.set_open)
-        self.riff_btn.toggled.connect(self._show_power)
-        for b in (self.riff_btn, self.spectrum_btn):
-            b.toggled.connect(self._show_extras)
         self.riff.borrowSide.connect(self.worker.borrow_side)
         self.riff.findGain.connect(self.worker.find_gain)
         self.riff.setInput.connect(self.worker.set_input)
         self.worker.sideReady.connect(self.riff.side_ready)
         self.worker.gainFound.connect(self.riff.gain_ready)
-        under.insertWidget(under.indexOf(self.power), self.riff)
+        under.insertWidget(0, self.riff)
         self.beat.begins.connect(self.riff.make_room)
         self.riff.begins.connect(self.beat.pause)
         self.riff.ends.connect(self.beat.resume)
@@ -705,7 +701,7 @@ class EditorPage(QWidget):
         self.more_btn = QPushButton("⋯")
         self.more_btn.setProperty("round", True)
         self.more_btn.setAccessibleName(tr("More"))
-        self.more_btn.setToolTip(tr("Save as, preset files, captures, cabinets, output, riff, spectrum"))
+        self.more_btn.setToolTip(tr("Save as, preset files, captures, cabinets, output"))
         self.more_btn.clicked.connect(self._more_menu)
         # from the right: "⋯", undo and A/B stay under the mouse while the buttons before them come, go and change their words
         for i, b in enumerate((self.state_label, self.discard_btn, self.save_btn, self.compare_btn, self.undo_btn, self.redo_btn, self.more_btn)):
@@ -880,22 +876,13 @@ class EditorPage(QWidget):
         menu.addSeparator()
         for b in (self.captures_btn, self.cabs_btn, self.output_btn):
             add(b)
-        if self.computer.POSSIBLE:
-            menu.addSeparator()
-            for b in (self.riff_btn, self.spectrum_btn):
-                act = menu.addAction(b.text())
-                act.setCheckable(True)
-                act.setChecked(b.isChecked())
-                act.setEnabled(b.isEnabled())
-                act.setToolTip(b.toolTip())
-                act.triggered.connect(lambda _=False, b=b: b.click())
         corner = self.more_btn.mapToGlobal(self.more_btn.rect().bottomRight())
         menu.exec(QPoint(corner.x() - menu.sizeHint().width(), corner.y() + 4))
 
-    def _show_extras(self, _on=None):
-        """Riff and Spectrum are opened in the menu; while one is open its button stands above, to close it."""
+    def _show_extras(self):
+        """Riff and Spectrum need the pedal's sound on this computer."""
         for b in (self.riff_btn, self.spectrum_btn):
-            b.setVisible(self.connected_ok and self.computer.POSSIBLE and b.isChecked())
+            b.setVisible(self.connected_ok and self.computer.POSSIBLE and b.isEnabled())
 
     def _switch_shown(self, _on=None):
         if self.patch and self.selected < len(self.chain.tiles):
@@ -1030,6 +1017,7 @@ class EditorPage(QWidget):
         self.preset_list.may_move = self.protocol >= REMOTE_PROTOCOL
         self.riff_btn.setEnabled(self.protocol >= INPUT_PROTOCOL)
         self.riff_btn.setToolTip(self.RIFF_TIP if self.protocol >= INPUT_PROTOCOL else self.TOO_OLD)
+        self._show_extras()
         self._pedal_config = hello.get("saved_limits")
         moved = bool(self._pedal_config) and self._pedal_config[1] == USB_LIMIT_BEFORE_0_8
         if moved:
@@ -1528,9 +1516,9 @@ class EditorPage(QWidget):
             self._fit_effect_name()
 
     def _show_power(self, _on=None):
-        """The frequencies or the riff take its place in a window where both would push the knobs out of sight: one wants to turn and look."""
-        room = self.lower.viewport().height() >= POWER_AND_FREQUENCIES
-        self.power.setVisible(self.patch is not None and self.power_line.isChecked() and (room or not (self.spectrum_btn.isChecked() or self.riff_btn.isChecked())))
+        """Alone it is a low, wide card; beside the frequencies its two halves stand one above the other."""
+        self.power.set_upright(self.spectrum_btn.isChecked())
+        self.power.setVisible(self.patch is not None and self.power_line.isChecked())
 
     def _mark_usb_off(self):
         """Dim the blocks the pedal switched off because USB audio streams (the preset itself is unchanged)."""
