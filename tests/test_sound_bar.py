@@ -44,7 +44,8 @@ def w(monkeypatch, tmp_path):
     QThreadPool.globalInstance().waitForDone(10000)
 
 
-def test_the_first_start_is_home_and_later_the_page_used_last(w):
+def test_the_page_used_last_opens_and_learn_remembers_its_own(w):
+    w.show_page(HOME_PAGE)
     assert w.stack.currentIndex() == HOME_PAGE and w.nav_buttons[HOME_PAGE].isChecked()
     w.show_page(FRETBOARD_PAGE)
     assert w.settings.value("page", type=int) == FRETBOARD_PAGE and w.learn_btn.isChecked() and not w.learn_bar.isHidden()
@@ -168,7 +169,7 @@ def test_the_bar_and_the_menu_fit_the_smallest_window(w, collapsed):
     assert bar.width() == w.width() and bar.row.minimumSize().width() + 32 <= bar.width()
     assert bar.sound_btn.mapTo(bar, bar.sound_btn.rect().topRight()).x() < bar.width()
     seen = [b for b in w.side_buttons if b.isVisible()]
-    assert len(seen) == 7 and all(b.height() >= b.minimumSizeHint().height() for b in seen)
+    assert len(seen) == 8 and all(b.height() >= b.minimumSizeHint().height() for b in seen)
     bottoms = [b.mapTo(w, QPoint(0, b.height())).y() for b in seen]
     assert bottoms == sorted(bottoms) and bottoms[-1] <= bar.y()
     e = w.editor_page
@@ -232,6 +233,7 @@ def test_the_list_of_rhythms_opens_above_the_bar(w):
 
 # ---- the Home page
 def test_home_shows_what_was_there_last(w):
+    w.show_page(HOME_PAGE)
     home = w.made[HOME_PAGE]
     assert w.until(lambda: not home.preset.isHidden())
     assert home.preset_name.text() == "QUIET" and home.preset_slot.text() == "Preset 01" and home.chain.effects
@@ -252,6 +254,7 @@ def test_home_shows_what_was_there_last(w):
 
 
 def test_home_offers_the_firmware_to_a_pedal_without_it(w, tmp_path):
+    w.show_page(HOME_PAGE)
     home = w.made[HOME_PAGE]
     assert w.until(lambda: home.state.text() == "Connected") and home.install.isHidden() and home.trouble.isHidden() == (home.editor.protocol >= P.PROTOCOL_VERSION)
     w.editor_page.connector = None

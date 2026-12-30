@@ -3,14 +3,14 @@
 One page has one orange button, for what one most likely wants to do there. What is set once stands behind "⋯" or in a row with "›"."""
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
-from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QPushButton, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QButtonGroup, QFrame, QHBoxLayout, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout, QWidget
 
 from gp100mods.i18n import tr
 
 from .theme import C
-from .widgets import label
+from .widgets import PAGE_WIDTH, label
 
 READING_WIDTH = 860              # lists and settings stop growing here: a line across a whole wide screen is hard to follow
 
@@ -289,3 +289,57 @@ def transport(play: QPushButton, title: QWidget | None = None, sub: QWidget | No
         else:
             row.addWidget(x)
     return w
+
+
+class AsHighAsItsWidget(QScrollArea):
+    """It scrolls only when the window is lower than what is in it."""
+
+    def sizeHint(self):
+        inside, hint = self.widget(), self.widget().sizeHint()
+        return hint.expandedTo(QSize(0, inside.heightForWidth(self.viewport().width()) if inside.hasHeightForWidth() else 0))
+
+    def setWidget(self, widget):
+        super().setWidget(widget)
+        widget.installEventFilter(self)
+
+    def eventFilter(self, watched, e):
+        if e.type() == QEvent.LayoutRequest:                   # a text got longer or shorter
+            self.updateGeometry()
+        return super().eventFilter(watched, e)
+
+
+BESIDE = 340
+
+
+def two_columns(main: QWidget, *beside) -> QWidget:
+    """`main` takes the room; `beside` stands at its right with a width of its own and scrolls by itself, so it stays in sight."""
+    column = QWidget()
+    inside = QVBoxLayout(column)
+    inside.setContentsMargins(0, 0, 0, 0)
+    inside.setSpacing(14)
+    for w in beside:
+        inside.addWidget(w)
+    area = AsHighAsItsWidget()
+    area.setWidgetResizable(True)
+    area.setFrameShape(QScrollArea.NoFrame)
+    area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+    area.setWidget(column)
+    area.verticalScrollBar().setStyleSheet("QScrollBar:vertical { width: 14px; margin: 0 0 0 6px; }")
+    area.setFixedWidth(BESIDE)
+    area.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Maximum)
+    right = QVBoxLayout()
+    right.addWidget(area)
+    right.addStretch(1)
+    whole = QWidget()
+    whole.setMaximumWidth(PAGE_WIDTH)
+    across = QHBoxLayout(whole)
+    across.setContentsMargins(0, 0, 0, 0)
+    across.setSpacing(24)
+    across.addWidget(main, 1)
+    across.addLayout(right)
+    page = QWidget()
+    row = QHBoxLayout(page)
+    row.setContentsMargins(0, 0, 0, 0)
+    row.addWidget(whole, 1000)
+    row.addStretch(1)
+    return page

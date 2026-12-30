@@ -15,7 +15,7 @@ three read pressed it boots the updater image regardless of what is in the main 
 [boot-chain.md](boot-chain.md).
 
 Installing firmware with the official GP-100 app can erase the user presets: back them up first. It also writes Valeton's factory
-presets, which are part of every update file, over the slots P101 to P198. **Update pedal** in this app does not.
+presets, which are part of every update file, over the slots P101 to P198. **Firmware > Update pedal** in this app does not.
 
 **Firmware > Update pedal** in the app can also install an OpenGP100 file on a pedal in recovery mode. It installs OpenGP100 files only;
 to get Valeton's firmware back from recovery, use the official app as above.
@@ -50,7 +50,7 @@ If a transfer from **Firmware > Update pedal** is interrupted, keep the pedal po
 
 You do **not** have to go back to the stock V2.1 first.
 
-**From 0.3.3 or newer:** generate the new file and click **Install on pedal** on **Firmware > Update pedal**. The pedal enters recovery by
+**From 0.3.3 or newer:** click **Build and update pedal** on **Firmware**. The pedal enters recovery by
 itself and keeps your presets.
 
 **Back to an older version:** it shows the presets P01 to P99. The others stay on the pedal and are there again with a newer version. If you
@@ -58,7 +58,7 @@ had moved presets across P99, the older version shows its own last order.
 
 **From 0.3.2 or older** (once):
 
-1. Generate the new OpenGP100 firmware with the app.
+1. Make the new OpenGP100 firmware on **Firmware** with **Save as a file…**.
 2. Unplug the power adapter, keep USB connected, and close the official GP-100 app.
 3. Hold **both footswitches and the PARA knob**, plug the power in while holding.
 4. On **Firmware > Update pedal**, choose the file and click **Install on pedal**. Or use the official GP-100 app,

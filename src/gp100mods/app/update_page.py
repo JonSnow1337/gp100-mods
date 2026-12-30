@@ -10,18 +10,20 @@ from pathlib import Path
 
 import threading
 
-from PySide6.QtCore import QDate, QLocale, QSettings, QTimer, Qt, Signal
-from PySide6.QtWidgets import (QCheckBox, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar,
-                               QPushButton, QScrollArea, QVBoxLayout, QWidget)
+from PySide6.QtCore import QDate, QLocale, QRectF, QSettings, QTimer, Qt, Signal
+from PySide6.QtGui import QColor, QPainter
+from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar,
+                               QPushButton, QVBoxLayout, QWidget)
 
 from gp100mods import pedal, update_file
 from gp100mods.i18n import language, tr
 from gp100mods.pedal import portable
 
 from .look import Dot, FoldCard, Step, ToggleRow
-from .pieces import READING_WIDTH, Panel, soft
+from .learn_widgets import scrolled
+from .pieces import Panel, SettingRow, quiet, section, soft, two_columns
 from .theme import C
-from .widgets import Card, ask_save_path, label
+from .widgets import ask_save_path, label
 from .workers import Job, tr_foreign
 
 LAST_BACKUP = "last_backup"               # setting: the day
@@ -76,8 +78,63 @@ def explain(message: str) -> str:
     return tr_foreign(message, FROM_UPDATER)
 
 
+class StageLine(QWidget):
+    """The parts of a long work as pieces of a line: done, running, still to come."""
+
+    def __init__(self):
+        super().__init__()
+        self.now, self.count = 0, 0
+        self.setFixedHeight(6)
+        self.hide()
+
+    def show_stage(self, now: int, count: int):
+        self.now, self.count = now, count
+        self.setVisible(count > 1)
+        self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(Qt.NoPen)
+        width = (self.width() - 6 * (self.count - 1)) / max(1, self.count)
+        for i in range(self.count):
+            p.setBrush(QColor(C["ok" if i < self.now else "accent" if i == self.now else "track"]))
+            p.drawRoundedRect(QRectF(i * (width + 6), 0, width, self.height()), 3, 3)
+
+
+class VersionFlow(QWidget):
+    """From the version on the pedal to the one in the file."""
+
+    def __init__(self):
+        super().__init__()
+        row = QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(12)
+        self.values = []
+        for i, title in enumerate((tr("On the pedal"), tr("In this file"))):
+            if i:
+                row.addWidget(label("→", role="h2", wrap=False))
+            box = QFrame()
+            box.setObjectName("expBox")
+            inside = QVBoxLayout(box)
+            inside.setContentsMargins(16, 10, 16, 10)
+            inside.setSpacing(1)
+            value = label("", role="h2", wrap=False)
+            inside.addWidget(label(title, role="small", wrap=False))
+            inside.addWidget(value)
+            self.values.append(value)
+            row.addWidget(box, 1)
+        self.show_versions(None, None)
+
+    def show_versions(self, mine, new):
+        for box, version in zip(self.values, (mine, new)):
+            box.setText(version or "–")
+        self.values[1].setStyleSheet(f"color:{C['ok']}" if new and mine != new else "")
+
+
 class UpdatePage(QWidget):
     busyChanged = Signal(bool)
+    buildRequested = Signal()                                # there is no file yet: to the page that makes one
     _polled = Signal(object)
 
     def __init__(self, settings: QSettings, get_parts, official_file):
@@ -94,107 +151,106 @@ class UpdatePage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         left = QWidget()
-        wrap = QHBoxLayout(left)
-        wrap.setContentsMargins(0, 0, 8, 0)
-        column = QWidget()
-        column.setMaximumWidth(READING_WIDTH)
-        lv = QVBoxLayout(column)
+        lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
-        lv.setSpacing(14)
-        wrap.addWidget(column, 100)
-        wrap.addStretch(1)
-        scroll = self.scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(left)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        outer.addWidget(scroll)
+        lv.setSpacing(4)
+        self.scroll = scrolled(left)
 
-        c = Card()
+        # ---- which pedal is there
+        lv.addWidget(label(tr("Your pedal"), muted=True, wrap=False))
         row = QHBoxLayout()
-        row.setSpacing(12)
-        self.dot = Dot()
+        row.setSpacing(10)
+        self.dot = Dot(size=14)
         row.addWidget(self.dot, 0, Qt.AlignVCenter)
-        texts = QVBoxLayout()
-        texts.setSpacing(2)
-        self.status = label(tr("Looking for the pedal…"), role="h2")
-        texts.addWidget(self.status)
+        self.status = label(tr("Looking for the pedal…"), role="h1")
+        row.addWidget(self.status, 1)
+        lv.addLayout(row)
         self.status_note = label("", role="small")
-        texts.addWidget(self.status_note)
-        row.addLayout(texts, 1)
-        c.body.addLayout(row)
-        lv.addWidget(c)
-        progress_at = lv.count()
-        lv.addWidget(self._backup_panel())
+        lv.addWidget(self.status_note)
+        lv.addSpacing(14)
 
-        c = Card(tr("Install a firmware file"))
-        c.body.setSpacing(16)
+        # ---- what is running
+        self.progress_card = Panel(hero=True, margins=(24, 20, 24, 18), spacing=10)
+        self.step = label(tr("Nothing running."), role="h2")
+        self.stage_line = StageLine()
+        self.stage = label("", role="small")
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 100)
+        self.progress.setTextVisible(False)
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setFixedHeight(150)
+        self.details = quiet("", lambda: self.show_log(self.log.isHidden()))
+        for w in (self.step, self.stage_line, self.stage, self.progress):
+            self.progress_card.body.addWidget(w)
+        self.progress_card.body.addWidget(self.details, 0, Qt.AlignLeft)
+        self.progress_card.body.addWidget(self.log)
+        self.show_log(False)
+        self.progress_card.hide()
+        lv.addWidget(self.progress_card)
+        self.under_progress = QWidget()                       # the gap below it, there and gone with it
+        self.under_progress.setFixedHeight(10)
+        self.under_progress.hide()
+        lv.addWidget(self.under_progress)
+
+        # ---- installing
+        c = self.install_panel = Panel(hero=True, margins=(24, 20, 24, 20), spacing=16)
+        c.body.addWidget(section(tr("Install the firmware")))
+        self.flow = VersionFlow()
+        c.body.addWidget(self.flow)
         self.step_connect = Step(1, tr("Connect the pedal by USB"))
         c.body.addWidget(self.step_connect)
         self.step_recovery = Step(2, tr("Put the pedal in recovery mode"))       # only for a pedal that cannot do it by itself
-        self.step_recovery.body.addWidget(label(tr("{how} The card above then shows recovery mode.", how=MANUAL_RECOVERY), role="small"))
+        self.step_recovery.body.addWidget(label(tr("{how} This page then shows recovery mode.", how=MANUAL_RECOVERY), role="small"))
         self.step_recovery.hide()
         c.body.addWidget(self.step_recovery)
-        self.step_file = Step(2, tr("Choose a firmware file"))
-        row = QHBoxLayout()
-        self.package = QLineEdit()
-        self.package.setPlaceholderText(tr("Made on the Firmware page (.bin, 0.3.3 or newer)"))
+        self.step_file = Step(2, tr("The firmware file"))
+        self.package = QLineEdit()                            # keeps the path; what one sees is its name
+        self.package.hide()
         self.package.textChanged.connect(self._read_file_version)
         self.package.textChanged.connect(self._update_buttons)
-        self.browse_btn = QPushButton(tr("Choose file…"))
-        self.browse_btn.clicked.connect(self.pick_package)
-        row.addWidget(self.package, 1)
-        row.addWidget(self.browse_btn)
-        self.step_file.body.addLayout(row)
-        self.version_note = label("", role="small")
+        self.browse_btn = soft(tr("Choose file…"), self.pick_package)
+        self.build_btn = soft(tr("Build one"), self.buildRequested.emit)
+        self.file_row = SettingRow(" ", " ", self.browse_btn)
+        self.file_row.layout().setContentsMargins(0, 0, 0, 0)
+        self.file_row.layout().insertWidget(1, self.build_btn)
+        self.step_file.body.addWidget(self.file_row)
+        self.version_note = label("", role="small")           # the same as the two boxes above, in words
         self.version_note.hide()
-        self.step_file.body.addWidget(self.version_note)
         self.kit_note = label("", role="small")
+        self.kit_note.setStyleSheet(f"color:{C['warn']}")
         self.kit_note.hide()
-        self.step_file.body.addWidget(self.kit_note)
+        for w in (self.version_note, self.kit_note):
+            self.step_file.body.addWidget(w)
         c.body.addWidget(self.step_file)
         self.step_install = Step(3, tr("Install"))
         self.step_install.body.addWidget(label(tr("Presets and settings on the pedal are kept."), role="small"))
         self.erase = ToggleRow(tr("Erase all user data after updating"), "")
         self.install_btn = QPushButton(tr("Install on pedal"))
         self.install_btn.setProperty("primary", True)
+        self.install_btn.setMinimumSize(190, 44)
         self.install_btn.clicked.connect(self.install)
         self.step_install.body.addWidget(self.erase)
         self.step_install.body.addWidget(self.install_btn, 0, Qt.AlignLeft)
         c.body.addWidget(self.step_install)
         lv.addWidget(c)
-
-        self.progress_card = Card(tr("Progress"))
-        self.step = label(tr("Nothing running."), role="h2")
-        self.progress_card.body.addWidget(self.step)
-        self.stage = label("", role="strong")
-        self.progress_card.body.addWidget(self.stage)
-        self.progress = QProgressBar()
-        self.progress.setRange(0, 100)
-        self.progress.setTextVisible(False)
-        self.progress_card.body.addWidget(self.progress)
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setFixedHeight(150)
-        self.progress_card.body.addWidget(self.log)
-        self.progress_card.hide()
-        lv.insertWidget(progress_at, self.progress_card)
-
-        c = Card(tr("Go back to Valeton"))
-        row = QHBoxLayout()
-        row.addWidget(self._two_lines(tr("Install Valeton V2.1"), tr("Replaces OpenGP100 and wipes ALL user data. Back it up first.")), 1)
-        self.valeton_btn = QPushButton(tr("Restore Valeton…"))
-        self.valeton_btn.clicked.connect(self.restore_valeton)
-        row.addWidget(self.valeton_btn)
-        c.body.addLayout(row)
-        self.valeton_note = label(tr("Needs the official Valeton file: add it on Pedal → Firmware."), role="small")
-        c.body.addWidget(self.valeton_note)
-        lv.addWidget(c)
-
-        lv.addWidget(FoldCard(tr("If something goes wrong"),
-                              tr("Keep the pedal powered and run the same action again; an interrupted transfer starts over. "
-                                 "{how} Recovery mode accepts a new firmware file, from this page or from the "
-                                 "official GP-100 app.", how=MANUAL_RECOVERY)))
         lv.addStretch(1)
+
+        # ---- beside it: what one does now and then
+        valeton = Panel(spacing=6)
+        valeton.body.addWidget(section(tr("Go back to Valeton")))
+        valeton.body.addWidget(label(tr("Installs Valeton V2.1. Replaces OpenGP100 and wipes ALL user data. Back it up first."), role="small"))
+        self.valeton_note = label(tr("Needs the official Valeton file: add it on Firmware → Build."), role="small")
+        valeton.body.addWidget(self.valeton_note)
+        self.valeton_btn = soft(tr("Restore Valeton…"), self.restore_valeton)
+        valeton.body.addSpacing(4)
+        valeton.body.addWidget(self.valeton_btn, 0, Qt.AlignLeft)
+        trouble = FoldCard(tr("If something goes wrong"),
+                           tr("Keep the pedal powered and run the same action again; an interrupted transfer starts over. "
+                              "{how} Recovery mode accepts a new firmware file, from this page or from the "
+                              "official GP-100 app.", how=MANUAL_RECOVERY))
+        outer.addWidget(two_columns(self.scroll, self._backup_panel(), valeton, trouble))
+        self._show_file()
 
         self._polling = False
         self._polled.connect(self._show_poll)
@@ -203,38 +259,39 @@ class UpdatePage(QWidget):
         self._update_buttons()
 
     def _backup_panel(self) -> QWidget:
-        hero = Panel(hero=True, margins=(24, 20, 24, 20), spacing=5)
-        hero.body.addWidget(label(tr("Last backup"), muted=True))
-        self.last_backup = label("", role="huge", wrap=False)
-        hero.body.addWidget(self.last_backup)
-        hero.body.addWidget(label(tr("Presets, settings, user cabinets and amps. Needs 0.3.3 or newer; save preset edits first."), role="small"))
-        self.backup_btn = QPushButton(tr("Back up…"))
-        self.backup_btn.setProperty("primary", True)
-        self.backup_btn.clicked.connect(self.backup)
-        self.restore_btn = soft(tr("Restore…"), self.restore)
+        panel = Panel(spacing=4)
+        panel.body.addWidget(section(tr("Backup")))
+        panel.body.addSpacing(4)
+        panel.body.addWidget(label(tr("Last backup"), role="small", wrap=False))
+        self.last_backup = label("", role="h2", wrap=False)
+        panel.body.addWidget(self.last_backup)
+        panel.body.addWidget(label(tr("Presets, settings, user cabinets and amps. Needs 0.3.3 or newer; save preset edits first."), role="small"))
+        self.backup_btn, self.restore_btn = soft(tr("Back up…"), self.backup), soft(tr("Restore…"), self.restore)
         row = QHBoxLayout()
         row.setSpacing(10)
-        row.addWidget(self.backup_btn)
-        row.addWidget(self.restore_btn)
-        row.addStretch(1)
-        hero.body.addSpacing(6)
-        hero.body.addLayout(row)
+        row.addWidget(self.backup_btn, 1)
+        row.addWidget(self.restore_btn, 1)
+        panel.body.addSpacing(6)
+        panel.body.addLayout(row)
         self._show_last_backup()
-        return hero
+        return panel
+
+    def show_log(self, on: bool):
+        self.log.setVisible(on)
+        self.details.setText(("▾  " if on else "▸  ") + tr("Details"))
+
+    def _show_file(self):
+        text = self.package.text().strip()
+        path = Path(text)
+        self.file_row.title.setText(path.name if text else tr("No file yet"))
+        self.file_row.title.setToolTip(text)
+        self.file_row.say(str(path.parent) if text else tr("Build one, or choose a file you have (.bin, 0.3.3 or newer)"))
+        self.build_btn.setVisible(not text)
+        self.browse_btn.setText(tr("Another file…") if text else tr("Choose file…"))
 
     def _show_last_backup(self):
         day = QDate.fromString(self.settings.value(LAST_BACKUP, "", str), Qt.ISODate)
         self.last_backup.setText(QLocale(language()).toString(day, "d MMMM yyyy") if day.isValid() else tr("None yet"))
-
-    @staticmethod
-    def _two_lines(title, sub):
-        w = QWidget()
-        v = QVBoxLayout(w)
-        v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(3)
-        v.addWidget(label(title, role="strong"))
-        v.addWidget(label(sub, role="small"))
-        return w
 
     # ---- which pedal is connected (only while this tab is visible and idle)
     def showEvent(self, e):
@@ -299,6 +356,7 @@ class UpdatePage(QWidget):
             pass
         self._show_versions()
         self._show_kit()
+        self._show_file()
 
     def _show_kit(self):
         """A file made here keeps its drum kit: say so if another one was chosen since."""
@@ -319,7 +377,8 @@ class UpdatePage(QWidget):
         mine, new = self.pedal_version, self.file_version
         self.version_note.setText(tr("Pedal: {pedal}, this file: {file}", pedal=mine, file=new) if mine and new else
                                   tr("Pedal: {pedal}", pedal=mine) if mine else tr("This file: {file}", file=new) if new else "")
-        self.version_note.setVisible(bool(mine or new))
+        self.version_note.setVisible(bool(mine or new) and not (mine and new))      # both: the boxes say it
+        self.flow.show_versions(mine, new)
 
     def refresh(self):
         """The official file was added or changed."""
@@ -483,6 +542,9 @@ class UpdatePage(QWidget):
         self.stages, self.stage_now = stages, 0
         self._show_stage()
         self.progress_card.show()
+        self.under_progress.show()
+        self.show_log(False)
+        self.install_panel.hide()                          # only what is running matters now
         self.busyChanged.emit(True)
         self.log.clear()
         self.step.setText(tr("{action} Do not unplug the pedal or its power.", action=title))
@@ -501,6 +563,7 @@ class UpdatePage(QWidget):
 
     def _show_stage(self, percent=None):
         self.stage.setVisible(bool(self.stages))
+        self.stage_line.show_stage(self.stage_now, len(self.stages))
         if self.stages:
             now = {"step": self.stage_now + 1, "count": len(self.stages), "what": self.stages[self.stage_now][1]}
             self.stage.setText(tr("Step {step} of {count}: {what}", **now) if percent is None else
@@ -531,8 +594,10 @@ class UpdatePage(QWidget):
 
     def _idle(self, worked=False):
         self.busy = False
+        self.install_panel.show()
         self.busyChanged.emit(False)
         self.stage.hide()
+        self.stage_line.show_stage(len(self.stages) if worked else self.stage_now, len(self.stages))
         self.progress.setRange(0, 100)
         self.progress.setValue(100 if worked else 0)
         self._update_buttons()
@@ -547,6 +612,7 @@ class UpdatePage(QWidget):
             text = explain(error)
             self.step.setText(tr("Stopped."))
             self.log.appendPlainText(text)
+            self.show_log(True)
         else:
             self.step.setText(success)
             self.log.appendPlainText(success)

@@ -120,8 +120,8 @@ class AddEffectDialog(QDialog):
         absent = sum(catalog.missing(e) for e in catalog._by_index.values() if catalog.listed(e))
         about = position_text
         if absent:
-            about += " " + trn(absent, "{n} effect is not in the pedal's firmware: Pedal → Firmware adds it.",
-                               "{n} effects are not in the pedal's firmware: Pedal → Firmware adds them.")
+            about += " " + trn(absent, "{n} effect is not in the pedal's firmware: Firmware → Build adds it.",
+                               "{n} effects are not in the pedal's firmware: Firmware → Build adds them.")
         top.addWidget(label(about.strip(), role="small"), 1)
         top.addWidget(self.build_btn)
         outer.addLayout(top)

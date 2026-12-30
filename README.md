@@ -28,7 +28,7 @@ your presets live and helps you practise.
 
 ## Edit your presets
 
-<img src="docs/img/app-editor.png" width="100%" alt="The Effects page: preset list, signal chain, pedal power and load, and the knobs of an effect">
+<img src="docs/img/app-editor.png" width="100%" alt="The Effects page: preset list, signal chain and the knobs of an effect">
 
 Turn knobs, swap and reorder effects and load cabinet impulse responses while you play. Changes are stored when you press **Save**.
 
@@ -43,7 +43,7 @@ Hear them on a guitar riff, then send them to one of 16 slots on the pedal.
 
 ## Practise
 
-<img src="docs/img/app-tabs.png" width="100%" alt="The Tabs page: a song as tablature, with the instruments and the fretboard">
+<img src="docs/img/app-tabs.png" width="100%" alt="The Tabs page: a song as tablature with the fretboard below it">
 
 * **Tabs:** open a Guitar Pro or MusicXML file, play it at any speed and get your playing marked.
 * **Exercises** for scales, chords and technique, a fretboard reference and a record of your progress.
@@ -53,8 +53,8 @@ Hear them on a guitar riff, then send them to one of 16 slots on the pedal.
 You need the official **GP-100 Firmware V2.1** from Valeton's site, on the pedal and as a file.
 
 1. Download the app, unzip it and run it.
-2. On **Firmware > Build**, give it the V2.1 file, choose your options and click **Generate firmware**.
-3. Connect the pedal by USB, close the official GP-100 app, and on **Firmware > Update pedal** click **Install on pedal**.
+2. On **Firmware**, give it the V2.1 file and choose what you like: effects, drum kit, boot animation, screen theme.
+3. Connect the pedal by USB, close the official GP-100 app, and click **Build and update pedal**.
 
 **Back up your presets first**, and do not unplug anything during the update. Updating OpenGP100 later keeps your presets and
 settings. The app's backup does not include your own effects or NAM captures, so keep those files.

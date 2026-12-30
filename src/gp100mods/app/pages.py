@@ -12,6 +12,7 @@ from PySide6.QtWidgets import (QCheckBox, QColorDialog, QFileDialog, QHBoxLayout
 
 from gp100mods import drums, features, frmw, presets as presets_mod, update_file, valeton
 from gp100mods.bundle import latest
+from gp100mods.update_check import newer_than
 from gp100mods.defaults import DOGBOOT_GIF, dogboot_bytes
 from gp100mods.bootanim import encode as E
 from gp100mods.bootanim import format as F
@@ -19,13 +20,14 @@ from gp100mods.i18n import tr, trn
 from gp100mods.stock import about_text, boot_gif, master_volume, wah_in_mod
 
 from .widgets import (Card, NoWheelComboBox, NoWheelDoubleSpinBox, NoWheelSlider, PreviewScreen, ask_save_path, centred, form_row, label)
-from .pieces import READING_WIDTH, Panel, RowsPanel, SettingRow, quiet, round_button, section
+from . import firmware_tiles as tiles
+from .pieces import READING_WIDTH, AsHighAsItsWidget, Panel, quiet, round_button, section, two_columns
 from .preset_list import PresetList
 from .theme import C
 from .look import FoldCard, ToggleRow, help_button
 from .drum_kit_page import DrumKitRow
 from .effect_choice_card import EffectChoiceCard
-from .screen_theme_card import ScreenThemeCard
+from .screen_theme_card import TILE, ScreenThemeCard, picture as theme_picture
 from .learn_widgets import Segments, bar_with_gap, scrolled
 from .workers import Job
 
@@ -38,7 +40,7 @@ INSTALL_HELP = (tr("1. Click Generate and save the file.\n"
                    "3. Use its firmware update and pick the saved file. Every firmware update erases your presets - back them up first.\n\n")
                 + RECOVERY_HELP)
 OPENGP100_HELP = (tr("1. Click Generate and save the file.\n"
-                     "2. Connect the GP-100 by USB and open Pedal → Firmware.\n"
+                     "2. Connect the GP-100 by USB and open Firmware → Update pedal.\n"
                      "3. Click Install on pedal. Presets and settings on an OpenGP100 pedal are kept.\n\n"
                      "Coming from Valeton's firmware? Export your presets in the official GP-100 app first.\n"
                      "Running OpenGP100 0.3.2 or older? It cannot enter recovery by itself: do it by hand (below) before you click "
@@ -48,16 +50,21 @@ OPENGP100_HELP = (tr("1. Click Generate and save the file.\n"
 
 
 # --------------------------------------------------------------------------------------------- preview column
-class _AsHighAsItsWidget(QScrollArea):
-    def sizeHint(self):
-        return self.widget().sizeHint()
+class _Nowhere:
+    """In place of a layout. A card must not go into one layout and then into another: Qt goes on measuring it with what it remembers from the first,
+    and one that grows later is squashed."""
+
+    def addWidget(self, *_):
+        pass
+
+    addStretch = addWidget
 
 
 class PreviewPanel(Card):
-    def __init__(self):
+    def __init__(self, scale=2.0, bezel=14):
         super().__init__()
         self.layout().setContentsMargins(11, 16, 11, 18)       # leaves room for a scroll bar beside it
-        self.screen = PreviewScreen()
+        self.screen = PreviewScreen(scale, bezel)
         self.body.addWidget(self.screen, 0, Qt.AlignHCenter)
         self.progress = QProgressBar()
         self.progress.setRange(0, 100)
@@ -129,6 +136,12 @@ class MediaCard(Card):
         # so a user's pick is handled on the next event-loop tick (set_mode() below stays synchronous).
         self.mode_box.activated.connect(lambda _i: (self.mode_box.hidePopup(), QTimer.singleShot(0, self, self._mode_changed)))
         self.body.addWidget(self.mode_box)
+        self.choice = None
+        if kind == "gpba":                                   # three choices are better seen than behind a box
+            self.choice = Segments((("default", tr("Dog boot")), ("custom", tr("My own")), ("original", tr("Original logo"))))
+            self.choice.changed.connect(self.set_mode)
+            self.body.addWidget(self.choice, 0, Qt.AlignLeft)
+            self.mode_box.hide()
         self.hint = label("", role="small")
         self.body.addWidget(self.hint)
 
@@ -139,6 +152,7 @@ class MediaCard(Card):
         row = QHBoxLayout()
         b1 = QPushButton(tr("Choose GIF, video or image…"))
         b1.clicked.connect(self.pick_media)
+        b1.setProperty("primary", kind == "gpba")
         b2 = QPushButton(tr("Folder…"))
         b2.clicked.connect(self.pick_folder)
         row.addWidget(b1, 3)
@@ -276,6 +290,7 @@ class MediaCard(Card):
         self.media_label.setProperty("muted", False)
         self.media_label.style().polish(self.media_label)
         self.look.setEnabled(True)
+        self.look.show()
 
     def changed(self):
         self._remember()
@@ -285,7 +300,10 @@ class MediaCard(Card):
     def _mode_changed(self):
         self.mode = self.mode_box.currentData()
         self._remember()
+        if self.choice is not None:
+            self.choice.set_value(self.mode)
         self.custom.setVisible(self.mode == "custom")
+        self.look.setVisible(self.kind != "gpba" or self.look.isEnabled())       # nothing to adjust before there is a file
         self.hint.setText({"default": tr("Our dog boot animation with a loading bar. This is what you get unless you pick something else."),
                            "custom": "", "original": tr("Keeps the logo that comes with the firmware.")}[self.mode])
         self.hint.setVisible(bool(self.hint.text()))
@@ -481,7 +499,7 @@ class BasePage(QWidget):
         rv.setSpacing(14)
         self.panel = PreviewPanel()
         self.screen = self.panel.screen
-        view = _AsHighAsItsWidget()                           # a small window has no room for the whole picture and what is said about it
+        view = AsHighAsItsWidget()                           # a small window has no room for the whole picture and what is said about it
         view.setWidgetResizable(True)
         view.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         view.setWidget(self.panel)
@@ -526,7 +544,7 @@ class BasePage(QWidget):
     def hint_text(self, ready: str) -> str:
         """The line under Generate: why it is disabled, or `ready`."""
         if self.get_parts() is None:
-            return tr("Select the official firmware file first (at the top).")
+            return tr("Select Valeton's official file first.")
         if self.media.ready:
             return ready
         if self.media.mode == "custom" and not self.media.media:
@@ -556,18 +574,18 @@ class BasePage(QWidget):
 # --------------------------------------------------------------------------------------------- mode 1: OpenGP100
 class OpenGP100Page(BasePage):
     install_help = OPENGP100_HELP
-    erase_note = tr("To install it, use Pedal → Firmware.")
+    erase_note = tr("To install it, use Firmware → Update pedal.")
     generated = Signal(str)               # the path of a finished firmware file
     installRequested = Signal(str)
     updateRequested = Signal(str)         # the same, and the player has asked for the installing already
 
     def _frame(self, _title, _subtitle):
-        """The first page has the firmware with one button for all of it; what one can change about it is behind the rows below."""
-        self.left = QVBoxLayout()                             # only to collect the cards: `finish` gives each its place
-        self.panel = PreviewPanel()
+        """The first page: at the left what one can choose, at the right the pedal's screen, the steps and one button for all of it."""
+        self.left = _Nowhere()                                # `finish` gives each card its place
+        self.panel = PreviewPanel(1.7, 12)
         self.screen = self.panel.screen
         self.generate = quiet(tr("Save as a file…"), self.generate_file, tr("Makes the firmware file without installing it"))
-        self.update_btn = QPushButton(tr("Update pedal"))
+        self.update_btn = QPushButton(tr("Build and update pedal"))
         self.update_btn.setProperty("primary", True)
         self.update_btn.setCursor(Qt.PointingHandCursor)
         self.update_btn.clicked.connect(lambda _=False: self.update_pedal())
@@ -579,54 +597,67 @@ class OpenGP100Page(BasePage):
         self.parts = QStackedWidget()
         column.addWidget(self.parts)
         front = QWidget()
-        front.setMaximumWidth(READING_WIDTH)
         v = QVBoxLayout(front)
         v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(14)
-        hero = Panel(hero=True, margins=(24, 22, 24, 22))
-        across = QHBoxLayout()
-        across.setSpacing(22)
-        texts = QVBoxLayout()
-        texts.setSpacing(6)
+        v.setSpacing(4)
         self.on_pedal = label("", muted=True, wrap=False)
-        texts.addWidget(self.on_pedal)
-        texts.addWidget(self.version_label)
-        texts.addWidget(self.notes)
-        texts.addStretch(1)
-        row = QHBoxLayout()
-        row.addWidget(self.update_btn)
-        row.addWidget(self.generate)
-        row.addStretch(1)
-        texts.addSpacing(6)
-        texts.addLayout(row)
-        texts.addWidget(self.why)
-        across.addLayout(texts, 1)
-        self.small_screen = PreviewScreen(1.15, 8)
-        self.media.previewReady.connect(self.small_screen.play)
-        across.addWidget(self.small_screen, 0, Qt.AlignTop)
-        hero.body.addLayout(across)
-        v.addWidget(hero)
-        v.addSpacing(6)
+        for w in (self.on_pedal, self.version_label, self.notes):
+            v.addWidget(w)
+        v.addSpacing(18)
         v.addWidget(section(tr("Make it yours")))
-        rows = self.rows = RowsPanel()
-        self.part_rows = {}
-        for key, title, cards in (("effects", tr("Effects"), [self.effects_card]), ("animation", tr("Boot animation"), [self.panel, self.media]),
-                                  ("look", tr("Screen theme and effect names"), [self.theme_card, self.names_card]),
-                                  ("presets", tr("Presets"), [self.presets_card]), ("options", tr("Options"), [self.options_card])):
-            self.part_rows[key] = rows.add(SettingRow(title, " ", quiet(tr("Change") + "  ›", lambda k=key: self.open_part(k))))
-            self.parts.addWidget(self._part(title, cards))
-        v.addWidget(rows)
-        self.official = SettingRow(tr("Valeton's official file"), " ", quiet(tr("Change…")))
-        more = RowsPanel()
-        more.add(self.official)
-        v.addWidget(more)
+        v.addSpacing(8)
+        self.rows = tiles.Tiles()
+        self.small_screen = PreviewScreen(.62, 0)
+        self.small_screen.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.media.previewReady.connect(self.small_screen.play)
+        animation = tiles.Picture(lambda p, r: None)
+        inside = QHBoxLayout(animation)
+        inside.setContentsMargins(0, 0, 0, 0)
+        inside.addWidget(self.small_screen, 0, Qt.AlignCenter)
+        self.part_rows, self.part_pages = {}, {}
+        for key, title, picture, cards in (
+                ("effects", tr("Effects"), tiles.Picture(tiles.draw_effects), [self.effects_card]),
+                ("kit", tr("Drum kit"), tiles.Picture(tiles.draw_beat), None),
+                ("animation", tr("Boot animation"), animation, [self.panel, self.media]),
+                ("look", tr("Screen and effect names"), tiles.Picture(tiles.draw_picture(lambda: theme_picture(self.theme_card.theme(), TILE))),
+                 [self.theme_card, self.names_card]),
+                ("presets", tr("Presets"), tiles.Picture(tiles.draw_presets(lambda: [p.name for p in self.presets])), [self.presets_card]),
+                ("options", tr("Options"), tiles.Picture(tiles.draw_switches(lambda: [row.isChecked() for row, _ in self.saved_options.values()])), [self.options_card])):
+            tile = self.part_rows[key] = self.rows.add(tiles.Tile(title, picture))
+            if cards is None:                                 # the kits have a page of their own
+                tile.clicked.connect(self.drum_kit.opened)
+            else:
+                tile.clicked.connect(lambda k=key: self.open_part(k))
+                self.part_pages[key] = self.parts.addWidget(self._part(title, cards))
+        v.addWidget(self.rows)
         v.addStretch(1)
+
+        console = Panel(hero=True, margins=(20, 20, 20, 18), spacing=12)      # always in sight: the pedal as it will start, and the way there
+        self.big_screen = PreviewScreen(1.5, 12)
+        self.media.previewReady.connect(self.big_screen.play)
+        console.body.addWidget(self.big_screen, 0, Qt.AlignHCenter)
+        console.body.addSpacing(4)
+        self.official = tiles.StepLine(1, tr("Valeton's official file"), tr("Change…"))
+        self.device = tiles.StepLine(2, tr("Your pedal"))
+        for step in (self.official, self.device):
+            console.body.addWidget(step)
+        console.body.addSpacing(2)
+        self.update_btn.setMinimumHeight(46)
+        console.body.addWidget(self.update_btn)
+        self.why.setAlignment(Qt.AlignCenter)
+        console.body.addWidget(self.why)
+        console.body.addWidget(self.generate, 0, Qt.AlignHCenter)
         self.front = scrolled(front)
-        self.parts.insertWidget(0, self.front)
+        self.parts.insertWidget(0, two_columns(self.front, console))          # so the others are one further
         self.parts.setCurrentIndex(0)
-        self.set_pedal_version("")
+        self.set_pedal(False)
 
     def _part(self, title, cards) -> QWidget:
+        preview = cards[0] if isinstance(cards[0], PreviewPanel) else None      # stands beside what changes it
+        cards = [c for c in cards if c is not preview]
+        for card in cards:
+            if card.title is not None and card.title.text() == title:
+                card.title.hide()
         page = QWidget()
         page.setMaximumWidth(READING_WIDTH)
         v = QVBoxLayout(page)
@@ -640,24 +671,26 @@ class OpenGP100Page(BasePage):
         for card in cards:
             v.addWidget(card)
         v.addStretch(1)
-        return scrolled(page)
+        return two_columns(scrolled(page), preview) if preview else scrolled(page)
 
     def open_part(self, key: str):
         """"" = the first page."""
         self._show_rows()
-        self.parts.setCurrentIndex(1 + list(self.part_rows).index(key) if key else 0)
+        self.parts.setCurrentIndex(1 + self.part_pages[key] if key else 0)
 
     def hideEvent(self, e):
         super().hideEvent(e)
         if not e.spontaneous():
             self.open_part("")
 
-    def set_pedal_version(self, version: str):
-        """What is on the pedal, "" = not known."""
+    def set_pedal(self, connected: bool, version: str = "", why: str = ""):
+        """What the app knows of the pedal; `why` it is not connected."""
         self.pedal_version = version
         fw = self.current
-        self.on_pedal.setText(tr("Your pedal has this version") if fw and version == fw.version else
-                              tr("Your pedal has {version}", version=version) if version else tr("Firmware for your pedal"))
+        self.update_waits = bool(fw and version) and newer_than(fw.version, version)
+        self.on_pedal.setText(tr("Update available") if self.update_waits else tr("Firmware for your pedal") if not (fw and version) else
+                              tr("Your pedal has this version") if version == fw.version else tr("Your pedal has a newer version"))
+        self.device.say((f"OpenGP100 {version}" if version else tr("Connected")) if connected else why or tr("Connect it by USB and switch it on"), connected)
 
     def _show_rows(self):
         """What is chosen now, in one line for each row."""
@@ -666,14 +699,15 @@ class OpenGP100Page(BasePage):
         on = sum(row.isChecked() for row, _ in self.saved_options.values())
         theme = self.theme_card.buttons.get(self.theme_card.theme())
         for key, text, there in (("effects", self.effects_card.summary(), not self.effects_card.isHidden()),
+                                 ("kit", self.drum_kit.about.text(), self.has_drums),
                                  ("animation", self.media.mode_box.currentText() + (f"  ·  {self.media.media.name}" if isinstance(self.media.media, Path) else ""), True),
                                  ("look", "  ·  ".join(x for x in (theme.text() if theme else "", tr("Classic") if self.effect_names.value() == "classic" else tr("Real gear")) if x),
                                   not (self.theme_card.isHidden() and self.names_card.isHidden())),
                                  ("presets", self.presets_info.text().split("\n")[0], self.takes_presets),
-                                 ("options", tr("{n} of {all} on: MASTER steps, live preview, tap tempo, looper, drums", n=on, all=len(self.saved_options)),
+                                 ("options", tr("{n} of {all} on", n=on, all=len(self.saved_options)),
                                   not self.options_card.isHidden())):
             self.part_rows[key].say(text)
-            self.rows.show_row(self.part_rows[key], there)
+            self.rows.show_tile(self.part_rows[key], there)
 
     def update_pedal(self):
         """Make the file and go on to the page that installs it. Nothing is written to the pedal before the player has said yes there."""
@@ -684,7 +718,7 @@ class OpenGP100Page(BasePage):
             self.updateRequested.emit(str(dst))
 
     def __init__(self, settings, get_parts, firmwares):
-        self.pedal_version, self.current = "", None
+        self.pedal_version, self.current, self.has_drums = "", None, False
         super().__init__("OpenGP100", "", settings, get_parts)
         self.firmwares = firmwares
         self.feature_boxes = {}
@@ -707,6 +741,7 @@ class OpenGP100Page(BasePage):
                                          "scrolling: then an effect only loads when you press PARA."))
         self.drum_kit = DrumKitRow(settings, get_parts)
         self.drum_kit.changed.connect(self._show_reset)
+        self.drum_kit.changed.connect(self._show_rows)
         self.left_hold_tap = ToggleRow(tr("Hold left footswitch for tap tempo"), tr("Off: holding it switches Patch/Stomp mode."),
                                        tr("Off, holding either footswitch switches between Patch and Stomp mode. On, holding the left "
                                           "footswitch starts tap tempo instead, like the stock firmware; hold again to leave it."))
@@ -732,7 +767,7 @@ class OpenGP100Page(BasePage):
             self.options_card.body.addWidget(row)
         self._remember_option("loud_count_in", self.loud_count_in, False)
         self.options_card.body.addWidget(self.loud_count_in)
-        self.options_card.body.insertWidget(2, self.drum_kit)   # hidden: it has its own place in the menu beside the page
+        self.options_card.body.insertWidget(2, self.drum_kit)   # hidden: "Make it yours" has a row for it
         self.fine_master_note, self.live_preview_note = self.fine_master, self.live_preview
 
         self.theme_card = ScreenThemeCard(settings)

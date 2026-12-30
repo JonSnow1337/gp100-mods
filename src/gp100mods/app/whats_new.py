@@ -66,7 +66,7 @@ class WhatsNew(QDialog):
         area.setFrameShape(QFrame.NoFrame)
         area.setWidget(inside)
         lay.addWidget(area, 1)
-        lay.addWidget(label(tr("The firmware's changes reach the pedal when you install it: Pedal → Firmware."), role="small"))
+        lay.addWidget(label(tr("The firmware's changes reach the pedal when you install it: Firmware → Update pedal."), role="small"))
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)

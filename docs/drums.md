@@ -23,7 +23,7 @@ This is an inference, not documentation:
 | 07 | closed hi-hat | | |
 
 The metronome rhythms (91-100) and the looper count-in use the ride bell (slot 12) for beat 1 and slot 07 for the tick. The count-in's two sounds
-and its volume (25-200 %) can be changed in the app under **Pedal settings → Drums and looper**; a sound the kit leaves empty falls back to these.
+and its volume (25-200 %) can be changed in the app under **Pedal → Drums and looper**; a sound the kit leaves empty falls back to these.
 With **Loud count-in** in the build options (`features.py`, a flag; the kit's file stays as it is) the bell plays on every beat and the kick on beat 1, for a kit whose
 hi-hat is too quiet to hear in a noisy room. A sound chosen for the other beats plays there instead of the bell.
 

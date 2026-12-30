@@ -48,7 +48,7 @@ Hold PARA in Edit. Turn PARA to a slot.
 
 ## Looper and drums
 
-Press **EDIT** in the Looper or Drum screen for the **LOOP + DRUMS** menu: tempo (patch or drums), count-in, what happens after recording, sync (1/4, 1/8, 1/16) and edit tone. The app's **Pedal settings** page also has the count-in, after recording and sync, plus the count-in's sounds and volume.
+Press **EDIT** in the Looper or Drum screen for the **LOOP + DRUMS** menu: tempo (patch or drums), count-in, what happens after recording, sync (1/4, 1/8, 1/16) and edit tone. The app's **Pedal > Drums and looper** page also has the count-in, after recording and sync, plus the count-in's sounds and volume.
 
 * **REC** starts the drums with the take, **STOP** and **PLAY** stop and start both, **CLEAR** leaves both stopped.
 * **DRUM** in the Looper takes the drums out of the loop and back in. Hold it for the Drum screen.
@@ -73,9 +73,9 @@ ends the tuner; leaving the tuner on the pedal closes the window.
 ## From the computer
 
 * **Looper** at the bottom of the app: record, overdub, undo and redo of the last overdub (for loops up to about 22 s behind the effects, 45 s in front of them), stop, clear, the volumes, before or after the effects, drums. The footswitches go on working beside it. Count-in, what happens after recording and sync are in **Pedal settings**.
-* **Pedal settings > Calibrate…:** heel down, toe down, press the toe switch. The same as GLOBAL > EXP Setting > Calibrate; nothing is changed before the last step.
+* **Pedal > Footswitches > Calibrate…:** heel down, toe down, press the toe switch. The same as GLOBAL > EXP Setting > Calibrate; nothing is changed before the last step.
 * **Effects, list of presets:** drag a preset (several chosen with Ctrl or Shift go together), or Alt with the arrow keys, or right click > *Move to slot…*. The presets in between move by one; the sound does not change.
-* **Pedal settings > Factory reset…:** as GLOBAL > Factory Reset, after a warning.
+* **Pedal > Reset > Factory reset…:** as GLOBAL > Factory Reset, after a warning.
 
 ## Presets and outputs (GLOBAL)
 
@@ -83,7 +83,7 @@ ends the tuner; leaving the tuner on the pedal closes the window.
 * **I/O:** input gain and cabinet bypass per side; on page 2, what each output plays (FX + drums, chain, or drums) and the **Balance**: the side that should be louder and by how much (up to 20 dB, in steps of 0.5). It turns the other side down, on the headphones and on both output jacks; USB recordings stay as they are.
 * **Headphones and jacks:** hold **EXIT** in Play to switch between two sets of output settings, **JACKS** and **PHONES** (also in GLOBAL > I/O, page 3). Each has its own volume, Balance, Global EQ, cabinet bypass and choice of what each side plays.
   The first switch copies the jacks' settings, with the cabinets on; what you change after that belongs to the phones. While they are active, the volume in Play reads **Phones**. Both sets are saved, and so is the active one.
-  The app's **Effects** page shows the active set on its **Output** button; its window switches between the two and changes everything in them.
+  The app's **Effects** page shows the active set in its **⋯** menu, at **Output**; the window switches between the two and changes everything in them.
   The pedal has one converter for all outputs: a set changes what you hear on the headphones *and* on the jacks. They cannot sound different at the same moment.
 * **Output Limiter:** on/off, threshold and ceiling.
 * **Global BPM:** one BPM for every patch (knob, tap tempo and the app change it). Play, Drums and the Looper show **G BPM** while it is on, and the drums follow it. Off gives each patch its own BPM back. On by default after a new install or factory reset (the app's Global BPM option can change that); an updated pedal keeps its setting.

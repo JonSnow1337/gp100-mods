@@ -1389,7 +1389,7 @@ def test_a_block_whose_effect_the_pedal_does_not_have(qapp):
         p.hide()
         p.show()
         assert wait_for(lambda: p.protocol == 15 and p.cat.missing(muff) and not p.knobs, qapp)
-        assert "not in the pedal's firmware" in p.effect_title.text() and p.chain.tiles[0].toolTip().count("Pedal → Firmware") == 1
+        assert "not in the pedal's firmware" in p.effect_title.text() and p.chain.tiles[0].toolTip().count("Firmware → Build") == 1
         shown = [p.effect_combo.itemText(i) for i in range(p.effect_combo.count())]
         assert shown.count(p.cat.label(muff)) == 1 and len(shown) > 5                 # the one that is chosen, and what can replace it
     finally:

@@ -158,8 +158,8 @@ class EditorPage(QWidget):
     OUTPUT_TIP = tr("Volume, balance, cabinet and Global EQ of the output jacks and of headphones: two sets, one plays")
     TUNER_TIP = tr("Tune with the pedal's own tuner, on this screen")
     RIFF_TIP = tr("Play a riff once: the computer repeats it through the effects while you turn the knobs")
-    TOO_OLD = tr("Needs the newest OpenGP100 firmware (Pedal → Firmware)")
-    UPDATE_TAB = tr("Pedal → Firmware")     # a message with these words gets the button that opens it (in every language)
+    TOO_OLD = tr("Needs the newest OpenGP100 firmware (Firmware → Update pedal)")
+    UPDATE_TAB = tr("Firmware → Update pedal")     # a message with these words gets the button that opens it (in every language)
 
     def __init__(self, connector=real_connector):
         super().__init__()
@@ -1003,7 +1003,7 @@ class EditorPage(QWidget):
         self.presetRemembered.emit()
 
     NOT_ON_PEDAL = tr("The pedal's firmware was made without this effect, so the block lets the sound through. Its settings are kept. "
-                      "Pedal → Firmware puts the effect back.")
+                      "Firmware → Build puts the effect back.")
 
     def _on_connected(self, hello):
         self.trying = False
@@ -1185,10 +1185,10 @@ class EditorPage(QWidget):
         self.pending_switch = None
 
     OLD_NOTE = tr("This pedal runs OpenGP100 0.3.4: you can change knobs, but adding, moving and removing effects and the "
-                  "expression pedal need 0.3.5 or newer. Install the newest firmware on Pedal → Firmware.")
+                  "expression pedal need 0.3.5 or newer. Install the newest firmware on Firmware → Update pedal.")
     OLD_NOTE_2 = tr("This pedal's firmware can edit knobs and effects, but renaming a preset and changing its level and tempo need "
-                    "0.3.6 or newer. Install the newest firmware on Pedal → Firmware.")
-    OLD_NOTE_3 = tr("Footswitches are shown only. Changing them needs OpenGP100 0.3.8 or newer: install it on Pedal → Firmware.")
+                    "0.3.6 or newer. Install the newest firmware on Firmware → Update pedal.")
+    OLD_NOTE_3 = tr("Footswitches are shown only. Changing them needs OpenGP100 0.3.8 or newer: install it on Firmware → Update pedal.")
     FOOTSWITCH_PROTOCOL = 4          # the first protocol that can change a footswitch
 
     def _say(self, text, bad=False):
@@ -1975,7 +1975,7 @@ class EditorPage(QWidget):
             self.chain_count.setText(tr("{n} of {limit} effects. Remove one to add another.", n=count, limit=self.max_blocks) if full
                                      else tr("{n} of {limit} effects", n=count, limit=self.max_blocks))
             self.chain_count.setToolTip(tr("With the firmware on this pedal a preset holds up to {limit} effects, also when the "
-                                           "pedal has power left. Newer firmware (Pedal → Firmware) takes as many as the power allows.",
+                                           "pedal has power left. Newer firmware (Firmware → Update pedal) takes as many as the power allows.",
                                            limit=self.max_blocks))
         else:
             self.chain_count.setText(trn(count, "{n} effect. A preset cannot hold more.", "{n} effects. A preset cannot hold more.") if full
@@ -2001,7 +2001,7 @@ class EditorPage(QWidget):
         self.fields_row.setEnabled(self.connected_ok and self.protocol >= 3)
         self.numbers.setEnabled(self.connected_ok and self.protocol >= 3)
         if self.protocol and self.protocol < 3:
-            self.name_edit.setToolTip(tr("Renaming needs pedal firmware 0.3.6 or newer (Pedal → Firmware)"))
+            self.name_edit.setToolTip(tr("Renaming needs pedal firmware 0.3.6 or newer (Firmware → Update pedal)"))
         if self.patch is None:
             return
         if self.name_slot != self.position or not (self.name_edit.hasFocus() or "name" in self.fields_edited):
@@ -2603,7 +2603,7 @@ class EditorPage(QWidget):
     # ---------------------------------------------------------------- chain editing
     def _need_chain(self) -> bool:
         if self.protocol < 2:
-            self._say(tr("This pedal's firmware (0.3.4) can only change knobs. Update it to 0.3.6 or newer on Pedal → Firmware "
+            self._say(tr("This pedal's firmware (0.3.4) can only change knobs. Update it to 0.3.6 or newer on Firmware → Update pedal "
                          "to add, move and remove effects."), bad=True)
             return False
         return True

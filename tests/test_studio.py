@@ -273,7 +273,7 @@ def test_recording_is_switched_to_dry_from_the_app(pedal_page):
 
 def test_momentary_footswitches_are_chosen_from_the_app(pedal_page):
     page, fake = pedal_page(16)
-    assert page.momentary.isEnabled() and "Pedal → Firmware" not in page.momentary.toolTip()
+    assert page.momentary.isEnabled() and "Firmware → Update pedal" not in page.momentary.toolTip()
     page.momentary.click()
     wait(lambda: fake.settings["stomp"] == 2 and page.values["stomp"] == 2)
     page.rows["stomp"].choice.buttons[1].click()
@@ -289,7 +289,7 @@ def test_a_pedal_set_to_momentary_shows_it(pedal_page):
 
 def test_firmware_without_momentary_greys_the_button_and_says_so(pedal_page):
     page, fake = pedal_page(15)
-    assert not page.momentary.isEnabled() and "Pedal → Firmware" in page.momentary.toolTip()
+    assert not page.momentary.isEnabled() and "Firmware → Update pedal" in page.momentary.toolTip()
     page.rows["stomp"].choice.buttons[1].click()                   # the other two still work
     wait(lambda: fake.settings["stomp"] == 1)
 

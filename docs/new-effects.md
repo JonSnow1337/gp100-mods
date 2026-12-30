@@ -60,7 +60,7 @@ it still works on its own; if it is played over USB audio, the pedal switches of
 switches them back on when USB audio stops. The preset itself is never changed. The app dims those effects, and the pedal's screen
 shows "USB -1" (and says so for a moment when it happens).
 
-The **Pedal settings** page (and a card the first time you connect) lets you choose what the pedal does while your computer plays sound through it:
+**Pedal > Sound and USB** (and a card the first time you connect) lets you choose what the pedal does while your computer plays sound through it:
 **Full power** (default: nothing is switched off and the pedal works as your computer's sound card; a heavy preset can crackle, and then Auto is the fix) or **Auto** (effects that no longer fit switch off while USB audio plays, then come back).
 Use **Advanced** to set the normal limit and the USB audio limit. Full power uses the normal limit for both and keeps the USB limit for Auto.
 Starting with OpenGP100 0.5.1, the pedal remembers the mode and both limits across power cycles, even without the app.
@@ -70,7 +70,7 @@ Also new, but not an effect in the chain: **Global > Output Limiter**, a brickwa
 
 ## Choose the effects
 
-On **Firmware → Build** the card **Effects** opens a list of every effect in the firmware, Valeton's too. Untick what you do not need and the pedal's
+On **Firmware → Build**, **Effects** opens a list of every effect in the firmware, Valeton's too. Untick what you do not need and the pedal's
 memory for effects gets free; the bar shows at once how much. The choice is part of the update file: to bring an effect back, tick it, build the file
 again and install it.
 

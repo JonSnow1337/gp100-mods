@@ -5,7 +5,7 @@ through it, so you hear the program in the pedal's headphones.
 
 ## Only listening: the pedal on the computer's headphones
 
-On Linux and Windows the app can do this by itself: click the sound button at the right end of the bar and choose **On this computer**; **Delay and
+On Linux and Windows the app can do this by itself: click the loudspeaker at the right end of the bar and choose **On this computer**; **Delay and
 buffers** is there too. It plays what the pedal records over USB, with the effects, on the output you choose there, together with everything else that
 plays on it. Is the pedal plugged into another interface instead? Choose **Through another interface**: then the app plays only drums and tabs. The numbers and the buffers
 below are those of Linux; [Windows](#windows) has its own. Both recording sides must be
@@ -56,7 +56,7 @@ To undo it, delete the file and restart WirePlumber again.
 
 ## Settings for the shortest delay
 
-1. **Record the dry guitar.** In the app: **Pedal settings > The dry guitar** (needs the firmware that comes with this version), or on the
+1. **Record the dry guitar.** In the app: **Pedal > Sound and USB > The dry guitar** (needs the firmware that comes with this version), or on the
    pedal: Global > USB Audio, set both recording sides to **Dry**. The guitar then leaves before the
    pedal's own effects run, about 2 ms sooner. (With one side on Effect the pedal sends both when the effects are done.)
 2. **44.1 kHz in the program.** Any other rate makes the computer convert, which costs time.

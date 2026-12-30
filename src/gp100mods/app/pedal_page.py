@@ -88,7 +88,7 @@ class PedalPage(QWidget):
 
         self.usb = UsbAudioCard(editor.default_limits)
         self.usb.changed.connect(lambda: self.editor.change_usb_audio(self.usb.mode(), *self.usb.limits()))
-        self.usb_old = label(tr("This pedal's firmware does not have these settings. Update it on Pedal → Firmware."))
+        self.usb_old = label(tr("This pedal's firmware does not have these settings. Update it on Firmware → Update pedal."))
         self.usb_old.setStyleSheet(f"color:{C['warn']}")
         self.usb_old.hide()
         self.usb.body.insertWidget(0, self.usb_old)
@@ -125,7 +125,7 @@ class PedalPage(QWidget):
         self._menu_card(v, card, "tempo")
 
         card = Card(tr("Drums and looper"))
-        self.drums_old = label(tr("This pedal's firmware does not have these settings. Update it on Pedal → Firmware."))
+        self.drums_old = label(tr("This pedal's firmware does not have these settings. Update it on Firmware → Update pedal."))
         self.drums_old.setStyleSheet(f"color:{C['warn']}")
         self.drums_old.hide()
         card.body.addWidget(self.drums_old)
@@ -284,7 +284,7 @@ class PedalPage(QWidget):
         has_momentary = self.editor.protocol >= MOMENTARY_PROTOCOL
         self.momentary.setEnabled(has_momentary)
         hover_hint(self.momentary, self.momentary_hint if has_momentary else self.momentary_hint + "<br><br>" +
-                   tr("This pedal's firmware does not have this yet. Update it on Pedal → Firmware."))
+                   tr("This pedal's firmware does not have this yet. Update it on Firmware → Update pedal."))
         self.reset_part.setEnabled(free)
         for w in (self.usb.picker, self.usb.advanced):
             w.setEnabled(free and self.editor.protocol >= USB_AUDIO_PROTOCOL)

@@ -257,10 +257,14 @@ def test_the_progress_is_in_view_and_names_the_step(qapp, fake, page, package, b
     assert "about a minute" in page.step.text() and "Do not unplug the pedal or its power" in page.step.text()
     assert wait_for(lambda: not page.progress_card.visibleRegion().isEmpty(), qapp, 2000)
     wait_for(lambda: False, qapp, 100)
-    assert page.progress_card.visibleRegion().boundingRect().height() > 200
+    assert page.progress_card.visibleRegion().boundingRect().height() > 90 and page.install_panel.isHidden() and page.log.isHidden()
+    assert page.stage_line.count == 5 and not page.stage_line.isHidden()
+    page.details.click()
+    assert not page.log.isHidden() and "preparing" not in page.log.toPlainText()
     assert wait_for(lambda: not page.busy, qapp, 30000)
     assert "Step 1 of 5: preparing" in stages and any(s.startswith("Step 3 of 5: sending the firmware, ") for s in stages)
     assert any(s.startswith("Step 5 of 5: starting the new firmware") for s in stages)
+    assert not page.install_panel.isHidden() and page.stage_line.now == 5                                    # all of them done
 
 
 def test_errors_are_told_without_numbers():
@@ -302,8 +306,28 @@ def test_the_versions_of_the_pedal_and_of_the_file(page, fake, qapp, tmp_path, m
     assert wait_for(lambda: page.version_note.text() == "Pedal: 0.19.5", qapp)
     monkeypatch.setattr(update_file, "inspect", lambda path: update_file.Info(True, "ready", version="0.20.0"))
     page.set_package(tmp_path / "new.bin")
-    assert page.version_note.text() == "Pedal: 0.19.5, this file: 0.20.0" and not page.version_note.isHidden()
+    assert page.version_note.text() == "Pedal: 0.19.5, this file: 0.20.0"
+    assert [v.text() for v in page.flow.values] == ["0.19.5", "0.20.0"]
+    assert page.file_row.title.text() == "new.bin" and page.build_btn.isHidden()
     pedal._firmware.clear()
+
+
+def test_without_a_file_the_way_to_make_one_is_there(page):
+    page.set_package("")
+    asked = []
+    page.buildRequested.connect(lambda: asked.append(1))
+    assert not page.build_btn.isHidden() and page.file_row.title.text() == "No file yet" and not page.install_btn.isEnabled()
+    page.build_btn.click()
+    assert asked == [1]
+
+
+def test_an_error_opens_the_details(page, boxes, qapp):
+    def broken(log):
+        log("Waiting for Valeton recovery")
+        raise RuntimeError("Pedal disconnected")
+    page.run("Installing.", broken, "done")
+    assert page.log.isHidden() and wait_for(lambda: not page.busy, qapp)
+    assert not page.log.isHidden() and "Check the USB cable" in page.log.toPlainText() and not page.install_panel.isHidden()
 
 
 def test_the_version_in_a_firmware():

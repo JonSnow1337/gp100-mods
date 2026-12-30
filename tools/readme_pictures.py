@@ -80,7 +80,9 @@ def run(out: Path):
             time.sleep(0.01)
 
     fake = FakeOg(presets())
-    fake.protocol, fake.load = 15, (430, 450)
+    fake.protocol, fake.load, fake.version = 16, (430, 450), main.__version__
+    while len(fake.stored) < 198:
+        fake.stored.append(bytes(model.RECORD_BYTES))
     main.EditorPage = lambda: EditorPage(connector=fake.connector)
     window = main.MainWindow()
     window.resize(1280, 800)
@@ -100,6 +102,7 @@ def run(out: Path):
     editor._fill_presets()
     editor._select(1)
     picture("editor", main.EDITOR_PAGE, 4)
+    picture("firmware", 0, 3)
     window.show_page(main.FX_PAGE)
     wait(seconds=2)
     builder = window.made[main.FX_PAGE]
@@ -113,7 +116,7 @@ def run(out: Path):
     tabs = window.made[main.TABS_PAGE]
     tabs.add_files([file])
     wait(seconds=2)
-    for b in tabs.findChildren(QPushButton):
+    for b in window.findChildren(QPushButton):            # it stands in the bar below the page
         if b.text() == "\u23ee":                         # few Linux fonts have this sign: they show an empty box
             b.setText("|\u25c0")
     picture("tabs", main.TABS_PAGE, 12)

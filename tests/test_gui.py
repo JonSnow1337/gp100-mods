@@ -97,12 +97,12 @@ def test_default_animation_is_shown_in_the_app(window):
 def test_generate_locked_until_official_file_is_given(window, tmp_path, warnings):
     default_ready(window)
     assert not window.og.generate.isEnabled() and not window.stock.generate.isEnabled()      # first run
-    assert not window.banner.isHidden()
+    assert window.og.official.number.state == "now" and "Select" in window.og.official.right.text() and not window.og.update_btn.isEnabled()
     wrong = tmp_path / "wrong.bin"; wrong.write_bytes(window.official_path.read_bytes()[:-10])
     window.set_valeton(str(wrong))
     assert warnings and "not the official" in warnings[0] and not window.og.generate.isEnabled()
     window.set_valeton(str(window.official_path))
-    assert window.og.generate.isEnabled() and window.valeton_parts is not None and window.banner.isHidden()
+    assert window.og.generate.isEnabled() and window.valeton_parts is not None and window.og.official.number.state == "done"
 
 
 def test_official_file_is_remembered(window, tmp_path, official):
@@ -114,7 +114,7 @@ def test_official_file_is_remembered(window, tmp_path, official):
 
 
 def test_stock_mods_page_is_hidden(window):
-    assert window.nav_buttons[1] is None
+    assert window.nav_buttons[1].isHidden()
     window.show_page(2)
     window.show_page(1)                                     # e.g. the page an older version remembered
     assert window.stack.currentWidget() is window.og and window.nav_buttons[0].isChecked()
@@ -637,7 +637,7 @@ def test_menu_follows_the_boxes_at_once_and_after_a_restart(menu_window, narrow)
         assert lit(w) is w.nav_buttons[SETTINGS_PAGE]
     for page in (HOME_PAGE, SETTINGS_PAGE):
         assert w.nav_buttons[page].isVisible()
-    assert w.pedal_nav.isVisible()
+    assert w.pedal_nav.isVisible() and w.firmware_btn.isVisible()
     boxes["menu/tabs"].click()
     assert w.menu_choices["menu/tabs"].isVisible()
 
@@ -683,8 +683,47 @@ def test_everything_about_the_pedal_is_under_one_entry(menu_window):
     assert w.pedal_menu.isHidden() and w.pedal_head.isHidden()
     w.pedal_nav.click()                                              # back to the part that was open last
     assert w.made[M.PEDAL_PAGE].part == "reset" and w.stack.currentIndex() == M.PEDAL_PAGE
-    w.show_page(M.UPDATE_PAGE)                                       # by another way
-    assert w.pedal_menu.buttons["backup"].isChecked()
+
+
+def test_firmware_has_its_own_entry_and_new_players_start_there(menu_window):
+    from gp100mods.app import main as M
+    from gp100mods.app.widgets import app_settings
+    app_settings().remove(M.SEEN)
+    w = menu_window()
+    w.show()
+    assert w.stack.currentWidget() is w.og and lit(w) is w.firmware_btn and w.nav_buttons[0].isChecked()      # no OpenGP100 was ever connected
+    for page in (M.UPDATE_PAGE, M.KIT_PAGE, 0):
+        w.show_page(page)
+        assert lit(w) is w.firmware_btn and w.firmware_box.isVisible() and w.pedal_menu.isHidden() and w.pedal_title.text() == "Firmware"
+    w.og.part_rows["kit"].clicked.emit()                             # the drum kit is one of the things to choose there
+    assert w.stack.currentIndex() == M.KIT_PAGE and w.nav_buttons[0].isChecked()
+    w.made[M.KIT_PAGE].leave.emit()
+    assert w.stack.currentIndex() == 0
+    w.show_page(M.HOME_PAGE)
+    w.firmware_btn.click()
+    assert w.stack.currentIndex() == 0
+
+
+def test_the_choices_for_the_firmware_say_what_is_chosen(menu_window):
+    w = menu_window()
+    w.show()
+    w.show_page(0)
+    og = w.og
+    for key in og.part_pages:
+        og.part_rows[key].clicked.emit()
+        assert og.parts.currentIndex() == 1 + og.part_pages[key]
+        og.open_part("")
+        assert og.parts.currentIndex() == 0
+    og.effect_names.set_value("classic")
+    og.open_part("")
+    assert "Classic" in og.part_rows["look"].about.text()
+    og.set_pedal(True, "0.1.0")
+    assert "available" in og.on_pedal.text() and og.device.number.state == "done" and "0.1.0" in og.device.about.text()
+    for version, said in (("99.0", "newer"), (og.current_firmware().version, "this version")):
+        og.set_pedal(True, version)
+        assert said in og.on_pedal.text() and not og.update_waits
+    og.set_pedal(False, "", "The pedal runs Valeton's firmware.")
+    assert og.device.number.state == "now" and "Valeton" in og.device.about.text()
 
 
 def test_a_small_window_has_the_narrow_menu_until_one_says_otherwise(menu_window, qapp):
@@ -823,3 +862,25 @@ def test_menu_right_click_hides_the_page_or_opens_the_card(menu_window, qapp):
     w.nav_menu.actions()[0].trigger()
     w.nav_menu.close()
     assert w.stack.currentIndex() == M.SETTINGS_PAGE and not w.made[M.SETTINGS_PAGE].menu_boxes["menu/tabs"].isChecked()
+
+
+def test_a_card_that_grows_gets_the_room_it_needs(menu_window, qapp):
+    """The cards of the firmware's choices were squashed to a few lines when something in them came later."""
+    w = menu_window()
+    w.resize(1330, 700)
+    w.show()
+    w.show_page(0)
+    og = w.og
+    og.open_part("animation")
+    qapp.processEvents()
+    og.media.choice.buttons["custom"].click()
+    og.media.look.setEnabled(True)
+    og.media._mode_changed()
+    for _ in range(5):
+        qapp.processEvents()
+    assert og.media.mode == "custom" and og.media.custom.height() >= og.media.custom.minimumSizeHint().height() > 150
+    og.open_part("options")
+    qapp.processEvents()
+    assert all(row.height() >= row.minimumSizeHint().height() for row, _ in og.saved_options.values() if row.isVisible())
+    og.media.choice.buttons["default"].click()
+    assert og.media.mode == "default" and og.media.mode_box.currentData() == "default"

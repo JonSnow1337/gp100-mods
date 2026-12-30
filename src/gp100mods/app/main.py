@@ -31,7 +31,7 @@ from .look import Dot, app_icon, help_button, nav_icon, update_icon
 from .pieces import PartsMenu, SegmentBox
 from .theme import C
 from .pages import OpenGP100Page, StockPage
-from .editor_page import SOUND_BAR, EditorPage
+from .editor_page import SEEN, SOUND_BAR, EditorPage
 from .sound_bar import SoundBar
 from .whats_new import WhatsNew, news_waiting
 from .sidebar_motion import Motion, NavButton, fade
@@ -50,15 +50,11 @@ LEARN_PAGES = (PRACTICE_PAGE, FRETBOARD_PAGE, PROGRESS_PAGE)      # one entry of
 # The entries of the menu one can take out: a setting each, on by default. Their pages still open from Home and wherever else is a way to them.
 FX_IN_MENU = "menu/effect_builder"       # the window that adds an effect opens the builder too
 MENU_CHOICES = MOVABLE = ("menu/effects", "menu/tabs", "menu/learn", FX_IN_MENU)      # the pedal and the settings stay at the bottom
-FIRMWARE_PAGES = (0, STOCK_PAGE, UPDATE_PAGE)
+FIRMWARE_PAGES = (0, STOCK_PAGE, UPDATE_PAGE, KIT_PAGE)       # one entry of the menu; the drum kits are one of the things to choose for the firmware
 # what stands under "Pedal": (key, page). A page with several parts shows the one with this key (PedalPage.show_part).
-PEDAL_PARTS = (("sound", PEDAL_PAGE), ("switches", PEDAL_PAGE), ("tempo", PEDAL_PAGE), ("drums", PEDAL_PAGE), ("limiter", PEDAL_PAGE), ("firmware", 0),
-               ("kit", KIT_PAGE), ("backup", UPDATE_PAGE), ("reset", PEDAL_PAGE))
-if SHOW_STOCK_MODS:
-    PEDAL_PARTS += (("stock", STOCK_PAGE),)
-PEDAL_PAGES = (*FIRMWARE_PAGES, PEDAL_PAGE, KIT_PAGE)
+PEDAL_PARTS = (("sound", PEDAL_PAGE), ("switches", PEDAL_PAGE), ("tempo", PEDAL_PAGE), ("drums", PEDAL_PAGE), ("limiter", PEDAL_PAGE), ("reset", PEDAL_PAGE))
 AUTO_NARROW = 1180             # a window narrower than this starts with the narrow menu, until the player says otherwise
-BUILD_PAGES = (0, STOCK_PAGE, KIT_PAGE)  # the pages that need Valeton's file, so the ones that show the banner about it
+BUILD_PAGES = (STOCK_PAGE, KIT_PAGE)  # pages that need Valeton's file and show the banner about it; the first page asks for it in its steps
 START_SIZE, MIN_SIZE = QSize(1280, 820), QSize(1040, 600)
 SIDEBAR_WIDTH, SIDEBAR_NARROW = 196, 94
 WINDOW_FRAME = 40              # room for the title bar, which is not part of the window's own size
@@ -152,6 +148,7 @@ class MainWindow(QMainWindow):
         self.og.generated.connect(self.update_page.set_package)
         self.og.installRequested.connect(self._install_file)
         self.og.updateRequested.connect(self._update_pedal)
+        self.update_page.buildRequested.connect(lambda: self.show_page(0))
         self.stack.addWidget(self.og)
         self.stack.addWidget(self.stock)
         self.stack.addWidget(self.update_page)
@@ -196,14 +193,16 @@ class MainWindow(QMainWindow):
         rows.addWidget(self.sound_bar)
 
         for i, b in enumerate(self.nav_buttons):
-            if b is not None and i not in PEDAL_PAGES:
+            if b is not None:
                 b.clicked.connect(lambda _=False, i=i: self.show_page(i))
         self.learn_btn.clicked.connect(self.show_learning)
         self.pedal_nav.clicked.connect(lambda: self.show_part(self.pedal_part))
+        self.firmware_btn.clicked.connect(lambda: self.show_page(0))
         self.editor_page.pedalState.connect(self._show_pedal_state)
         theme.changed.signal.connect(self._draw_icons)
         self._draw_icons()
-        self.show_page(HOME_PAGE if self.settings.value(HOME_ALWAYS, False, type=bool) else self.settings.value("page", HOME_PAGE, int))
+        first = HOME_PAGE if self.settings.value(SEEN, False, type=bool) else 0          # no OpenGP100 was ever connected: installing it comes first
+        self.show_page(HOME_PAGE if self.settings.value(HOME_ALWAYS, False, type=bool) else self.settings.value("page", first, int))
         self._refresh_valeton()
         theme.keyboard_focus(self)
         content.setFocus()                                  # else the first button would show the keyboard's border at the start
@@ -264,6 +263,7 @@ class MainWindow(QMainWindow):
         self.menu_choices = dict(zip(MENU_CHOICES, (effects, tabs, self.learn_btn, builder)))
         for key, b in self.menu_choices.items():
             b.setVisible(self.settings.value(key, True, type=bool))
+        self.firmware_btn = add(None, tr("Firmware"), "build")
         self.pedal_nav = add(None, tr("Pedal"), "pedal")
         add(SETTINGS_PAGE, tr("Settings"), "settings")
         self.menu_order = menu_order.clean(self.settings.value(menu_order.ORDER, ""), MOVABLE)
@@ -336,12 +336,24 @@ class MainWindow(QMainWindow):
         return self.learn_bar
 
     def _pedal_head(self) -> QWidget:
-        """Over everything about the pedal: is it there, and with which firmware."""
+        """Over the pedal's settings and its firmware: is it there, and with which version."""
         self.pedal_head = QWidget()
         row = QHBoxLayout(self.pedal_head)
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(8)
-        row.addWidget(label(tr("Pedal"), role="h1", wrap=False))
+        self.pedal_title = label(tr("Pedal"), role="h1", wrap=False)
+        row.addWidget(self.pedal_title)
+        self.firmware_box, group = SegmentBox(), QButtonGroup(self)
+        for page, text in ((0, tr("Build")), (UPDATE_PAGE, tr("Update pedal")), (STOCK_PAGE, tr("Original firmware + mods"))):
+            b = self.nav_buttons[page] = QPushButton(text)
+            b.setCheckable(True)
+            b.setProperty("seg", True)
+            b.setCursor(Qt.PointingHandCursor)
+            group.addButton(b)
+            self.firmware_box.row.addWidget(b)
+        self.nav_buttons[STOCK_PAGE].setVisible(SHOW_STOCK_MODS)
+        row.addSpacing(6)
+        row.addWidget(self.firmware_box)
         row.addSpacing(4)
         self.pedal_dot = Dot(size=8)
         row.addWidget(self.pedal_dot)
@@ -353,15 +365,12 @@ class MainWindow(QMainWindow):
     def _pedal_menu(self) -> QWidget:
         self.pedal_menu = PartsMenu()
         for key, text in (("sound", tr("Sound and USB")), ("switches", tr("Footswitches")), ("tempo", tr("Tempo")), ("drums", tr("Drums and looper")),
-                          ("limiter", tr("Limiter")), (None, ""), ("firmware", tr("Firmware")), ("kit", tr("Drum kit")), ("backup", tr("Update and backup")),
-                          ("reset", tr("Reset")), *([("stock", tr("Original firmware + mods"))] if SHOW_STOCK_MODS else [])):
+                          ("limiter", tr("Limiter")), (None, ""), ("reset", tr("Reset"))):
             if key is None:
                 self.pedal_menu.gap()
             else:
                 self.pedal_menu.add(key, text)
         self.pedal_menu.chosen.connect(self.show_part)
-        buttons = self.pedal_menu.buttons
-        self.nav_buttons[0], self.nav_buttons[UPDATE_PAGE], self.nav_buttons[KIT_PAGE] = buttons["firmware"], buttons["backup"], buttons["kit"]
         part = self.settings.value("pedal_part", "sound", str)
         self.pedal_part = part if part in dict(PEDAL_PARTS) else "sound"
         return self.pedal_menu
@@ -398,7 +407,8 @@ class MainWindow(QMainWindow):
         self.pedal_dot.set_color(color)
         self.pedal_nav.set_dot(C["ok"] if ok else "")
         version = self.editor_page.firmware_version if ok else ""
-        self.og.set_pedal_version(version)
+        self.og.set_pedal(ok, version, why)
+        self.firmware_btn.set_dot(C["accent"] if self.og.update_waits else "")
         self.pedal_state.setText(tr("Connected") + (f"  ·  OpenGP100 {version}" if version else "") if ok else why or tr("Not connected"))
 
     def _draw_icons(self):
@@ -508,8 +518,7 @@ class MainWindow(QMainWindow):
         self.editor_page.set_blocked(busy)
         for page in (TABS_PAGE, PRACTICE_PAGE, FRETBOARD_PAGE, FX_PAGE):       # they use the pedal's sound card
             self.nav_buttons[page].setEnabled(not busy)
-        for key, page in PEDAL_PARTS:                                             # ... or its settings
-            self.pedal_menu.buttons[key].setEnabled(not busy or page != PEDAL_PAGE)
+        self.pedal_nav.setEnabled(not busy)                                       # ... or its settings
         self._share_pedal()
 
     def _dry_guitar(self, busy: bool):
@@ -547,14 +556,14 @@ class MainWindow(QMainWindow):
         if i in LEARN_PAGES:
             self.learn_page = i
             self.settings.setValue("learn_page", i)
-        self.pedal_head.setVisible(i in PEDAL_PAGES)
-        self.pedal_menu.setVisible(i in PEDAL_PAGES)
-        if i in PEDAL_PAGES:
-            if dict(PEDAL_PARTS)[self.pedal_part] != i:              # by another way than this menu
-                self.pedal_part = next((key for key, page in PEDAL_PARTS if page == i), "firmware")
-            self.pedal_menu.mark(self.pedal_part)
-            self.pedal_dot.setVisible(i != UPDATE_PAGE)      # that page has the port and says itself what it found
-            self.pedal_state.setVisible(i != UPDATE_PAGE)
+        firmware = i in FIRMWARE_PAGES
+        self.pedal_head.setVisible(firmware or i == PEDAL_PAGE)
+        self.pedal_title.setText(tr("Firmware") if firmware else tr("Pedal"))
+        self.firmware_box.setVisible(firmware)
+        for w in (self.pedal_dot, self.pedal_state):
+            w.setVisible(i != UPDATE_PAGE)                               # that page has the port and says itself what it found
+        self.pedal_menu.setVisible(i == PEDAL_PAGE)
+        self.pedal_menu.mark(self.pedal_part)
         self.settings_head.setVisible(i == SETTINGS_PAGE)
         self.settings_menu.setVisible(i == SETTINGS_PAGE)
         self.settings_menu.mark(self.settings_part)
@@ -573,10 +582,10 @@ class MainWindow(QMainWindow):
 
     def _mark_menu(self, i):
         """Lights the menu's entry of page `i`, Home's if that entry was taken out. A page that shares an entry is marked above it too."""
-        entry = self.learn_btn if i in LEARN_PAGES else self.pedal_nav if i in PEDAL_PAGES else self.nav_buttons[i]
+        entry = self.learn_btn if i in LEARN_PAGES else self.firmware_btn if i in FIRMWARE_PAGES else self.pedal_nav if i == PEDAL_PAGE else self.nav_buttons[i]
         (self.nav_buttons[HOME_PAGE] if entry.isHidden() else entry).setChecked(True)
-        if i in LEARN_PAGES:
-            self.nav_buttons[i].setChecked(True)
+        if i in LEARN_PAGES or i in FIRMWARE_PAGES:
+            self.nav_buttons[0 if i == KIT_PAGE else i].setChecked(True)
 
     # ---- where other pages send the player
     def show_effects(self):
@@ -650,7 +659,7 @@ class MainWindow(QMainWindow):
         for i, b in enumerate(buttons[1:], first + 1):
             lay.removeWidget(b)
             lay.insertWidget(i, b)
-        for above, below in zip(buttons, [*buttons[1:], self.pedal_nav]):
+        for above, below in zip(buttons, [*buttons[1:], self.firmware_btn]):
             QWidget.setTabOrder(above, below)                           # the Tab key goes down the menu as it is seen
 
     def _menu_of(self, button, at):
@@ -669,7 +678,7 @@ class MainWindow(QMainWindow):
     def _refresh_valeton(self):
         ok = self.valeton_parts is not None
         self.banner.setVisible(not ok and self.stack.currentIndex() in BUILD_PAGES)
-        self.og.official.say(tr("✔ {name} loaded", name=self.profile.name) if ok else tr("Official firmware not loaded yet"))
+        self.og.official.say(self.profile.name if ok else tr("The official GP-100 app can download it. Needed only once"), ok, tr("Change…") if ok else tr("Select file…"))
         if not ok:
             self.banner_text.setText(tr("You need Valeton's official V2.1 update file. The official GP-100 app can download it. It "
                                         "stays on this computer."))

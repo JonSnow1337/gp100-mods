@@ -17,7 +17,7 @@ from gp100mods.music import beats
 
 from .learn_widgets import button
 from .look import help_button
-from .pieces import READING_WIDTH, Panel, RoundPlay, hair, quiet, section, soft, transport
+from .pieces import READING_WIDTH, Panel, RoundPlay, hair, quiet, round_button, section, soft, transport
 from .theme import C, keyboard_focus
 from .widgets import Card, NoWheelComboBox, NoWheelSlider, app_settings, label
 
@@ -259,6 +259,11 @@ class DrumKitPage(QWidget):
         lay = QVBoxLayout(content)
         lay.setContentsMargins(0, 0, 10, 12)
         lay.setSpacing(12)
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        row.addWidget(round_button("‹", tr("Back"), self.leave.emit))
+        row.addWidget(label(tr("Drum kit"), role="h2", wrap=False), 1)
+        lay.addLayout(row)
         lay.addWidget(label(tr("Pick the kit your pedal plays; it goes into the firmware. Press play below to hear it."), muted=True))
         self.cards = QGridLayout()
         self.cards.setSpacing(10)
