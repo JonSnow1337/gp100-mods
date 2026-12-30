@@ -180,8 +180,9 @@ def main():
                 app_main.StartPicture = NoPicture
                 TABS = app_main.TABS_PAGE
 
-                def prepare(self, say=None):       # the other pages are built when they are opened
-                    if TABS in self.made and app_main.tab_view.available():
+                def prepare(self, say=None):       # the other pages are built when they are opened; the web engine later would make the window anew
+                    if app_main.tab_view.available():
+                        self._make(TABS)
                         self.made[TABS].prepare()
                 app_main.MainWindow.prepare = prepare
                 show = app_main.MainWindow.show

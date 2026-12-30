@@ -512,7 +512,7 @@ class DrumKitPage(QWidget):
         if self.player is not None:
             self.extra.append(x)
         elif self.studio is not None:
-            self.studio.play(x, self._gain())
+            self.studio.play(x, gain=self._gain())
 
     def hear_quietly(self, slot: int):
         """After a change: only if no rhythm lets one hear it."""

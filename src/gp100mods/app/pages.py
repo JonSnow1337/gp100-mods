@@ -621,7 +621,7 @@ class OpenGP100Page(BasePage):
                 ("animation", tr("Boot animation"), animation, [self.panel, self.media]),
                 ("look", tr("Screen and effect names"), tiles.Picture(tiles.draw_picture(lambda: theme_picture(self.theme_card.theme(), TILE))),
                  [self.theme_card, self.names_card]),
-                ("presets", tr("Presets"), tiles.Picture(tiles.draw_presets(lambda: [p.name for p in self.presets])), [self.presets_card]),
+                ("presets", tr("Valeton presets"), tiles.Picture(tiles.draw_presets(lambda: [p.name for p in self.presets])), [self.presets_card]),
                 ("options", tr("Options"), tiles.Picture(tiles.draw_switches(lambda: [row.isChecked() for row, _ in self.saved_options.values()])), [self.options_card])):
             tile = self.part_rows[key] = self.rows.add(tiles.Tile(title, picture))
             if cards is None:                                 # the kits have a page of their own
@@ -783,7 +783,7 @@ class OpenGP100Page(BasePage):
         self.left.addWidget(self.names_card)
         self.left.addWidget(self.theme_card)
 
-        self.presets_card = Card(tr("Presets"))
+        self.presets_card = Card(tr("Valeton presets"))
         top = QHBoxLayout()
         top.addWidget(label(tr("Put Valeton .prst presets in slots P01, P02, …"), role="small"), 1)
         top.addWidget(help_button(
@@ -807,7 +807,7 @@ class OpenGP100Page(BasePage):
         rl.addStretch(1)
         self.presets_card.body.addWidget(row)
         self.preset_list = PresetList()
-        self.preset_list.setAccessibleName(tr("Presets"))
+        self.preset_list.setAccessibleName(tr("Valeton presets"))
         self.preset_list.moveAsked.connect(self.move_presets)
         self.preset_list.removeAsked.connect(self.remove_presets)
         self.preset_list.itemSelectionChanged.connect(self._enable_preset_buttons)
