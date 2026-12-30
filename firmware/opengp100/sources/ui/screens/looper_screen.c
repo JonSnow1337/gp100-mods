@@ -298,6 +298,23 @@ bool gp100_looper_screen_follow_drums(const gp100_looper_engine_t *engine,
     return true;
 }
 
+bool gp100_looper_screen_plus_undoes(const gp100_looper_engine_t *engine)
+{
+    return engine != NULL && engine->undo_ready && engine->undo_done == engine->undo_requested &&
+           (engine->state == GP100_LOOPER_PLAYING || engine->state == GP100_LOOPER_OVERDUBBING);
+}
+
+/* An overdub that still runs ends first; the loop plays on without it. */
+static bool undo_with_footswitch(gp100_looper_engine_t *engine)
+{
+    if (engine->state == GP100_LOOPER_OVERDUBBING &&
+        !gp100_looper_handle_event(engine, GP100_LOOPER_PLAY, NULL)) {
+        return false;
+    }
+    engine->undo_by_footswitch = gp100_looper_undo(engine);
+    return engine->undo_by_footswitch;
+}
+
 bool gp100_looper_screen_press(gp100_looper_engine_t *engine, const gp100_settings_record_t *settings,
                                gp100_looper_button_t button, bool *clear_feedback)
 {
@@ -415,6 +432,10 @@ gp100_looper_event_result_t gp100_looper_screen_handle_event(
             : GP100_LOOPER_EVENT_SETTINGS_CHANGED;
     }
     if (decoded.kind == GP100_UI_CONTROL_FOOTSWITCH_PAIR) {
+        if (engine->undo_by_footswitch) {   /* + came down first: both together leave, they do not undo */
+            engine->undo_by_footswitch = false;
+            (void)gp100_looper_undo(engine);
+        }
         if (decoded.action != GP100_BUTTON_RELEASE) {
             return GP100_LOOPER_EVENT_UNHANDLED;
         }
@@ -450,6 +471,12 @@ gp100_looper_event_result_t gp100_looper_screen_handle_event(
             return GP100_LOOPER_EVENT_INVALID;
         }
         return GP100_LOOPER_EVENT_ENGINE_ACTION;
+    }
+    if (decoded.control == GP100_BUTTON_FOOTSWITCH_PLUS) {
+        engine->undo_by_footswitch = false;
+        if (decoded.action == GP100_BUTTON_PRESS && gp100_looper_screen_plus_undoes(engine)) {
+            return undo_with_footswitch(engine) ? GP100_LOOPER_EVENT_ENGINE_ACTION : GP100_LOOPER_EVENT_INVALID;
+        }
     }
     if (decoded.control == GP100_BUTTON_FOOTSWITCH_PLUS &&
         (decoded.action == GP100_BUTTON_PRESS ||
@@ -881,15 +908,16 @@ bool gp100_looper_screen_render(
         canvas, 3, 72, 154u, 22u, theme->control_rgb565);
     (void)gp100_display_draw_line(
         canvas, 80, 74, 80, 92, theme->foreground_rgb565);
+    const bool undoes = gp100_looper_screen_plus_undoes(engine);
     if (!draw_text(canvas, theme->small_font, 22, 79, "REC",
                    GP100_TEXT_ALIGN_CENTER,
                    theme->record_rgb565, theme->control_rgb565) ||
         !draw_text(canvas, theme->small_font, 58, 79, "PLAY",
                    GP100_TEXT_ALIGN_CENTER,
                    theme->foreground_rgb565, theme->control_rgb565) ||
-        !draw_text(canvas, theme->small_font, 103, 79, "STOP",
+        !draw_text(canvas, theme->small_font, 103, 79, undoes ? "UNDO" : "STOP",
                    GP100_TEXT_ALIGN_CENTER,
-                   theme->foreground_rgb565, theme->control_rgb565) ||
+                   undoes ? theme->accent_rgb565 : theme->foreground_rgb565, theme->control_rgb565) ||
         !draw_text(canvas, theme->small_font, 137, 79, "CLEAR",
                    GP100_TEXT_ALIGN_CENTER,
                    theme->record_rgb565, theme->control_rgb565) ||

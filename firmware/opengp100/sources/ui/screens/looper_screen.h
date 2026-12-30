@@ -108,8 +108,11 @@ typedef enum gp100_looper_button {
     GP100_LOOPER_BUTTON_RECORD_PLAY = 0,
     GP100_LOOPER_BUTTON_STOP,
     GP100_LOOPER_BUTTON_CLEAR,
-    GP100_LOOPER_BUTTON_UNDO        /* from the computer only: takes the last overdub back, or brings it back */
+    GP100_LOOPER_BUTTON_UNDO        /* the computer's button: takes the last overdub back, or brings it back */
 } gp100_looper_button_t;
+/* Footswitch + takes the last overdub back instead of stopping: while the loop runs and that overdub is still in it. */
+bool gp100_looper_screen_plus_undoes(const gp100_looper_engine_t *engine);
+
 bool gp100_looper_screen_press(gp100_looper_engine_t *engine, const gp100_settings_record_t *settings,
                                gp100_looper_button_t button, bool *clear_feedback);
 

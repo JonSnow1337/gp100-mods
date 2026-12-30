@@ -51,6 +51,7 @@ Hold PARA in Edit. Turn PARA to a slot.
 Press **EDIT** in the Looper or Drum screen for the **LOOP + DRUMS** menu: tempo (patch or drums), count-in, what happens after recording, sync (1/4, 1/8, 1/16) and edit tone. The app's **Pedal > Drums and looper** page also has the count-in, after recording and sync, plus the count-in's sounds and volume.
 
 * **REC** starts the drums with the take, **STOP** and **PLAY** stop and start both, **CLEAR** leaves both stopped.
+* After an overdub, **STOP** becomes **UNDO**: the footswitch takes the last overdub away and the loop plays on. The next press stops. Holding it still clears.
 * **DRUM** in the Looper takes the drums out of the loop and back in. Hold it for the Drum screen.
 * Settings save by themselves.
 

@@ -238,6 +238,9 @@
    },
    {
     "en": "A footswitch can move a knob to a second value and back, for example more gain for a solo: right-click a knob in the Editor, or Signal Chain > EDIT > Knob on -/+ on the pedal. Up to four knobs in a preset"
+   },
+   {
+    "en": "Looper: after an overdub the right footswitch is UNDO. It takes the overdub away and the loop plays on; the next press stops it"
    }
   ]
  },
