@@ -678,14 +678,14 @@ class MainWindow(QMainWindow):
     def _refresh_valeton(self):
         ok = self.valeton_parts is not None
         self.banner.setVisible(not ok and self.stack.currentIndex() in BUILD_PAGES)
-        self.og.official.say(self.profile.name if ok else tr("The official GP-100 app can download it. Needed only once"), ok, tr("Change…") if ok else tr("Select file…"))
+        self.og.official.say(self.profile.name if ok else tr("GP-100 Firmware V2.1 from Valeton's website. Needed only once"), ok, tr("Change…") if ok else tr("Select file…"))
         if not ok:
-            self.banner_text.setText(tr("You need Valeton's official V2.1 update file. The official GP-100 app can download it. It "
+            self.banner_text.setText(tr("You need the official GP-100 Firmware V2.1 update file from Valeton's website. It "
                                         "stays on this computer."))
             self.banner_help.setToolTip(
                 "<div style='width:300px'>" + tr(
                     "To protect your pedal, this app only builds on top of the unmodified official update file "
-                    "(the official GP-100 app can download it). Other versions or modified files are refused. Valeton's files are "
+                    "(GP-100 Firmware V2.1 from Valeton's website). Other versions or modified files are refused. Valeton's files are "
                     "never included in this app.") + "</div>")
         self.og.refresh()
         if self.stack.currentIndex() == KIT_PAGE:

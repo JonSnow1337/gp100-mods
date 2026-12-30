@@ -45,7 +45,7 @@ def test_generate_offers_to_install_the_new_file(window, tmp_path, monkeypatch, 
 
 def test_the_banner_says_where_the_official_file_comes_from(window):                                      # noqa: F811
     text = window.banner_text.text()
-    assert "Valeton's official V2.1" in text and "The official GP-100 app can download it" in text
+    assert "official GP-100 Firmware V2.1" in text and "from Valeton's website" in text
 
 
 # ---------------------------------------------------------------- dropped files

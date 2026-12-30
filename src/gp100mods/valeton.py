@@ -84,7 +84,7 @@ def extract(data: bytes, profile: Profile = V21) -> Parts:
     if len(data) != profile.size or _sha(data) != profile.sha256:
         raise NotOfficialError(
             tr("This is not the official {name} update file. It must be the unmodified file from Valeton "
-               "(the official GP-100 app can download it); other versions and modified files cannot be used.", name=profile.name))
+               "(download it from Valeton's website); other versions and modified files cannot be used.", name=profile.name))
     r = frmw.parse(data)
     secs = r["sections"]
     return Parts(data[:HEADER_BYTES], tuple(data[s["file_offset"]:s["file_end"]] for s in secs[1:4]), bytes(data))
