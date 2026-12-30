@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
 from gp100mods import finding
 from gp100mods.editor import model, preset_file
 from gp100mods.editor.history import History, copy, key
-from gp100mods.editor.protocol import CAPTURE_PROTOCOL, EXPRESSION_PROTOCOL, FX_SLOT_PROTOCOL, INPUT_PROTOCOL, LIMITS_PROTOCOL, OUT_VOLUME, OUTPUTS_PROTOCOL, MIDI_SWITCH_PROTOCOL, MOMENTARY_PROTOCOL, PEDAL_VOLUME_PROTOCOL, PHONES, REMOTE_PROTOCOL, SAVED_LIMITS_PROTOCOL, SETTINGS_PROTOCOL, TUNER_PROTOCOL, USB_AUDIO_PROTOCOL
+from gp100mods.editor.protocol import CAPTURE_PROTOCOL, EXPRESSION_PROTOCOL, FX_SLOT_PROTOCOL, INPUT_PROTOCOL, KNOB_SWITCH_PROTOCOL, LIMITS_PROTOCOL, OUT_VOLUME, OUTPUTS_PROTOCOL, MIDI_SWITCH_PROTOCOL, MOMENTARY_PROTOCOL, PEDAL_VOLUME_PROTOCOL, PHONES, REMOTE_PROTOCOL, SAVED_LIMITS_PROTOCOL, SETTINGS_PROTOCOL, TUNER_PROTOCOL, USB_AUDIO_PROTOCOL
 from gp100mods.i18n import tr, trn
 
 from . import effect_icons
@@ -102,6 +102,7 @@ class EditorPage(QWidget):
     _setFields = Signal(int, str, int, int)
     _setFootswitch = Signal(int, int, int)
     _setMidiSwitch = Signal(int, int, int)
+    _setKnobSwitch = Signal(int, object, bool)
     _loadCaptures = Signal()
     _loadDiagnostics = Signal()
     _setLimits = Signal(object)
@@ -194,6 +195,8 @@ class EditorPage(QWidget):
         self.name_slot = -1                 # the preset whose name is in the name box
         self.pending_exp = None
         self.exp_knobs = ()
+        self.pending_switch = None          # the second value of a knob on a footswitch, not sent yet: like pending_exp
+        self.switch_shown = None            # (block id, knob): the one whose second value is shown, of an effect with several
         self.exp_shown = None               # (block id, knob): the link whose heel and toe are shown, of an effect with several
         self.capture_names = None           # the pedal's 10 NAM capture slots: name or None (None list = not read yet)
         self.default_limits = self.cat.default_limits
@@ -221,7 +224,7 @@ class EditorPage(QWidget):
                           (self._movePresets, self.worker.move_presets), (self._factoryReset, self.worker.factory_reset),
                           (self._move, self.worker.move_block), (self._newPatch, self.worker.new_patch),
                           (self._setExpression, self.worker.set_expression), (self._setFields, self.worker.set_fields),
-                          (self._setFootswitch, self.worker.set_footswitch), (self._setMidiSwitch, self.worker.set_midi_switch), (self._loadCaptures, self.worker.load_captures), (self._loadDiagnostics, self.worker.load_diagnostics), (self._setLimits, self.worker.set_dsp_limits), (self._pollState, self.worker.poll_state), (self._pollPedal, self.worker.poll_pedal), (self._setPedalOnKnobs, self.worker.set_pedal_on_knobs),
+                          (self._setFootswitch, self.worker.set_footswitch), (self._setMidiSwitch, self.worker.set_midi_switch), (self._setKnobSwitch, self.worker.set_knob_switch), (self._loadCaptures, self.worker.load_captures), (self._loadDiagnostics, self.worker.load_diagnostics), (self._setLimits, self.worker.set_dsp_limits), (self._pollState, self.worker.poll_state), (self._pollPedal, self.worker.poll_pedal), (self._setPedalOnKnobs, self.worker.set_pedal_on_knobs),
                           (self._addCapture, self.worker.add_capture), (self._deleteCapture, self.worker.delete_capture),
                           (self._loadFx, self.worker.load_fx), (self._writeFx, self.worker.write_fx), (self._deleteFx, self.worker.delete_fx),
                           (self._usageFx, self.worker.usage_fx), (self._dumpMemory, self.worker.dump_memory),
@@ -628,6 +631,12 @@ class EditorPage(QWidget):
         self.exp_row.now.linkActivated.connect(lambda _: self._pedal_moves(True))
         self.exp_row.hide()
         middle.addWidget(self.exp_row)
+        self.switch_row = ExpressionBox()                    # the same box for a knob on a footswitch
+        self.switch_row.chosen.connect(self._show_switch)
+        self.switch_row.now.linkActivated.connect(lambda _: self._only_the_knob())
+        self.switch_row.hide()
+        self.switch_knob = None
+        middle.addWidget(self.switch_row)
         under.addWidget(self.panel, 1)
         right.addWidget(self.lower, 1)
         body.add_main(beside)
@@ -780,6 +789,7 @@ class EditorPage(QWidget):
                 return True
         if e.type() == QEvent.Resize and watched is self.lower.viewport():
             self.exp_row.set_tall(e.size().height() >= HIGH_WINDOW)
+            self.switch_row.set_tall(e.size().height() >= HIGH_WINDOW)
             self._show_power()
         elif e.type() in (QEvent.ShortcutOverride, QEvent.KeyPress) and e.key() == Qt.Key_Delete and watched is self.preset_list:
             if e.type() == QEvent.KeyPress and not e.isAutoRepeat():
@@ -1064,6 +1074,7 @@ class EditorPage(QWidget):
         self.sent.clear()
         self.fields_edited.clear()
         self.pending_exp = None
+        self.pending_switch = None
 
     OLD_NOTE = tr("This pedal runs OpenGP100 0.3.4: you can change knobs, but adding, moving and removing effects and the "
                   "expression pedal need 0.3.5 or newer. Install the newest firmware on Firmware → Update pedal.")
@@ -1203,7 +1214,7 @@ class EditorPage(QWidget):
                 self.other_next = now + OTHER_S * .95
                 self._pollMaster.emit()
                 self.beat.ask()
-        elif self.connected_ok and not self.pending and not self.pending_exp and not self.dumping:
+        elif self.connected_ok and not self.pending and not self.pending_exp and not self.pending_switch and not self.dumping:
             if self.poll_sent and now - self.poll_sent < 5.0 or now < self.poll_next:
                 return                                       # the last one is still queued (the worker is busy, e.g. a capture upload)
             if self.notices and not self.told and now < self.safety_next:
@@ -1282,7 +1293,7 @@ class EditorPage(QWidget):
             self.poll_next = 0.0
             QTimer.singleShot(0, self, self._poll_state)
         self._show_output(status)
-        if (self.pending or self.sent or self.pending_exp or self.pending_inserts
+        if (self.pending or self.sent or self.pending_exp or self.pending_switch or self.pending_inserts
                 or self.fields_edited or (asked or now) < self.last_edit + EDIT_S):
             self.told = True
             return                                           # an answer that may predate our own change: ask again soon
@@ -1325,7 +1336,8 @@ class EditorPage(QWidget):
             return [(x.block_id, x.parameter) for x in patch.links]
 
         def layout(patch):
-            return [(b.id, b.family, b.algorithm_id, b.footswitch, b.midi_switch) for b in patch.blocks]
+            return [(b.id, b.family, b.algorithm_id, b.footswitch, b.midi_switch,
+                     [(s.parameter, s.footswitch) for s in b.knob_switches]) for b in patch.blocks]
         return self.patch is not None and layout(now) == layout(self.patch) and links(now) == links(self.patch)
 
     def _take_over(self, now):
@@ -1335,6 +1347,8 @@ class EditorPage(QWidget):
         before = self._views(selected)
         for block, new, tile in zip(self.patch.blocks, now.blocks, self.chain.tiles):
             block.values[:] = new.values
+            if not self.pending_switch:
+                block.knob_switches = new.knob_switches
             if block.enabled != new.enabled:
                 block.enabled = new.enabled
                 tile.switch.blockSignals(True)
@@ -1384,6 +1398,10 @@ class EditorPage(QWidget):
         link = self._shown_link(block)
         if self.exp_knobs and link and not self.pending_exp:
             shown += zip(self.exp_knobs, (link.heel, link.toe))
+        s = self._shown_switch(block)
+        if self.switch_knob and s and not self.pending_switch:
+            shown.append((self.switch_knob, block.second(next(p for p in block.effect.params if p.index == s.parameter))))
+        self._show_switch_now(block)
         for knob, value in shown:
             if knob.busy():                                  # an old echo would pull it back: later
                 self.sync_timer.start()
@@ -1741,7 +1759,7 @@ class EditorPage(QWidget):
         self.reconnected = False
 
     def _has_changes(self):
-        return bool(self.comparing or self.pending_inserts or self.fields_edited or self.pending or self.sent or self.pending_exp
+        return bool(self.comparing or self.pending_inserts or self.fields_edited or self.pending or self.sent or self.pending_exp or self.pending_switch
                     or self.modified and not self._as_saved())
 
     def _as_saved(self) -> bool:
@@ -1855,6 +1873,8 @@ class EditorPage(QWidget):
         for tag, values in (("−", (model.FS_MINUS, model.FS_BOTH)), ("+", (model.FS_PLUS, model.FS_BOTH)),
                             (FOOTSWITCH_TAGS[model.FS_TOE][0], (model.FS_TOE,))):
             names = [self.cat.label(b.effect) if b.effect else tr("Unknown") for b in self.patch.blocks if b.footswitch in values]
+            names += [f"{self.cat.label(b.effect)} · {p.name}" for b in self.patch.blocks if b.effect for p in b.effect.params
+                      if (s := b.switch_of(p.index)) and s.footswitch in values]
             if names:
                 groups.append((tag, names))
         self.fs_overview.set_groups(groups)
@@ -1936,6 +1956,14 @@ class EditorPage(QWidget):
                 w.deleteLater()
         self.exp_row.hide()
         self.exp_knobs = ()
+        while self.switch_row.knobs.count():
+            w = self.switch_row.knobs.takeAt(0).widget()
+            if w:
+                release_focus(w)
+                w.hide()
+                w.deleteLater()
+        self.switch_row.hide()
+        self.switch_knob = None
 
     def _show_block(self):
         self._clear_knobs()
@@ -1990,8 +2018,13 @@ class EditorPage(QWidget):
             if self.can_chain and p.linkable:
                 k.exp_state = self.patch.link_number(block.id, p.index) is not None
                 k.expressionToggled.connect(lambda on, b=block, p=p: self._expression_toggled(b, p, on))
+            if self.protocol >= KNOB_SWITCH_PROTOCOL and block.effect.switchable(p):
+                s = block.switch_of(p.index)
+                k.switch_state = s.footswitch if s else 0
+                k.switchChosen.connect(lambda n, b=block, p=p: self._switch_chosen(b, p, n))
             self.knobs[p.index] = k
             self.knob_grid.add(k)
+        self._show_switch_box(block)
         link = self._shown_link(block)
         if link:
             names = {p.index: p.name for p in block.effect.params}
@@ -2078,6 +2111,9 @@ class EditorPage(QWidget):
         if self.pending_exp:
             link, self.pending_exp = self.pending_exp, None
             self._setExpression.emit(self.position, link, False)
+        if self.pending_switch:
+            what, self.pending_switch = self.pending_switch, None
+            self._setKnobSwitch.emit(self.position, what, False)
         if self.pending:
             changes = [(b, i, v) for (b, i), v in self.pending.items()]
             for key in self.pending:
@@ -2392,7 +2428,7 @@ class EditorPage(QWidget):
         box = QMessageBox(QMessageBox.Question, tr("Discard changes"), tr("Throw away all changes since the last save?"),
                           QMessageBox.Discard | QMessageBox.Cancel, self)
         if box.exec() == QMessageBox.Discard:
-            if self.pending or self.pending_exp or self.sent:
+            if self.pending or self.pending_exp or self.pending_switch or self.sent:
                 self._note()                                 # a knob moved a moment ago: Undo brings it back too
             self._discard_and_recall(self.position)
 
@@ -2550,7 +2586,7 @@ class EditorPage(QWidget):
 
     def _with_link(self, place) -> tuple:
         block = self.patch.blocks[place]
-        return replace(block, values=list(block.values)), [replace(x) for x in self.patch.links_of(block.id)]
+        return block.rested(), [replace(x) for x in self.patch.links_of(block.id)]
 
     def _copy(self, i=None) -> bool:
         places = self._chosen_places(i)
@@ -2580,7 +2616,10 @@ class EditorPage(QWidget):
             return
         at = max(self._chosen_places(i), default=-1) + 1
         free, items = self.exp_links - len(self.patch.links), []       # the links that are there stay
+        places = model.KNOB_SWITCHES - self.patch.knob_switches if self.protocol >= KNOB_SWITCH_PROTOCOL else 0
         for n, (block, links) in enumerate(self.clipboard):
+            block = replace(block, knob_switches=block.knob_switches[:max(0, places)])
+            places -= len(block.knob_switches)
             items.append((at + n, block, links[:max(0, free)]))
             free -= len(items[-1][2])
         self._add(items)
@@ -2620,8 +2659,8 @@ class EditorPage(QWidget):
     # ---- undo, redo, and comparing with the saved preset (editor/history.py keeps the states)
     def _quiet(self) -> bool:
         """Everything the user did has arrived on the pedal, and no knob is in the hand."""
-        return not (self.pending or self.sent or self.pending_exp or self.fields_edited or self.pending_inserts or self.stepping
-                    or any(k.busy() for k in (*self.knobs.values(), *self.exp_knobs)))
+        return not (self.pending or self.sent or self.pending_exp or self.pending_switch or self.fields_edited or self.pending_inserts or self.stepping
+                    or any(k.busy() for k in (*self.knobs.values(), *self.exp_knobs, *([self.switch_knob] if self.switch_knob else []))))
 
     def _note_when_quiet(self):
         if self._quiet():
@@ -2838,7 +2877,7 @@ class EditorPage(QWidget):
         notes = list(notes) + [tr("It uses your capture “{name}” in slot {slot}, which is not there on this pedal.", name=u["name"], slot=u["slot"]) if u["kind"] == "capture" else
                                tr("It uses your cabinet “{name}” in slot {slot}, which is not there on this pedal.", name=u["name"], slot=u["slot"])
                                for u in preset_file.missing(uses, self.capture_names, self.cat.cab_names)]
-        if self.pending or self.pending_exp or self.sent:
+        if self.pending or self.pending_exp or self.pending_switch or self.sent:
             self._note()
         self._forget_edits()
         self.marks.clear()
@@ -2892,6 +2931,17 @@ class EditorPage(QWidget):
             act.setEnabled(value != model.FS_TOE or linked)
             act.triggered.connect(lambda _checked=False, b=block, v=value: self._set_footswitch(b, v))
         menu.addSeparator()
+        if block.effect and self.protocol >= KNOB_SWITCH_PROTOCOL:
+            menu.addAction(tr("Or let it move a knob to a second value and back:")).setEnabled(False)
+            for value, text in ((model.FS_MINUS, tr("−  moves")), (model.FS_PLUS, tr("+  moves"))):
+                knobs = menu.addMenu(text)
+                for p in (p for p in block.effect.params if block.effect.switchable(p)):
+                    s = block.switch_of(p.index)
+                    act = knobs.addAction(p.name.replace("&", "&&"))
+                    act.setCheckable(True)
+                    act.setChecked(bool(s) and s.footswitch == value)
+                    act.triggered.connect(lambda on, b=block, p=p, v=value: self._switch_chosen(b, p, v if on else 0))
+            menu.addSeparator()
         if self.foot_mode == 0:
             menu.addAction(tr("The footswitches change presets now. Let them switch effects"), lambda: self._set_foot_mode(1))
         elif self.foot_mode is None:
@@ -2914,6 +2964,100 @@ class EditorPage(QWidget):
         if value != block.footswitch:
             self._finish_edits()
             self._setFootswitch.emit(self.position, block.id, value)
+
+    # ---- a knob on a footswitch: a second value and back
+    def _switch_chosen(self, block, param, footswitch):
+        """1 = -, 2 = +, 0 = none."""
+        s = block.switch_of(param.index)
+        if footswitch == (s.footswitch if s else 0) or not self._need_chain():
+            return
+        if s is None and self.patch.knob_switches >= model.KNOB_SWITCHES:
+            self._say(tr("The footswitches move four knobs of this preset already. Take one of them off first."), bad=True)
+            self._show_block()
+            return
+        self._finish_edits()
+        if not footswitch:
+            self._setKnobSwitch.emit(self.position, (block.id, param.index), True)
+            return
+        self.switch_shown = block.id, param.index
+        self._setKnobSwitch.emit(self.position, (block.id, param.index, footswitch, block.second(param) if s else block.value(param)), True)
+
+    def _shown_switch(self, block):
+        switches = block.knob_switches if block.effect else []
+        return next((s for s in switches if (block.id, s.parameter) == self.switch_shown), switches[0] if switches else None)
+
+    def _show_switch(self, parameter):
+        """Another of the knobs in the footswitch box was chosen."""
+        if self.patch and self.patch.blocks:
+            self._finish_edits()
+            self.switch_shown = self.patch.blocks[self.selected].id, int(parameter)
+            self._show_block()
+
+    def _show_switch_box(self, block):
+        s = self._shown_switch(block)
+        param = next((p for p in block.effect.params if s and p.index == s.parameter), None)
+        if param is None:
+            return
+        moved = [p for p in block.effect.params if block.switch_of(p.index)]
+        self.switch_row.text.setText(tr("Footswitch {sign} moves<br>{knob}", sign="−" if s.footswitch == model.FS_MINUS else "+",
+                                        knob=f"<b style='color:{C['text']}'>{param.name}</b>"))
+        self.switch_row.set_links([(p.index, p.name, tr("Second value of {knob}", knob=p.name)) for p in moved], s.parameter)
+        self.switch_row.setToolTip(tr("In STOMP mode a press brings this value, the next press goes back. In MOMENTARY it stays while your "
+                                      "foot is down. The footswitches can move up to four knobs of a preset."))
+        self.switch_knob = make_control(self._capture_view(block, block.view(param)), tr("Pressed"), block.value(param))
+        self.switch_knob.accent = family_color(block.family)
+        self.switch_knob.set_value(block.second(param))
+        self.switch_knob.valueChanged.connect(lambda v, b=block, p=param: self._second_changed(b, p, v))
+        self.switch_row.knobs.addWidget(self.switch_knob)
+        self._show_switch_now(block)
+        self.switch_row.show()
+
+    def _show_switch_now(self, block):
+        """The badges on the knobs, and what is worth knowing under the title of the box."""
+        s = self._shown_switch(block)
+        for index, knob in self.knobs.items():
+            mine = block.switch_of(index)
+            if knob.switch_on != bool(mine and mine.active):
+                knob.switch_on = bool(mine and mine.active)
+                knob.update()
+        if s is None or self.switch_knob is None:
+            return
+        param = next(p for p in block.effect.params if p.index == s.parameter)
+        sign, text = "−" if s.footswitch == model.FS_MINUS else "+", ""
+        if block.footswitch in (s.footswitch, model.FS_BOTH):
+            text = (f"<span style='color:{C['warn']}'>{tr('{sign} also turns this effect on and off.', sign=sign)}</span><br>"
+                    f"<a href='knob' style='color:{C['accent']}'>{tr('Only move the knob')}</a>")
+        elif s.active:
+            text = tr("Pressed now. Without: {value}", value=self.switch_knob.text(s.other))
+        elif abs(block.second(param) - block.first(param)) < 0.004:
+            text = tr("Turn this to what a press shall bring.")
+        if self.switch_row.now.text() != text:
+            self.switch_row.now.setText(text)
+
+    def _only_the_knob(self):
+        block = self.patch.blocks[self.selected] if self.patch and self.patch.blocks else None
+        s = self._shown_switch(block) if block else None
+        if s:                                                # Both: the other footswitch goes on switching the effect
+            self._set_footswitch(block, block.footswitch & ~s.footswitch)
+
+    def _second_changed(self, block, param, value):
+        s = block.switch_of(param.index)
+        if s is None:
+            return
+        if s.active:                                         # it plays: the knob itself stands there too
+            block.values[param.slot] = value
+            self.knobs[param.index].set_value(value)
+        else:
+            s.other = value
+        self._show_switch_now(block)
+        if block.family == model.CABINET_FAMILY:
+            self.power.set_chain(self.patch.blocks, self.cat, self.patch.links)
+        self.pending_switch = block.id, param.index, s.footswitch, value
+        self.step_timer.start()
+        self.modified = True
+        self._update_state()
+        if not self.timer.isActive():
+            self.timer.start()
 
     @staticmethod
     def _midi_name(number) -> str:

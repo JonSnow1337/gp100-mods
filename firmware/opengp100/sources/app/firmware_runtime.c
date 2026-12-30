@@ -606,7 +606,9 @@ void gp100_firmware_runtime_mark_preset_saved(
     if (runtime != NULL && saved_preset != NULL &&
         gp100_preset_flash_address(runtime->ui.logical_preset, &active_address) &&
         active_address == flash_address) {
+        const unsigned switched = gp100_patch_knob_switch_state(&runtime->preset);
         runtime->preset = *saved_preset;
+        (void)gp100_patch_knob_switch_set_state(&runtime->preset, switched);      /* the sound stays as the foot left it */
         runtime->preset_modified = false;
         if (runtime->tempo_overlay) {              /* the saved record has the patch's own tempo: global BPM stays on top */
             runtime->patch_tempo = gp100_preset_tempo_bpm(saved_preset);

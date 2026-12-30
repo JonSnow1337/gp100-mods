@@ -373,6 +373,7 @@ static bool GP100_ApplicationSaveSysExPreset(uint16_t userIndex)
         return false;
     }
     record = s_runtime.preset;
+    (void)gp100_patch_knob_switch_set_state(&record, 0u);      /* a stored preset starts with the first values */
     gp100_firmware_runtime_restore_patch_tempo(&s_runtime, &record);
     if (s_sysexSaveCopy)
     {
@@ -2019,6 +2020,7 @@ static bool GP100_ApplicationSavePreset(
         return false;
     }
     gp100_preset_record_t record = result->live.save_record;
+    (void)gp100_patch_knob_switch_set_state(&record, 0u);      /* a stored preset starts with the first values */
     gp100_firmware_runtime_restore_patch_tempo(&s_runtime, &record);   /* never store the global BPM in a patch */
     if (!GP100_ApplicationWritePreset(result->live.save_flash_address, &record))
     {

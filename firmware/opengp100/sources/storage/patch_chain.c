@@ -41,6 +41,18 @@ enum {
      * here; in ours it was zero (= none) before 0.6.2. */
     MIDI_SWITCH_START = 0x260,
     COMMON_FIELDS_START = 0x272,
+    /* Knobs on the footswitches: flags | block id, knob, the other value. They are where Valeton keeps the targets of the expression
+     * pedal, which a native preset does not use; anything can be there, so they only count with the tag (in the range of its
+     * first target). */
+    KNOB_SWITCH_START = 0x286,
+    KNOB_SWITCH_BYTES = 6,
+    KNOB_SWITCH_END = 0x29e,
+    KNOB_SWITCH_TAG_AT = 0x2a6,
+    KNOB_SWITCH_TAG = 0x31534b46,      /* "FKS1" */
+    KNOB_SWITCH_LINKED = 0x80,
+    KNOB_SWITCH_ACTIVE = 0x40,
+    KNOB_SWITCH_PLUS = 0x20,
+    KNOB_SWITCH_ID = 0x1f,
     CHAIN_MAGIC = 0x308,
     /* Limits in the same units as the charges, measured with full chains, drums on and knobs moving on a real
      * pedal: no late block at these, the first ones at 80 and 76. USB audio takes cycles for its interrupts. */
@@ -58,6 +70,9 @@ _Static_assert(EXP_MORE_START + (GP100_PATCH_EXPRESSION_LINKS - 1u) * EXP_MORE_B
                "Chain and expression assignment must fit before common preset fields");
 _Static_assert(MIDI_SWITCH_START + GP100_PATCH_MAX_BLOCKS / 2u <= COMMON_FIELDS_START && GP100_PATCH_MIDI_SWITCHES <= 15u,
                "MIDI switches must fit before common preset fields");
+_Static_assert(KNOB_SWITCH_START + GP100_PATCH_KNOB_SWITCHES * KNOB_SWITCH_BYTES <= KNOB_SWITCH_END &&
+                   GP100_PATCH_MAX_BLOCKS <= KNOB_SWITCH_ID + 1u,
+               "The knobs on the footswitches must fit in the place of Valeton's targets");
 _Static_assert(sizeof(float) == 4u, "Patch parameters use IEEE binary32");
 
 static uint32_t read_word(const uint8_t *source)
@@ -237,6 +252,64 @@ static void write_midi_switch(gp100_preset_record_t *preset, unsigned id, unsign
     *byte = (uint8_t)((*byte & ~(15u << shift)) | midi_switch << shift);
 }
 
+static bool has_knob_switches(const gp100_preset_record_t *preset)
+{
+    return read_word(&preset->bytes[KNOB_SWITCH_TAG_AT]) == (uint32_t)KNOB_SWITCH_TAG;
+}
+
+/* A stored knob on a footswitch as it is, whether or not its block and knob exist. */
+static bool read_knob_switch(const gp100_preset_record_t *preset, size_t index, gp100_patch_knob_switch_t *knob_switch)
+{
+    if (index >= GP100_PATCH_KNOB_SWITCHES || !has_knob_switches(preset)) {
+        return false;
+    }
+    const uint8_t *data = &preset->bytes[KNOB_SWITCH_START + index * KNOB_SWITCH_BYTES];
+    if ((data[0] & KNOB_SWITCH_LINKED) == 0u) {
+        return false;
+    }
+    *knob_switch = (gp100_patch_knob_switch_t){
+        .block_id = data[0] & KNOB_SWITCH_ID, .parameter = data[1],
+        .footswitch = (data[0] & KNOB_SWITCH_PLUS) != 0u ? 1u : 0u,
+        .active = (data[0] & KNOB_SWITCH_ACTIVE) != 0u
+    };
+    const uint32_t other = read_word(data + 2);
+    memcpy(&knob_switch->other, &other, sizeof(other));
+    return true;
+}
+
+/* NULL empties the place. */
+static void write_knob_switch(gp100_preset_record_t *preset, size_t index, const gp100_patch_knob_switch_t *knob_switch)
+{
+    uint8_t *data = &preset->bytes[KNOB_SWITCH_START + index * KNOB_SWITCH_BYTES];
+    if (!has_knob_switches(preset)) {
+        if (knob_switch == NULL) {
+            return;
+        }
+        memset(&preset->bytes[KNOB_SWITCH_START], 0, KNOB_SWITCH_END - KNOB_SWITCH_START);
+        write_word(&preset->bytes[KNOB_SWITCH_TAG_AT], (uint32_t)KNOB_SWITCH_TAG);
+    }
+    memset(data, 0, KNOB_SWITCH_BYTES);
+    if (knob_switch != NULL) {
+        uint32_t other;
+        memcpy(&other, &knob_switch->other, sizeof(other));
+        data[0] = (uint8_t)(KNOB_SWITCH_LINKED | (knob_switch->active ? KNOB_SWITCH_ACTIVE : 0) |
+                            (knob_switch->footswitch != 0u ? KNOB_SWITCH_PLUS : 0) | knob_switch->block_id);
+        data[1] = knob_switch->parameter;
+        write_word(data + 2, other);
+    }
+}
+
+/* The effect goes, or becomes another one: its knobs leave the footswitches. */
+static void drop_knob_switches(gp100_preset_record_t *preset, uint8_t id)
+{
+    gp100_patch_knob_switch_t knob_switch;
+    for (size_t i = 0u; i < GP100_PATCH_KNOB_SWITCHES; ++i) {
+        if (read_knob_switch(preset, i, &knob_switch) && knob_switch.block_id == id) {
+            write_knob_switch(preset, i, NULL);
+        }
+    }
+}
+
 /* The byte with the enabled and footswitch bits (in both layouts bits 0-2), NULL if there is no such block. */
 static uint8_t *flags_byte(gp100_preset_record_t *preset, uint8_t id)
 {
@@ -256,6 +329,10 @@ bool gp100_patch_is_native(const gp100_preset_record_t *preset)
 void gp100_patch_init(gp100_preset_record_t *preset)
 {
     memset(&preset->bytes[CHAIN_HEADER], 0, COMMON_FIELDS_START - CHAIN_HEADER);
+    if (has_knob_switches(preset)) {
+        memset(&preset->bytes[KNOB_SWITCH_START], 0, KNOB_SWITCH_END - KNOB_SWITCH_START);
+        write_word(&preset->bytes[KNOB_SWITCH_TAG_AT], 0u);
+    }
     preset->bytes[CHAIN_HEADER] = CHAIN_VERSION;
     preset->bytes[CHAIN_MAGIC] = 'O';
     preset->bytes[CHAIN_MAGIC + 1] = 'G';
@@ -578,6 +655,7 @@ bool gp100_patch_expression_set_at(gp100_preset_record_t *preset, size_t index,
         if (index >= GP100_PATCH_EXPRESSION_LINKS) {
             return false;
         }
+        (void)gp100_patch_knob_switch_remove(preset, assignment->block_id, assignment->parameter);   /* the pedal or a footswitch */
         links[index] = *assignment;
         write_links(preset, links, index == count ? count + 1u : count);
         /* A cabinet's knob that the pedal can move is charged also while it is at 0. */
@@ -802,6 +880,13 @@ static bool unpack_chain(gp100_preset_record_t *preset)
                 } else {
                     preset->bytes[EXP_MORE_START + (k - 1u) * EXP_MORE_BYTES] = (uint8_t)(i | EXP_MORE_LINKED);
                 }
+            }
+        }
+        for (size_t k = 0u; k < GP100_PATCH_KNOB_SWITCHES; ++k) {
+            gp100_patch_knob_switch_t knob_switch;
+            if (read_knob_switch(&source, k, &knob_switch) && knob_switch.block_id == data[1] >> 3) {
+                knob_switch.block_id = (uint8_t)i;
+                write_knob_switch(preset, k, &knob_switch);
             }
         }
         offset += length;
@@ -1051,6 +1136,13 @@ unsigned gp100_patch_chain_cpu(const gp100_preset_record_t *preset)
             for (size_t k = 0u; block.family == GP100_EFFECT_CABINET && k < GP100_PATCH_EXPRESSION_LINKS; ++k) {
                 if (gp100_patch_expression_at(preset, k, &link, NULL) && link.block_id == block.id) {
                     block.parameters[link.parameter + 1u] = 1.0f;       /* the pedal turns it up at any time */
+                }
+            }
+            for (size_t k = 0u; block.family == GP100_EFFECT_CABINET && k < GP100_PATCH_KNOB_SWITCHES; ++k) {
+                gp100_patch_knob_switch_t knob_switch;
+                if (gp100_patch_knob_switch_at(preset, k, &knob_switch, NULL) && knob_switch.block_id == block.id &&
+                    knob_switch.other != 0.0f) {
+                    block.parameters[knob_switch.parameter + 1u] = 1.0f;       /* and a footswitch */
                 }
             }
 #if defined(GP100_NAM_UNLIMITED)
@@ -1375,6 +1467,7 @@ gp100_patch_result_t gp100_patch_replace(gp100_preset_record_t *preset,
     }
     gp100_preset_record_t candidate = *preset;
     (void)gp100_patch_expression_clear_block(&candidate, block.id);
+    drop_knob_switches(&candidate, block.id);
     if (!write_block(&candidate, &block, algorithm_id)) {
         return GP100_PATCH_FULL;
     }
@@ -1396,6 +1489,7 @@ bool gp100_patch_remove(gp100_preset_record_t *preset, size_t position)
         (void)gp100_patch_expression_clear_block(preset, block.id);
         memset(&preset->bytes[block_offset(block.id)], 0, BLOCK_SIZE);
         write_midi_switch(preset, block.id, 0u);
+        drop_knob_switches(preset, block.id);
         gp100_preset_update_crc(preset);
         return true;
     }
@@ -1408,6 +1502,7 @@ bool gp100_patch_remove(gp100_preset_record_t *preset, size_t position)
     }
     --candidate.bytes[CHAIN_COUNT];
     write_midi_switch(&candidate, block.id, 0u);
+    drop_knob_switches(&candidate, block.id);
     if (gp100_patch_count(&candidate) <= GP100_PATCH_V1_BLOCKS && !unpack_chain(&candidate)) {
         return false;
     }
@@ -1518,6 +1613,176 @@ gp100_patch_result_t gp100_patch_turn(gp100_preset_record_t *preset, const gp100
     return commit_candidate(preset, &candidate);
 }
 
+bool gp100_patch_knob_switch_at(const gp100_preset_record_t *preset, size_t index,
+                                gp100_patch_knob_switch_t *knob_switch, gp100_patch_block_t *block)
+{
+    gp100_patch_knob_switch_t value;
+    gp100_patch_block_t target;
+    if (!gp100_patch_is_native(preset) || !read_knob_switch(preset, index, &value) || !isfinite(value.other) ||
+        !read_block(preset, value.block_id, &target)) {
+        return false;
+    }
+    if (value.parameter >= (target.algorithm == GP100_PATCH_UNKNOWN_ALGORITHM
+            ? GP100_PARAMETERS_PER_FAMILY : gp100_effect_parameter_count(target.family, target.algorithm))) {
+        return false;
+    }
+    if (knob_switch != NULL) {
+        *knob_switch = value;
+    }
+    if (block != NULL) {
+        *block = target;
+    }
+    return true;
+}
+
+size_t gp100_patch_knob_switch_find(const gp100_preset_record_t *preset, uint8_t block_id, uint8_t parameter)
+{
+    gp100_patch_knob_switch_t knob_switch;
+    size_t i = 0u;
+    for (; i < GP100_PATCH_KNOB_SWITCHES; ++i) {
+        if (gp100_patch_knob_switch_at(preset, i, &knob_switch, NULL) && knob_switch.block_id == block_id &&
+            (knob_switch.parameter == parameter || parameter == GP100_PATCH_ANY_KNOB)) {
+            break;
+        }
+    }
+    return i;
+}
+
+bool gp100_patch_knob_switch_allowed(const gp100_patch_block_t *block, uint8_t parameter)
+{
+    gp100_parameter_rule_t rule;
+    return block->algorithm != GP100_PATCH_UNKNOWN_ALGORITHM &&
+           gp100_effect_parameter_rule(block->family, block->algorithm, parameter, block->parameters, &rule) &&
+           (gp100_effect_tempo_sync_selector_slots(block->family, block->algorithm) >> rule.storage_slot & 1u) == 0u &&
+           !(block->family == GP100_EFFECT_CABINET && parameter == GP100_CABINET_SECOND);
+}
+
+/* The knob goes to its other value. False = it stays (no room for the value in a packed preset, or an effect from newer firmware). */
+static bool swap_knob(gp100_preset_record_t *preset, size_t index)
+{
+    gp100_patch_knob_switch_t knob_switch;
+    gp100_patch_block_t block;
+    gp100_parameter_rule_t rule;
+    if (!gp100_patch_knob_switch_at(preset, index, &knob_switch, &block) ||
+        block.algorithm == GP100_PATCH_UNKNOWN_ALGORITHM ||
+        !gp100_effect_parameter_rule(block.family, block.algorithm, knob_switch.parameter, block.parameters, &rule)) {
+        return false;
+    }
+    float *knob = &block.parameters[rule.storage_slot];
+    const float now = *knob;
+    *knob = fminf(fmaxf(knob_switch.other, rule.minimum), rule.maximum);     /* Sync may have been turned since */
+    if (!gp100_patch_update(preset, &block)) {
+        return false;
+    }
+    knob_switch.other = now;
+    knob_switch.active = !knob_switch.active;
+    write_knob_switch(preset, index, &knob_switch);
+    return true;
+}
+
+bool gp100_patch_knob_switch_set(gp100_preset_record_t *preset, uint8_t block_id, uint8_t parameter,
+                                 uint8_t footswitch, float second)
+{
+    gp100_patch_block_t block;
+    gp100_parameter_rule_t rule;
+    if (!gp100_patch_is_native(preset) || block_id >= GP100_PATCH_MAX_BLOCKS || footswitch >= GP100_STOMP_FOOTSWITCH_COUNT ||
+        !read_block(preset, block_id, &block) || !gp100_patch_knob_switch_allowed(&block, parameter) ||
+        !gp100_effect_parameter_rule(block.family, block.algorithm, parameter, block.parameters, &rule) ||
+        !(second >= rule.minimum && second <= rule.maximum)) {
+        return false;
+    }
+    gp100_preset_record_t candidate = *preset;
+    gp100_patch_knob_switch_t knob_switch;
+    size_t index = gp100_patch_knob_switch_find(&candidate, block_id, parameter);
+    if (gp100_patch_knob_switch_at(&candidate, index, &knob_switch, NULL)) {
+        knob_switch.footswitch = footswitch;
+        if (knob_switch.active) {
+            block.parameters[rule.storage_slot] = second;
+            if (!gp100_patch_update(&candidate, &block)) {
+                return false;
+            }
+        } else {
+            knob_switch.other = second;
+        }
+    } else {
+        /* A place whose effect or knob is gone counts as free. */
+        for (index = 0u; index < GP100_PATCH_KNOB_SWITCHES && gp100_patch_knob_switch_at(&candidate, index, NULL, NULL);) {
+            ++index;
+        }
+        if (index == GP100_PATCH_KNOB_SWITCHES) {
+            return false;
+        }
+        knob_switch = (gp100_patch_knob_switch_t){
+            .block_id = block_id, .parameter = parameter, .footswitch = footswitch, .other = second
+        };
+        drop_links(&candidate, GP100_PATCH_EXPRESSION_LINKS, block_id, parameter);
+    }
+    write_knob_switch(&candidate, index, &knob_switch);
+    /* A cabinet's knob is charged for its second value too. */
+    const unsigned cpu = gp100_patch_chain_cpu(&candidate);
+    if (cpu > gp100_patch_cpu_budget() && cpu > gp100_patch_chain_cpu(preset)) {
+        return false;
+    }
+    gp100_preset_update_crc(&candidate);
+    *preset = candidate;
+    return true;
+}
+
+bool gp100_patch_knob_switch_remove(gp100_preset_record_t *preset, uint8_t block_id, uint8_t parameter)
+{
+    gp100_patch_knob_switch_t knob_switch;
+    const size_t index = gp100_patch_knob_switch_find(preset, block_id, parameter);
+    if (!gp100_patch_knob_switch_at(preset, index, &knob_switch, NULL)) {
+        return false;
+    }
+    if (knob_switch.active) {
+        (void)swap_knob(preset, index);
+    }
+    write_knob_switch(preset, index, NULL);
+    gp100_preset_update_crc(preset);
+    return true;
+}
+
+bool gp100_patch_switched_twice(const gp100_preset_record_t *preset, const gp100_patch_block_t *block)
+{
+    gp100_patch_knob_switch_t knob_switch;
+    for (size_t i = 0u; i < GP100_PATCH_KNOB_SWITCHES; ++i) {
+        if (gp100_patch_knob_switch_at(preset, i, &knob_switch, NULL) && knob_switch.block_id == block->id &&
+            (block->footswitches >> knob_switch.footswitch & 1u) != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+unsigned gp100_patch_knob_switch_state(const gp100_preset_record_t *preset)
+{
+    unsigned state = 0u;
+    gp100_patch_knob_switch_t knob_switch;
+    for (size_t i = 0u; i < GP100_PATCH_KNOB_SWITCHES; ++i) {
+        if (gp100_patch_knob_switch_at(preset, i, &knob_switch, NULL) && knob_switch.active) {
+            state |= 1u << knob_switch.footswitch;
+        }
+    }
+    return state;
+}
+
+bool gp100_patch_knob_switch_set_state(gp100_preset_record_t *preset, unsigned state)
+{
+    bool changed = false;
+    gp100_patch_knob_switch_t knob_switch;
+    for (size_t i = 0u; i < GP100_PATCH_KNOB_SWITCHES; ++i) {
+        if (gp100_patch_knob_switch_at(preset, i, &knob_switch, NULL) &&
+            knob_switch.active != ((state >> knob_switch.footswitch & 1u) != 0u)) {
+            changed |= swap_knob(preset, i);
+        }
+    }
+    if (changed) {
+        gp100_preset_update_crc(preset);
+    }
+    return changed;
+}
+
 bool gp100_patch_toggle_footswitch(gp100_preset_record_t *preset, size_t footswitch)
 {
     bool changed = false;
@@ -1535,6 +1800,7 @@ bool gp100_patch_toggle_footswitch(gp100_preset_record_t *preset, size_t footswi
             }
         }
     }
+    changed |= gp100_patch_knob_switch_set_state(preset, gp100_patch_knob_switch_state(preset) ^ 1u << footswitch);
     if (changed) {
         gp100_preset_update_crc(preset);
     }

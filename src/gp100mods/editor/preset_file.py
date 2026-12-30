@@ -45,10 +45,12 @@ def dump(patch: model.Patch, captures=None, cabs=None) -> str:
     effects = []
     for b in patch.blocks:
         e = {"effect": b.effect.name, "family": b.family, "id": b.algorithm_id, "on": b.enabled, "footswitch": b.footswitch,
-             "settings": [{"slot": p.slot, "name": p.name, "value": round(b.value(p), 4)} for p in b.effect.params]}
+             "settings": [{"slot": p.slot, "name": p.name, "value": round(b.first(p), 4)} for p in b.effect.params]}
         own = own_sound(b, captures, cabs)
         second = own_second(b, cabs)
-        effects.append({**e, **({"midi_switch": b.midi_switch} if b.midi_switch else {}), **({"uses": own} if own else {}), **({"uses_second": second} if second else {})})
+        moved = [{"parameter": p.index, "footswitch": s.footswitch, "value": round(b.second(p), 4)}
+                 for p in b.effect.params if (s := b.switch_of(p.index))]
+        effects.append({**e, **({"midi_switch": b.midi_switch} if b.midi_switch else {}), **({"knob_switches": moved} if moved else {}), **({"uses": own} if own else {}), **({"uses_second": second} if second else {})})
     out = {"format": FORMAT, "version": VERSION, "name": patch.name, "volume": patch.level, "tempo": patch.tempo, "effects": effects}
     at = {b.id: i for i, b in enumerate(patch.blocks)}
     links = [{"effect": at[x.block_id], "parameter": x.parameter, "heel": round(x.heel, 4), "toe": round(x.toe, 4)}
@@ -98,6 +100,12 @@ def load(text: str, cat: model.Catalog | None = None) -> tuple:
                 view = block.view(p)
                 values[p.slot] = max(float(view.min), min(float(view.max), values[p.slot]))
             patch.blocks.append(block)
+            for s in (e.get("knob_switches") or [])[:model.KNOB_SWITCHES - patch.knob_switches]:
+                param = next(p for p in effect.params if p.index == int(s["parameter"]))
+                view = block.view(param)
+                if effect.switchable(param) and block.switch_of(param.index) is None:
+                    block.knob_switches.append(model.KnobSwitch(param.index, int(_number(s["footswitch"], model.FS_MINUS, model.FS_PLUS)),
+                                                                float(_number(s["value"], view.min, view.max))))
             for own in (e.get("uses"), e.get("uses_second")):
                 if own and own["kind"] in ("capture", "cabinet") and own["name"]:
                     uses.append({"kind": own["kind"], "slot": int(own["slot"]), "name": str(own["name"])[:40]})

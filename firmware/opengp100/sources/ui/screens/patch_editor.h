@@ -10,6 +10,7 @@ typedef enum gp100_patch_picker {
     GP100_PATCH_PICK_EFFECT,      /* one list of all effects, group shown as a heading */
     GP100_PATCH_PICK_ACTION,
     GP100_PATCH_PICK_EXPRESSION,
+    GP100_PATCH_PICK_KNOB_SWITCH, /* a footswitch moves a knob to a second value and back */
     GP100_PATCH_PICK_CLEAR_CONFIRM  /* "Clear preset?" question after the chain menu entry */
 } gp100_patch_picker_t;
 
@@ -17,6 +18,7 @@ typedef enum gp100_patch_action {
     GP100_PATCH_ACTION_INSERT,
     GP100_PATCH_ACTION_REMOVE,
     GP100_PATCH_ACTION_ASSIGN_EXPRESSION,
+    GP100_PATCH_ACTION_KNOB_SWITCH,
     GP100_PATCH_ACTION_CLEAR,
     GP100_PATCH_ACTION_COUNT
 } gp100_patch_action_t;
@@ -35,6 +37,7 @@ typedef struct gp100_patch_editor {
     bool added;                   /* short confirmation until the next hint or action */
     gp100_patch_action_t action;
     gp100_patch_expression_t expression;
+    gp100_patch_knob_switch_t knob_switch;     /* being set up: `other` is the second value, `active` is not used */
 
     /* Live preview. The picker works on the real preset (so the effect is audible) and keeps the
      * preset from before it opened in `backup`; EXIT puts it back, PARA keeps the chosen effect. */

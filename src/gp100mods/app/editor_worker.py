@@ -370,6 +370,21 @@ class EditorWorker(QObject):
     def set_midi_switch(self, preset, block, value):
         self._edit(lambda: self.client.set_midi_switch(block, value), preset)
 
+    @Slot(int, object, bool)
+    def set_knob_switch(self, preset, what, reread):
+        """what: (block id, parameter index, footswitch, second value), or (block id, parameter index) to take the knob off its
+        footswitch. reread=False while a knob is being dragged."""
+        def change():
+            self.client.clear_knob_switch(*what) if len(what) == 2 else self.client.set_knob_switch(*what)
+        if reread:
+            self._edit(change, preset)
+            return
+
+        def go():
+            if not self._change(preset, change, ("knob switch", what[:2])):
+                raise protocol.PedalError(protocol.SWITCHED)
+        self._run(go)
+
     @Slot(int, int, int, int)
     def replace_block(self, preset, block, family, algorithm):
         self._edit(lambda: self.client.replace_block(self._position_of(block), family, algorithm), preset)
@@ -1126,6 +1141,8 @@ class EditorWorker(QObject):
                 self.client.set_footswitch(new, block.footswitch)
             if block.midi_switch and self.client.midi_switches:
                 self.client.set_midi_switch(new, block.midi_switch)
+            for s in block.knob_switches if self.client.knob_switches else ():
+                self.client.set_knob_switch(new, s.parameter, s.footswitch, s.other)
             if not block.enabled:
                 self.client.set_enabled(new, False)
         except protocol.PedalError:
@@ -1205,7 +1222,18 @@ class EditorWorker(QObject):
 
     def _become(self, patch, now=None):
         """`now`: what the pedal has, if it was read a moment ago."""
-        now = copy(now) if now else model.parse_record(self.client.read_patch())          # a copy: its ids are changed below
+        now = now or model.parse_record(self.client.read_patch())
+        pressed = [(b.id, s.parameter) for b in now.blocks for s in b.knob_switches if s.active]
+        now = copy(now)                                      # a copy: its ids are changed below, and its knobs are at their first values
+
+        def switched(p):
+            return [(b.id, b.algorithm_id, s.parameter, s.footswitch, b.first(q), b.second(q)) for b in p.blocks if b.effect
+                    for s in b.knob_switches for q in b.effect.params if q.index == s.parameter]
+        if pressed and switched(now) != switched(patch):     # the knobs that change must be at their first values on the pedal too
+            for block, parameter in pressed:
+                self.client.clear_knob_switch(block, parameter)
+            for b in now.blocks:
+                b.knob_switches = [s for s in b.knob_switches if (b.id, s.parameter) not in pressed]
         left, same = list(now.blocks), {}                    # position in `patch` -> the block that is there already
         for alike in (lambda a, b: (a.id, a.algorithm_id) == (b.id, b.algorithm_id), lambda a, b: a.algorithm_id == b.algorithm_id):
             for i, want in enumerate(patch.blocks):
@@ -1260,6 +1288,17 @@ class EditorWorker(QObject):
                 if wanted[knob] != have.get(knob):
                     self.client.set_expression(*knob, *wanted[knob], numbers.index(knob))
             now = model.parse_record(self.client.read_patch())
+        if self.client.knob_switches:
+            def on_foot(b):
+                return {p.index: (s.footswitch, b.second(p)) for p in b.effect.params if (s := b.switch_of(p.index))} if b.effect else {}
+            pairs = [(on_foot(want), on_foot(block), block.id) for want, block in zip(patch.blocks, now.blocks)]
+            for want, have, block_id in pairs:               # first: it makes room
+                for index in have.keys() - want.keys():
+                    self.client.clear_knob_switch(block_id, index)
+            for want, have, block_id in pairs:
+                for index, (footswitch, second) in want.items():
+                    if index not in have or have[index][0] != footswitch or abs(have[index][1] - second) > 0.004:
+                        self.client.set_knob_switch(block_id, index, footswitch, second)
         for want, block in zip(patch.blocks, now.blocks):
             if want.footswitch != block.footswitch:
                 self.client.set_footswitch(block.id, want.footswitch)

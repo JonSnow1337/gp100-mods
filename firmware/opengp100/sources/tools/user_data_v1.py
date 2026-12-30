@@ -247,6 +247,18 @@ def unpack_fork_blocks(record):
 
 EXPRESSION_MORE = (0x24c, 0x256)
 MIDI_SWITCHES = 0x260                                       # 4 bits for each block id: which MIDI switch it is on, 0 = none
+KNOB_SWITCHES, KNOB_SWITCH_TAG = tuple(range(0x286, 0x29e, 6)), (0x2a6, b"FKS1")      # knobs on the footswitches: flags | block id, knob, value
+
+
+def read_knob_switches(record):
+    """{block id: [the knobs of that effect on the footswitches]}"""
+    found = {}
+    at, tag = KNOB_SWITCH_TAG
+    for offset in KNOB_SWITCHES if record[at:at + 4] == tag else ():
+        flags, parameter = record[offset:offset + 2]
+        if flags & 0x80 and parameter < 15:
+            found.setdefault(flags & 31, []).append({"parameter_id": parameter, "footswitch": flags >> 5 & 1, "value": float_value(record, offset + 2)})
+    return found
 
 
 def decode_preset(record, slot):
@@ -273,12 +285,18 @@ def decode_preset(record, slot):
         order = [block[0] for block in blocks]
         require(len(set(order)) == len(order), "Invalid preset chain order")
     chain = []
+    knob_switches = read_knob_switches(record)
+    if knob_switches or record[KNOB_SWITCH_TAG[0]:KNOB_SWITCH_TAG[0] + 4] == KNOB_SWITCH_TAG[1]:      # they are told with their effects
+        record = bytearray(record)
+        record[KNOB_SWITCHES[0]:0x29e] = b"\xff" * 6 + bytes(18)
+        record[KNOB_SWITCH_TAG[0]:KNOB_SWITCH_TAG[0] + 4] = bytes(4)
     for block_id, family, flags, effect_id, knobs in blocks:
         midi_switch = record[MIDI_SWITCHES + block_id // 2] >> block_id % 2 * 4 & 15
         chain.append({
             "family_id": family, "effect_id": effect_id,
             "enabled": bool(flags & 1), "footswitch_mask": flags >> 1,
             **({"midi_switch": midi_switch} if midi_switch else {}),
+            **({"knob_switches": knob_switches[block_id]} if block_id in knob_switches else {}),
             # Each model's parameter IDs are its version 1 slots.
             "parameters": {str(i): float_value(struct.pack("<I", bits), 0) for i, bits in enumerate(knobs)},
         })
@@ -369,6 +387,14 @@ def encode_preset(preset):
     for (start, end), (minimum, maximum) in zip(CONTROL_RANGES, preset["control_ranges"]):
         struct.pack_into("<I", record, start, float_word(minimum))
         struct.pack_into("<I", record, end, float_word(maximum))
+    switched = [(index, switch) for index, effect in enumerate(chain) for switch in effect.get("knob_switches", ())]
+    require(len(switched) <= len(KNOB_SWITCHES), "Too many knobs on the footswitches")
+    if switched:
+        record[KNOB_SWITCHES[0]:0x29e] = bytes(0x29e - KNOB_SWITCHES[0])
+        record[KNOB_SWITCH_TAG[0]:KNOB_SWITCH_TAG[0] + 4] = KNOB_SWITCH_TAG[1]
+    for offset, (index, switch) in zip(KNOB_SWITCHES, switched):
+        require(switch["footswitch"] in (0, 1) and 0 <= switch["parameter_id"] < 15, "Invalid knob on a footswitch")
+        struct.pack_into("<2BI", record, offset, 0x80 | switch["footswitch"] << 5 | index, switch["parameter_id"], float_word(switch["value"]))
     struct.pack_into("<2H", record, 0x2be, preset["cabinet_reference"], preset["genre"])
     record[0x2c2:0x2d6] = fixed_text(preset["author"], 20)
     record[0x2d6:0x308] = fixed_text(preset["notes"], 50)

@@ -497,9 +497,11 @@ class FakeOg:
                 return bytes([8])
             blocks[position].effect, blocks[position].family, blocks[position].algorithm_id = effect, family, effect.id
             blocks[position].values = self._defaults(effect)
+            blocks[position].knob_switches = []
             return self._store(blocks)
         if address == P.NEW_PATCH:
             self.record[14:0x272] = bytes(0x272 - 14)
+            self.record[model.KNOB_SWITCH_TAG_AT:model.KNOB_SWITCH_TAG_AT + 4] = bytes(4)
             self.record[14] = 1
             self.record[0x308:0x30A] = b"OG"
             self.modified = True
@@ -530,6 +532,38 @@ class FakeOg:
             if block is None:
                 return bytes([3])
             block.midi_switch = raw[1]
+            return self._store(blocks)
+        if address == P.SET_KNOB_SWITCH:
+            if self.protocol < P.KNOB_SWITCH_PROTOCOL or len(raw) not in (2, 7) or len(raw) == 7 and raw[2] > 1:
+                return bytes([1])
+            blocks = self._chain()
+            block = next((b for b in blocks if b.id == raw[0]), None)
+            if block is None:
+                return bytes([3])
+            param = next((p for p in block.effect.params if p.index == raw[1]), None)
+            s = block.switch_of(raw[1])
+            if len(raw) == 2:
+                if s and s.active:
+                    block.values[param.slot] = s.other
+                block.knob_switches = [x for x in block.knob_switches if x is not s]
+                return self._store(blocks)
+            if param is None:
+                return bytes([4])
+            rule = block.view(param)
+            second = max(rule.min, min(rule.max, struct.unpack("<f", raw[3:])[0]))
+            if not block.effect.switchable(param) or s is None and sum(len(b.knob_switches) for b in blocks) >= model.KNOB_SWITCHES:
+                return bytes([5])
+            footswitch = model.FS_PLUS if raw[2] else model.FS_MINUS
+            if s is None:
+                block.knob_switches.append(model.KnobSwitch(raw[1], footswitch, second))
+                links = [x for x in model.read_links(self.record) if (x.block_id, x.parameter) != (raw[0], raw[1])]
+                model.write_links(self.record, links, self._toe_block())
+            else:
+                s.footswitch = footswitch
+                if s.active:
+                    block.values[param.slot] = second
+                else:
+                    s.other = second
             return self._store(blocks)
         if address == P.INSERT_BLOCK:
             position, family, algorithm = raw[0], raw[1], struct.unpack("<H", raw[2:])[0]
@@ -589,6 +623,14 @@ class FakeOg:
                 links = [x for x in links if x is new or (x.block_id, x.parameter) != (raw[0], raw[1])]
                 if len(links) > most:
                     return bytes([4])
+            if len(raw) > 2:                                      # the pedal or a footswitch: the newer one wins
+                blocks = self._chain()
+                for b in blocks:
+                    if (b.id == raw[0]) and (s := b.switch_of(raw[1])):
+                        if s.active:
+                            b.values[param.slot] = s.other
+                        b.knob_switches.remove(s)
+                        self._store(blocks)
             model.write_links(self.record, links, toe_block)      # an effect keeps its toe switch, a new one has none
             self.modified = True
             return bytes([0])

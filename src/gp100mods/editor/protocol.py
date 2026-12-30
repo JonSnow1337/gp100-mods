@@ -24,7 +24,7 @@ DIAGNOSTICS = BASE + 0x02
 READ_EFFECTS = BASE + 0x03
 WATCH, CHANGED = BASE + 0x04, BASE + 0x05    # NOTICE_PROTOCOL: CHANGED comes by itself for 5 s after each WATCH
 SET_PARAM, SET_ENABLED, REPLACE_BLOCK = BASE + 0x20, BASE + 0x21, BASE + 0x30
-SET_FOOTSWITCH, SET_MIDI_SWITCH = BASE + 0x22, BASE + 0x23
+SET_FOOTSWITCH, SET_MIDI_SWITCH, SET_KNOB_SWITCH = BASE + 0x22, BASE + 0x23, BASE + 0x24
 INSERT_BLOCK, REMOVE_BLOCK, MOVE_BLOCK, NEW_PATCH = BASE + 0x31, BASE + 0x32, BASE + 0x33, BASE + 0x34
 SET_EXPRESSION, SET_FIELDS, SET_PEDAL_VOLUME = BASE + 0x40, BASE + 0x41, BASE + 0x42
 SET_USB_AUDIO, SET_DSP_LIMIT = BASE + 0x50, BASE + 0x51
@@ -66,6 +66,7 @@ TUNER_STRUM_PROTOCOL = V16_PROTOCOL        # ... hears every string of a strum a
 NOTICE_PROTOCOL = V16_PROTOCOL             # ... says by itself that something was changed on it
 MOMENTARY_PROTOCOL = V16_PROTOCOL          # ... has momentary footswitches
 MIDI_SWITCH_PROTOCOL = V16_PROTOCOL        # ... switches effects by the preset's MIDI switches
+KNOB_SWITCH_PROTOCOL = V16_PROTOCOL        # ... moves knobs to a second value with the footswitches
 INPUT_S = 10                               # after so many seconds the guitar is back, unless it is asked for again
 READ, WRITE = 0x11, 0x12
 CABINET_DELETE = BASE + 0x75
@@ -77,7 +78,7 @@ PROTOCOL_VERSION = 16         # the newest this app speaks; the pedal may answer
                               # which effects the firmware has, the cabinets' new knobs, three expression links, emptying a cab slot,
                               # the firmware's version, the tuner's capo, strobe and own tunings, calibrating the expression pedal,
                               # the Looper and its settings, moving a preset) or 16 (+ momentary footswitches, notices, every string
-                              # of a strum in the tuner, undo in the Looper, MIDI switches)
+                              # of a strum in the tuner, undo in the Looper, MIDI switches, knobs on the footswitches)
 NAME_BYTES, NAMES_MAX = 12, 8
 SWITCHED, NOT_STORED, SLOT_CHANGED = 100, 101, 102      # this app's own reasons for a PedalError; the pedal's are below 100
 # The two sets of output settings, and the numbers of the values in a set (settings_record.h: gp100_settings_get_output_values)
@@ -536,6 +537,18 @@ class Client:
         """1 to model.MIDI_SWITCHES, 0 = none."""
         self._call(SET_MIDI_SWITCH, WRITE, [block_id, value])
 
+    @property
+    def knob_switches(self) -> bool:
+        return self.hello(cached=True)["protocol"] >= KNOB_SWITCH_PROTOCOL
+
+    def set_knob_switch(self, block_id: int, index: int, footswitch: int, second: float):
+        """Footswitch model.FS_MINUS or FS_PLUS moves this knob to `second` and back; also changes that. The expression pedal lets go of it."""
+        self._call(SET_KNOB_SWITCH, WRITE, bytes([block_id, index, int(footswitch == model.FS_PLUS)]) + struct.pack("<f", second))
+
+    def clear_knob_switch(self, block_id: int, index: int):
+        """The knob goes back to its first value and stays there."""
+        self._call(SET_KNOB_SWITCH, WRITE, [block_id, index])
+
     def replace_block(self, position: int, family: int, algorithm: int):
         self._call(REPLACE_BLOCK, WRITE, bytes([position, family]) + struct.pack("<H", algorithm))
 
@@ -776,11 +789,16 @@ class Client:
 
     def _move_knobs(self, came_from, blocks, links, on_knobs, toe):
         """In the loaded preset: what `blocks` and `links` (read before) held goes to the knobs' new places."""
+        places = {old: new for new, (old, _) in enumerate(came_from) if old is not None}
         for b in blocks:
+            for s in b.knob_switches:                            # all of them first: one could push another out
+                self.clear_knob_switch(b.id, s.parameter)
             for new, (old, default) in enumerate(came_from):
                 self.set_param(b.id, new, default if old is None else b.values[old])
+            for s in b.knob_switches:
+                if s.parameter in places:
+                    self.set_knob_switch(b.id, places[s.parameter], s.footswitch, s.other)
         ids = {b.id for b in blocks}
-        places = {old: new for new, (old, _) in enumerate(came_from) if old is not None}
         moved = [replace(x, parameter=places.get(x.parameter)) if x.block_id in ids else x for x in links]
         if moved == links:
             return

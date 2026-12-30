@@ -37,6 +37,11 @@ FS_NONE, FS_MINUS, FS_PLUS, FS_BOTH, FS_TOE = 0, 1, 2, 3, 4
 # The MIDI switches: an effect can be on one of them, 0 = none. Stored as 4 bits by block id, the even ids in the lower half.
 MIDI_SWITCHES, MIDI_SWITCH_CC = 15, 102          # switch 1 is CC 102
 FAMILY_CC = 48                                   # CC 48 to 56 switch all effects of one family (midi_cc.c)
+# Knobs on the footswitches: flags | block id, knob, the other value (patch_chain.c: KNOB_SWITCH_*). They count only with the tag.
+KNOB_SWITCHES = 4                                # in a preset, on both footswitches together
+KNOB_SWITCH_AT, KNOB_SWITCH_BYTES, KNOB_SWITCH_END = 0x286, 6, 0x29E
+KNOB_SWITCH_TAG_AT, KNOB_SWITCH_TAG = 0x2A6, b"FKS1"
+KNOB_LINKED, KNOB_ACTIVE, KNOB_PLUS = 0x80, 0x40, 0x20
 MIDI_SWITCH_AT, MIDI_SWITCH_BYTES = 0x260, MAX_BLOCKS // 2
 
 
@@ -122,6 +127,10 @@ class Effect:
     described: bool = False     # that device is not named in Valeton's manual, only described
     old_name: str = ""   # what it was called until 0.5.5: Valeton's name for Valeton's effects
     extra: bool = False  # one of our own effects that firmware older than protocol 15 does not have
+
+    def switchable(self, param) -> bool:
+        """A footswitch may move this knob: not one that restarts others (Sync) or loads a cabinet."""
+        return param.linkable and not any(p.sync_slot == param.slot for p in self.params)
 
 
 def knob_step(recipe: dict, index: int) -> float:
@@ -387,6 +396,7 @@ class Catalog:
     def cabinet_knobs_cost(self, block, links=()) -> int:
         """What a cabinet costs more with its other knobs in use. A knob on the expression pedal counts also while it is at 0."""
         moved = {p.slot for p in block.effect.params for link in links if (link.block_id, link.parameter) == (block.id, p.index)}
+        moved |= {p.slot for p in block.effect.params if (s := block.switch_of(p.index)) and s.other}      # or on a footswitch
         return sum(cost for slots, cost in self.cpu_cabinet_knobs if any(block.values[s] or s in moved for s in slots))
 
     def block_costs(self, chain, links=()) -> list:
@@ -422,6 +432,15 @@ def catalog() -> Catalog:
 
 
 @dataclass
+class KnobSwitch:
+    """A footswitch moves a knob to a second value and back."""
+    parameter: int        # parameter index (what SET_PARAM takes)
+    footswitch: int       # FS_MINUS or FS_PLUS
+    other: float          # what the next press brings: the second value, or the first one while `active`
+    active: bool = False  # the second value plays: it is the knob's value now
+
+
+@dataclass
 class Block:
     id: int
     family: int
@@ -431,6 +450,34 @@ class Block:
     effect: Effect | None = None       # None = an effect this app does not know
     footswitch: int = FS_NONE
     midi_switch: int = 0               # 1 to MIDI_SWITCHES, 0 = none
+    knob_switches: list = field(default_factory=list)       # KnobSwitch
+
+    def switch_of(self, parameter: int) -> KnobSwitch | None:
+        return next((s for s in self.knob_switches if s.parameter == parameter), None)
+
+    def first(self, param: Param) -> float:
+        """The knob's value without the footswitch: what is stored."""
+        s = self.switch_of(param.index)
+        return s.other if s and s.active else self.values[param.slot]
+
+    def second(self, param: Param) -> float | None:
+        """The value that the footswitch brings, None = the knob is on none."""
+        s = self.switch_of(param.index)
+        return None if s is None else self.values[param.slot] if s.active else s.other
+
+    def rested(self) -> Block:
+        """A copy with every knob at its first value, as a stored preset has it."""
+        b = replace(self, values=list(self.values), knob_switches=[replace(s) for s in self.knob_switches])
+        for p in self.effect.params if self.effect else ():
+            s = b.switch_of(p.index)
+            if s and s.active:
+                b.values[p.slot], s.other, s.active = s.other, b.values[p.slot], False
+        return b
+
+    @property
+    def switched_twice(self) -> bool:
+        """One footswitch turns this effect on and off and moves its knob."""
+        return any(self.footswitch in (s.footswitch, FS_BOTH) for s in self.knob_switches)
 
     def value(self, param: Param) -> float:
         return self.values[param.slot]
@@ -497,11 +544,23 @@ def _read_fork_chain(record, count) -> list | None:
     return blocks if not any(record[o:CHAIN_END]) and len({b.id for b in blocks}) == count else None
 
 
+def _read_knob_switches(record, block_id: int) -> list:
+    out = []
+    if bytes(record[KNOB_SWITCH_TAG_AT:KNOB_SWITCH_TAG_AT + 4]) != KNOB_SWITCH_TAG:
+        return out                                   # something of Valeton's is there
+    for o in range(KNOB_SWITCH_AT, KNOB_SWITCH_AT + KNOB_SWITCHES * KNOB_SWITCH_BYTES, KNOB_SWITCH_BYTES):
+        flags, parameter, other = struct.unpack_from("<2Bf", record, o)
+        if flags & KNOB_LINKED and flags & 31 == block_id and parameter < PARAMS_PER_BLOCK and math.isfinite(other):
+            out.append(KnobSwitch(parameter, FS_PLUS if flags & KNOB_PLUS else FS_MINUS, other, bool(flags & KNOB_ACTIVE)))
+    return out
+
+
 def read_chain(record) -> list:
     """The effects of a record in signal order, as Blocks without their Effect. ValueError = not a chain."""
     blocks = _stored_chain(record)
     for block in blocks:
         block.midi_switch = record[MIDI_SWITCH_AT + block.id // 2] >> block.id % 2 * 4 & 15
+        block.knob_switches = _read_knob_switches(record, block.id)
         if block.family == CABINET_FAMILY:
             drop_cabinet_leftovers(block.values)
     return blocks
@@ -587,6 +646,13 @@ def write_chain(record: bytearray, blocks) -> dict:
     record[MIDI_SWITCH_AT:MIDI_SWITCH_AT + MIDI_SWITCH_BYTES] = bytes(MIDI_SWITCH_BYTES)
     for b in blocks:
         record[MIDI_SWITCH_AT + ids[b.id] // 2] |= b.midi_switch << ids[b.id] % 2 * 4
+    switches = [(ids[b.id], s) for b in blocks for s in b.knob_switches][:KNOB_SWITCHES]
+    if switches or record[KNOB_SWITCH_TAG_AT:KNOB_SWITCH_TAG_AT + 4] == KNOB_SWITCH_TAG:
+        record[KNOB_SWITCH_AT:KNOB_SWITCH_END] = bytes(KNOB_SWITCH_END - KNOB_SWITCH_AT)
+        record[KNOB_SWITCH_TAG_AT:KNOB_SWITCH_TAG_AT + 4] = KNOB_SWITCH_TAG if switches else bytes(4)
+    for i, (block_id, s) in enumerate(switches):
+        struct.pack_into("<2Bf", record, KNOB_SWITCH_AT + i * KNOB_SWITCH_BYTES, KNOB_LINKED | KNOB_ACTIVE * s.active
+                         | KNOB_PLUS * (s.footswitch == FS_PLUS) | block_id, s.parameter, s.other)
     return ids
 
 
@@ -633,6 +699,11 @@ class Patch:
     def link_number(self, block_id: int, parameter: int) -> int | None:
         """Which link moves this knob, None = no one."""
         return next((i for i, x in enumerate(self.links) if (x.block_id, x.parameter) == (block_id, parameter)), None)
+
+    @property
+    def knob_switches(self) -> int:
+        """How many knobs are on the footswitches."""
+        return sum(len(b.knob_switches) for b in self.blocks)
 
     @property
     def pedal_moves_volume(self) -> bool:

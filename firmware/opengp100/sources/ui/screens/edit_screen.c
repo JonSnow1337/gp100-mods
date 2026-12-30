@@ -21,7 +21,7 @@ enum {
     kChainCardStride = 40,
     kPanelY = 86,
     kPanelHeight = 42,
-    kMaxActionMenuItems = 4,
+    kMaxActionMenuItems = 6,
     kBarY = 106,
     kBarWidth = 43,
     kBarHeight = 4
@@ -1136,16 +1136,18 @@ static bool render_parameter_panel(
             accent_color(snapshot, theme));
     }
     if (snapshot->menu_items != NULL) {
-        /* Four entries do not fit above the hint line as a list: two columns, read down then right. */
+        /* More than three entries do not fit above the hint line as a list: two columns, read down then right. */
         const bool columns = snapshot->menu_count > 3u;
+        const size_t rows = snapshot->menu_count > 4u ? 3u : 2u;
         for (size_t item = 0; item < snapshot->menu_count; ++item) {
-            const int32_t x = columns && item >= 2u ? 84 : columns ? 1 : 3;
-            const int32_t y = columns ? 92 + (int32_t)(item % 2u) * 13 : 89 + (int32_t)item * 10;
+            const int32_t x = columns && item >= rows ? 84 : columns ? 1 : 3;
+            const int32_t y = columns && rows == 2u ? 92 + (int32_t)(item % 2u) * 13
+                : columns ? 89 + (int32_t)(item % 3u) * 10 : 89 + (int32_t)item * 10;
             const bool selected = item == snapshot->menu_selected;
             const uint16_t color = selected ? theme->selected_rgb565
                                             : theme->foreground_rgb565;
             if (selected) {
-                (void)gp100_display_fill_rect(canvas, x, y - 1, columns ? (item >= 2u ? 75u : 81u) : 154u, 10u, theme->value_rgb565);
+                (void)gp100_display_fill_rect(canvas, x, y - 1, columns ? (item >= rows ? 75u : 81u) : 154u, 10u, theme->value_rgb565);
             }
             if (!draw_text(canvas, theme->small_font, x + (columns ? 2 : 15), y,
                            snapshot->menu_items[item], GP100_TEXT_ALIGN_LEFT,

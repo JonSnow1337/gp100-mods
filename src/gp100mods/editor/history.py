@@ -9,7 +9,8 @@ LONGEST = 200
 
 
 def copy(patch):
-    return replace(patch, blocks=[replace(b, values=list(b.values)) for b in patch.blocks],
+    """With every knob on a footswitch at its first value: where the foot left it is no part of a state."""
+    return replace(patch, blocks=[b.rested() for b in patch.blocks],
                    links=[replace(x) for x in patch.links])
 
 
@@ -24,9 +25,11 @@ def key(patch) -> tuple:
     links = {(at[x.block_id], x.parameter): (_number(x.heel), _number(x.toe)) for x in patch.links if x.block_id in at}
     blocks = []
     for i, b in enumerate(patch.blocks):
-        values = ([(p.slot, _number(b.value(p))) for p in b.effect.params if (i, p.index) not in links] if b.effect
+        values = ([(p.slot, _number(b.first(p))) for p in b.effect.params if (i, p.index) not in links] if b.effect
                   else [_number(v) for v in b.values])
-        blocks.append((b.family, b.algorithm_id, b.enabled, b.footswitch, b.midi_switch, tuple(values)))
+        seconds = ({p.index: b.second(p) for p in b.effect.params} if b.effect else {s.parameter: s.other for s in b.knob_switches})
+        switches = sorted((s.parameter, s.footswitch, _number(seconds.get(s.parameter) or 0)) for s in b.knob_switches)
+        blocks.append((b.family, b.algorithm_id, b.enabled, b.footswitch, b.midi_switch, tuple(values), tuple(switches)))
     return patch.name, patch.level, patch.tempo, tuple(patch.pedal_volume), patch.volume_before, tuple(blocks), tuple(sorted(links.items()))
 
 
@@ -54,6 +57,7 @@ class History:
         """Something was changed on the pedal itself, mostly an effect switched with the foot. That is no step, and going back later
         must not turn it back: so it goes into the other states too."""
         old, self.now = self.now, copy(patch)
+        patch = self.now
         if old is None or len(old.blocks) != len(patch.blocks):
             return
         states = self.undo + self.redo

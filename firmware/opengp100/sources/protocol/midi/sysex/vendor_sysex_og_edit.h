@@ -60,6 +60,10 @@ extern "C" {
 #define GP100_OG_EDIT_SET_FOOTSWITCH UINT32_C(0x4f470022)
 /* write, raw [block id, MIDI switch] (protocol 16): 0 none, 1 to 15 = CC 102 to 116 switches this effect on (0) and off (127) */
 #define GP100_OG_EDIT_SET_MIDI_SWITCH UINT32_C(0x4f470023)
+/* write (protocol 16), raw [block id, parameter, footswitch, f32 le]: footswitch 0 (-) or 1 (+) moves this knob to a second value and
+ * back; [block id, parameter]: no longer. At most GP100_PATCH_KNOB_SWITCHES knobs. A knob is on the expression pedal or on a
+ * footswitch: the newer one wins. REJECTED: no place left, or a knob that cannot be there (Sync, a cabinet's second one) */
+#define GP100_OG_EDIT_SET_KNOB_SWITCH UINT32_C(0x4f470024)
 #define GP100_OG_EDIT_REPLACE_BLOCK UINT32_C(0x4f470030) /* write, raw [position, family, algorithm u16 le] */
 #define GP100_OG_EDIT_INSERT_BLOCK UINT32_C(0x4f470031) /* write, raw [position, family, algorithm u16 le] */
 #define GP100_OG_EDIT_REMOVE_BLOCK UINT32_C(0x4f470032) /* write, raw [position] */

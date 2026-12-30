@@ -40,13 +40,26 @@ typedef struct gp100_patch_expression {
     float toe;
 } gp100_patch_expression_t;
 
+/* A footswitch moves a knob to a second value and back (issue #48), beside the effects it switches. */
+#define GP100_PATCH_KNOB_SWITCHES 4u        /* in a preset, on both footswitches together */
+typedef struct gp100_patch_knob_switch {
+    uint8_t block_id;
+    uint8_t parameter;
+    uint8_t footswitch;     /* 0 = -, 1 = + */
+    bool active;            /* the second value plays: it is the knob's value in the block now. Never stored in flash. */
+    float other;            /* what the next press brings: the second value, or the first one while `active` */
+} gp100_patch_knob_switch_t;
+
 typedef enum gp100_patch_result {
     GP100_PATCH_OK,
     GP100_PATCH_FULL,
     GP100_PATCH_CPU_LIMIT,
     GP100_PATCH_MEMORY_LIMIT,
     GP100_PATCH_INVALID,
-    GP100_PATCH_EXPRESSION_FULL     /* only from the editor on the pedal: all links are taken */
+    /* Only from the editor on the pedal: */
+    GP100_PATCH_EXPRESSION_FULL,    /* all links are taken */
+    GP100_PATCH_KNOB_SWITCH_FULL,   /* the same for the knobs on the footswitches */
+    GP100_PATCH_SWITCHED_TWICE      /* a warning: this footswitch switches the effect and moves its knob */
 } gp100_patch_result_t;
 
 /* Name, tempo and levels use the common record fields. The chain has its own
@@ -143,6 +156,25 @@ unsigned gp100_patch_midi_switch(const gp100_preset_record_t *preset, uint8_t bl
 bool gp100_patch_set_midi_switch(gp100_preset_record_t *preset, uint8_t block_id, unsigned midi_switch);
 /* Every effect on this MIDI switch on or off. True = something changed. */
 bool gp100_patch_apply_midi_switch(gp100_preset_record_t *preset, unsigned midi_switch, bool enabled);
+/* One of the GP100_PATCH_KNOB_SWITCHES places. False = nothing there, or its knob is gone. */
+bool gp100_patch_knob_switch_at(const gp100_preset_record_t *preset, size_t index,
+                                gp100_patch_knob_switch_t *knob_switch, gp100_patch_block_t *block);
+/* The place of this knob (GP100_PATCH_ANY_KNOB: the first one of this effect); GP100_PATCH_KNOB_SWITCHES = none. */
+size_t gp100_patch_knob_switch_find(const gp100_preset_record_t *preset, uint8_t block_id, uint8_t parameter);
+/* False for a knob that restarts others (Sync) or loads a cabinet. */
+bool gp100_patch_knob_switch_allowed(const gp100_patch_block_t *block, uint8_t parameter);
+/* Puts a knob on a footswitch, or changes that. `second`: the value a press brings. The expression pedal lets go of the knob.
+ * While the second value plays, it is heard at once. False = not possible: unchanged. */
+bool gp100_patch_knob_switch_set(gp100_preset_record_t *preset, uint8_t block_id, uint8_t parameter,
+                                 uint8_t footswitch, float second);
+/* Takes a knob off its footswitch; it goes back to its first value. False = it was on none. */
+bool gp100_patch_knob_switch_remove(gp100_preset_record_t *preset, uint8_t block_id, uint8_t parameter);
+/* This effect is switched on and off by a footswitch that also moves one of its knobs. */
+bool gp100_patch_switched_twice(const gp100_preset_record_t *preset, const gp100_patch_block_t *block);
+/* Which footswitches have their second values on (bit 0: -, bit 1: +), and setting that. A stored preset has 0. */
+unsigned gp100_patch_knob_switch_state(const gp100_preset_record_t *preset);
+bool gp100_patch_knob_switch_set_state(gp100_preset_record_t *preset, unsigned state);
+/* A press: every effect on this footswitch on or off, every knob on it to its other value. */
 bool gp100_patch_toggle_footswitch(gp100_preset_record_t *preset,
                                    size_t footswitch);
 

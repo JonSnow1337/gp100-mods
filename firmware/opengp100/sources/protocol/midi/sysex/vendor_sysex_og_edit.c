@@ -958,6 +958,33 @@ gp100_og_edit_result_t gp100_og_edit_handle(
         effect->preset_changed = status == GP100_OG_EDIT_OK;
         return done(address, status, response, capacity, length);
     }
+    if (address == GP100_OG_EDIT_SET_KNOB_SWITCH) {
+        gp100_patch_block_t block;
+        gp100_parameter_rule_t rule;
+        gp100_og_edit_status_t status = GP100_OG_EDIT_BAD_REQUEST;
+        if (raw_length == 2u || (raw_length == 7u && raw[2] < GP100_STOMP_FOOTSWITCH_COUNT)) {
+            if (!find_block(preset, raw[0], &block)) {
+                status = GP100_OG_EDIT_BAD_BLOCK;
+            } else if (raw_length == 2u) {
+                (void)gp100_patch_knob_switch_remove(preset, raw[0], raw[1]);
+                status = GP100_OG_EDIT_OK;
+            } else {
+                const uint32_t bits = (uint32_t)raw[3] | (uint32_t)raw[4] << 8 | (uint32_t)raw[5] << 16 | (uint32_t)raw[6] << 24;
+                float second;
+                memcpy(&second, &bits, sizeof(bits));
+                if (!isfinite(second) ||
+                    !gp100_effect_parameter_rule(block.family, block.algorithm, raw[1], block.parameters, &rule)) {
+                    status = GP100_OG_EDIT_BAD_PARAMETER;
+                } else {
+                    second = second < rule.minimum ? rule.minimum : second > rule.maximum ? rule.maximum : second;
+                    status = gp100_patch_knob_switch_set(preset, raw[0], raw[1], raw[2], second)
+                        ? GP100_OG_EDIT_OK : GP100_OG_EDIT_REJECTED;
+                }
+            }
+        }
+        effect->preset_changed = status == GP100_OG_EDIT_OK;
+        return done(address, status, response, capacity, length);
+    }
     if (address == GP100_OG_EDIT_REPLACE_BLOCK) {
         gp100_og_edit_status_t status = GP100_OG_EDIT_BAD_REQUEST;
         if (raw_length == 4u && raw[1] < GP100_EFFECT_FAMILY_COUNT) {

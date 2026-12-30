@@ -134,6 +134,7 @@ bool gp100_play_screen_snapshot_from_records(
     next.phones = gp100_settings_phones_active(settings);
     next.native = gp100_patch_is_native(preset);
     if (next.native) {
+        uint8_t shown_ids[GP100_PLAY_STOMP_SWITCH_COUNT][GP100_PATCH_MAX_BLOCKS];
         for (size_t i = 0u; i < gp100_patch_count(preset); ++i) {
             gp100_patch_block_t block;
             if (!gp100_patch_block_at(preset, i, &block)) {
@@ -144,12 +145,36 @@ bool gp100_play_screen_snapshot_from_records(
             for (size_t sw = 0; sw < GP100_PLAY_STOMP_SWITCH_COUNT; ++sw) {
                 if ((block.footswitches & (1u << sw)) != 0u) {
                     const uint8_t pos = next.stomp_count[sw]++;
+                    shown_ids[sw][pos] = block.id;
                     next.stomp_effects[sw][pos] = (gp100_play_effect_t){
                         .family = block.family, .algorithm = block.algorithm,
                         .enabled = available && block.enabled
                     };
                 }
             }
+        }
+        /* The knobs on the footswitches: on the picture of their effect, which is there once. */
+        for (size_t i = 0u; i < GP100_PATCH_KNOB_SWITCHES; ++i) {
+            gp100_patch_knob_switch_t knob_switch;
+            gp100_patch_block_t block;
+            if (!gp100_patch_knob_switch_at(preset, i, &knob_switch, &block)) {
+                continue;
+            }
+            const size_t sw = knob_switch.footswitch;
+            size_t pos = 0u;
+            while (pos < next.stomp_count[sw] && shown_ids[sw][pos] != block.id) {
+                ++pos;
+            }
+            if (pos == next.stomp_count[sw]) {      /* never more than the chain has effects */
+                next.stomp_effects[sw][pos] = (gp100_play_effect_t){
+                    .family = block.family, .algorithm = block.algorithm, .knob_only = true,
+                    .enabled = gp100_effect_available(block.family, block.algorithm) && block.enabled
+                };
+                shown_ids[sw][pos] = block.id;
+                ++next.stomp_count[sw];
+            }
+            next.stomp_effects[sw][pos].knob = true;
+            next.stomp_effects[sw][pos].knob_second |= knob_switch.active;
         }
     } else {
         for (index = 0u; index < GP100_EFFECT_FAMILY_COUNT; ++index) {
@@ -789,6 +814,27 @@ static void draw_stomp_frame(gp100_display_canvas_t *canvas, int32_t x,
     (void)gp100_display_fill_rect(canvas, right, y, thickness, height, color);
 }
 
+/* What the footswitch did last: the effect is on, or the knob is at its second value. */
+static bool stomp_lit(const gp100_play_effect_t *pedal)
+{
+    return pedal->knob_only ? pedal->knob_second : pedal->enabled;
+}
+
+/* A small knob in the corner of the picture: turned down, or up and lit at the second value. */
+static void draw_stomp_knob(gp100_display_canvas_t *canvas, int32_t x, int32_t y, bool second,
+                            const gp100_play_screen_theme_t *theme)
+{
+    const uint16_t color = second ? theme->accent_rgb565 : theme->foreground_rgb565;
+    (void)gp100_display_fill_rect(canvas, x, y, 9u, 9u, theme->middle_rgb565);
+    (void)gp100_display_fill_rect(canvas, x + 2, y + 1, 5u, 7u, color);
+    (void)gp100_display_fill_rect(canvas, x + 1, y + 2, 7u, 5u, color);
+    if (second) {
+        (void)gp100_display_draw_line(canvas, x + 4, y + 4, x + 6, y + 2, theme->middle_rgb565);
+    } else {
+        (void)gp100_display_draw_line(canvas, x + 4, y + 4, x + 2, y + 6, theme->middle_rgb565);
+    }
+}
+
 static bool draw_stomp_effects(
     gp100_display_canvas_t *canvas,
     const gp100_play_screen_snapshot_t *snapshot,
@@ -845,7 +891,10 @@ static bool draw_stomp_effects(
                                        available ? theme->effect_rgb565[pedal->family]
                                                  : theme->disabled_rgb565,
                                        theme->middle_rgb565, pedal->enabled);
-                if (pedal->enabled) {
+                if (pedal->knob) {
+                    draw_stomp_knob(canvas, pedal_x + width - 8, pedal_y - 1, pedal->knob_second, theme);
+                }
+                if (stomp_lit(pedal)) {
                     (void)gp100_display_fill_rect(
                         canvas, pedal_x + width - 2, pedal_y + height - 2,
                         2u, 2u, theme->accent_rgb565);
@@ -871,7 +920,7 @@ static bool draw_stomp_effects(
         }
         if (count != 0) {
             draw_stomp_frame(canvas, frame_x, kFrameWidth,
-                             first_available != NULL && first_available->enabled, theme);
+                             first_available != NULL && stomp_lit(first_available), theme);
         }
     }
     return true;

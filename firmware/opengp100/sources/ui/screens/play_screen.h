@@ -63,6 +63,9 @@ typedef struct gp100_play_effect {
     gp100_effect_family_t family;
     uint16_t algorithm;
     bool enabled;
+    bool knob;                 /* the footswitch moves a knob of this effect ... */
+    bool knob_second;          /* ... which is at its second value now */
+    bool knob_only;            /* ... and does not switch the effect on and off */
 } gp100_play_effect_t;
 
 typedef struct gp100_play_screen_snapshot {

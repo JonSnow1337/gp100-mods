@@ -35,14 +35,14 @@ def focus_ring(p: QPainter, rect: QRectF, radius: float):
     p.drawRoundedRect(rect, radius, radius)
 
 
-def _exp_badge(p: QPainter, rect: QRectF):
-    """The "EXP" tag on whatever the expression pedal moves."""
+def _exp_badge(p: QPainter, rect: QRectF, text="EXP"):
+    """The "EXP" tag on whatever the expression pedal moves, or the footswitch that does."""
     p.setPen(Qt.NoPen)
     p.setBrush(QColor(C["warn"]))
     p.drawRoundedRect(rect, 5, 5)
     f = QFont(p.font()); f.setPixelSize(10); f.setBold(True); p.setFont(f)
     p.setPen(QColor(C["on_accent"]))
-    p.drawText(rect, Qt.AlignCenter, "EXP")
+    p.drawText(rect, Qt.AlignCenter, text)
 
 
 class Control(QWidget):
@@ -50,6 +50,7 @@ class Control(QWidget):
     underneath and the EXP badge."""
     valueChanged = Signal(float)          # only for changes made by the user
     expressionToggled = Signal(bool)      # right-click menu: link / unlink the expression pedal
+    switchChosen = Signal(int)            # right-click menu: 1 the - footswitch moves the knob, 2 the + one, 0 none
 
     W, H = 112, 132
 
@@ -59,6 +60,8 @@ class Control(QWidget):
         self._value = minimum
         self.live = None                  # where the expression pedal holds it now; value() stays what the preset has
         self.exp_state = None             # None = menu entry hidden, False = not linked, True = linked
+        self.switch_state = None          # None = menu entries hidden, 0 = on no footswitch, 1 = -, 2 = +
+        self.switch_on = False            # the footswitch has brought the second value
         self._last_user = 0.0             # time of the last change made by the user
         self.setFixedSize(self.W, self.H)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -110,6 +113,13 @@ class Control(QWidget):
                 menu.addAction(tr("Remove expression pedal link"), lambda: self.expressionToggled.emit(False))
             else:
                 menu.addAction(tr("Control with expression pedal"), lambda: self.expressionToggled.emit(True))
+        if self.switch_state is not None:
+            menu.addSeparator()
+            for n, text in ((1, tr("Second value with footswitch −")), (2, tr("Second value with footswitch +"))):
+                act = menu.addAction(text)
+                act.setCheckable(True)
+                act.setChecked(self.switch_state == n)
+                act.triggered.connect(lambda on, n=n: self.switchChosen.emit(n if on else 0))
         menu.exec(e.globalPos())
 
     # -- drawing
@@ -119,6 +129,10 @@ class Control(QWidget):
         p.drawText(QRectF(0, 98, self.width(), 22), Qt.AlignCenter, self.name)
         if self.exp_state:
             _exp_badge(p, QRectF(self.width() - 34, 0, 34, 16))
+        elif self.switch_state:
+            p.setOpacity(1 if self.switch_on else .6)
+            _exp_badge(p, QRectF(self.width() - 22, 0, 22, 16), "−+"[self.switch_state - 1])
+            p.setOpacity(1)
 
 
 class Knob(Control):

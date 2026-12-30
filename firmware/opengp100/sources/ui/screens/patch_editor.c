@@ -14,6 +14,7 @@ static const char *const action_labels[GP100_PATCH_ACTION_COUNT] = {
     [GP100_PATCH_ACTION_INSERT] = "Insert before",
     [GP100_PATCH_ACTION_REMOVE] = "Remove",
     [GP100_PATCH_ACTION_ASSIGN_EXPRESSION] = "Assign EXP",
+    [GP100_PATCH_ACTION_KNOB_SWITCH] = "Knob on -/+",
     [GP100_PATCH_ACTION_CLEAR] = "Clear preset"
 };
 
@@ -298,10 +299,109 @@ static gp100_edit_event_result_t construct_adjust(
         if (!gp100_patch_update(preset, block)) {
             return GP100_EDIT_EVENT_INVALID;
         }
+        if (gp100_patch_switched_twice(preset, block)) {
+            editor->result = GP100_PATCH_SWITCHED_TWICE;
+        }
     } else {
         return GP100_EDIT_EVENT_UNHANDLED;
     }
     return GP100_EDIT_EVENT_PRESET_CHANGED;
+}
+
+/* The knob to set up, with what it has now. A new one starts on + with the value it has: turn it from there. */
+static bool draft_knob_switch(gp100_patch_editor_t *editor, const gp100_preset_record_t *preset,
+                              const gp100_patch_block_t *block, uint8_t parameter)
+{
+    gp100_patch_knob_switch_t *draft = &editor->knob_switch;
+    gp100_patch_knob_switch_t current;
+    gp100_parameter_rule_t rule;
+    const uint8_t footswitch = draft->footswitch;
+
+    if (!gp100_effect_parameter_rule(block->family, block->algorithm, parameter, block->parameters, &rule)) {
+        return false;
+    }
+    const float knob = block->parameters[rule.storage_slot];
+    *draft = (gp100_patch_knob_switch_t){
+        .block_id = block->id, .parameter = parameter, .footswitch = footswitch, .other = knob
+    };
+    if (gp100_patch_knob_switch_at(preset, gp100_patch_knob_switch_find(preset, block->id, parameter), &current, NULL)) {
+        draft->footswitch = current.footswitch;
+        draft->other = current.active ? knob : fminf(fmaxf(current.other, rule.minimum), rule.maximum);
+    }
+    return true;
+}
+
+static gp100_edit_event_result_t edit_knob_switch(
+    gp100_patch_editor_t *editor, gp100_preset_record_t *preset,
+    const gp100_patch_block_t *block, const gp100_ui_control_event_t *event)
+{
+    gp100_patch_knob_switch_t *draft = &editor->knob_switch;
+
+    if (event->kind == GP100_UI_CONTROL_BUTTON && event->action == GP100_BUTTON_RELEASE) {
+        if (event->control == GP100_BUTTON_EXIT) {
+            editor->picker = GP100_PATCH_PICK_NONE;
+            return GP100_EDIT_EVENT_NAVIGATED;
+        }
+        if (event->control == GP100_BUTTON_PARA) {
+            editor->picker = GP100_PATCH_PICK_NONE;
+            if (draft->parameter == EXPRESSION_NONE) {      /* None: all knobs of this effect leave the footswitches */
+                bool removed = false;
+                gp100_patch_knob_switch_t current;
+                size_t i;
+                while ((i = gp100_patch_knob_switch_find(preset, block->id, GP100_PATCH_ANY_KNOB)) < GP100_PATCH_KNOB_SWITCHES &&
+                       gp100_patch_knob_switch_at(preset, i, &current, NULL) &&
+                       gp100_patch_knob_switch_remove(preset, block->id, current.parameter)) {
+                    removed = true;
+                }
+                return removed ? GP100_EDIT_EVENT_PRESET_CHANGED : GP100_EDIT_EVENT_NAVIGATED;
+            }
+            size_t used = 0u;
+            for (size_t i = 0u; i < GP100_PATCH_KNOB_SWITCHES; ++i) {
+                used += gp100_patch_knob_switch_at(preset, i, NULL, NULL);
+            }
+            if (used == GP100_PATCH_KNOB_SWITCHES &&
+                gp100_patch_knob_switch_find(preset, block->id, draft->parameter) == GP100_PATCH_KNOB_SWITCHES) {
+                editor->result = GP100_PATCH_KNOB_SWITCH_FULL;
+                return GP100_EDIT_EVENT_NAVIGATED;
+            }
+            if (!gp100_patch_knob_switch_set(preset, block->id, draft->parameter, draft->footswitch, draft->other)) {
+                editor->result = GP100_PATCH_CPU_LIMIT;     /* a cabinet's knob that would cost too much */
+                return GP100_EDIT_EVENT_NAVIGATED;
+            }
+            if (gp100_patch_switched_twice(preset, block)) {
+                editor->result = GP100_PATCH_SWITCHED_TWICE;
+            }
+            return GP100_EDIT_EVENT_PRESET_CHANGED;
+        }
+    }
+    if (event->kind != GP100_UI_CONTROL_ENCODER || event->control >= GP100_ENCODER_PARA) {
+        return GP100_EDIT_EVENT_UNHANDLED;
+    }
+
+    const bool forward = event->action == GP100_BUTTON_PRESS;
+    if (event->control == GP100_ENCODER_QUICK_1) {
+        const size_t count = gp100_effect_parameter_count(block->family, block->algorithm);
+        size_t choice = draft->parameter == EXPRESSION_NONE ? 0u : draft->parameter + 1u;
+        do {
+            choice = step(choice, count + 1u, forward);
+        } while (choice != 0u && !gp100_patch_knob_switch_allowed(block, (uint8_t)(choice - 1u)));
+        if (choice == 0u) {
+            draft->parameter = EXPRESSION_NONE;
+        } else if (!draft_knob_switch(editor, preset, block, (uint8_t)(choice - 1u))) {
+            return GP100_EDIT_EVENT_INVALID;
+        }
+    } else if (draft->parameter != EXPRESSION_NONE) {
+        gp100_parameter_rule_t rule;
+        if (event->control == GP100_ENCODER_QUICK_2) {
+            draft->footswitch = forward ? 1u : 0u;
+        } else if (!gp100_effect_parameter_rule(block->family, block->algorithm,
+                       draft->parameter, block->parameters, &rule)) {
+            return GP100_EDIT_EVENT_INVALID;
+        } else {
+            draft->other = gp100_edit_turn_parameter(&rule, draft->other, forward);
+        }
+    }
+    return GP100_EDIT_EVENT_NAVIGATED;
 }
 
 static gp100_edit_event_result_t confirm_action(
@@ -329,6 +429,23 @@ static gp100_edit_event_result_t confirm_action(
             editor->expression = current;
         }
         editor->picker = GP100_PATCH_PICK_EXPRESSION;
+        return GP100_EDIT_EVENT_NAVIGATED;
+    }
+    if (editor->action == GP100_PATCH_ACTION_KNOB_SWITCH) {
+        if (block->algorithm == GP100_PATCH_UNKNOWN_ALGORITHM) {
+            editor->result = GP100_PATCH_INVALID;
+            return GP100_EDIT_EVENT_NAVIGATED;
+        }
+        gp100_patch_knob_switch_t current;
+        editor->knob_switch = (gp100_patch_knob_switch_t){
+            .block_id = block->id, .parameter = EXPRESSION_NONE, .footswitch = 1u
+        };
+        if (gp100_patch_knob_switch_at(preset, gp100_patch_knob_switch_find(preset, block->id, GP100_PATCH_ANY_KNOB),
+                                       &current, NULL) &&
+            !draft_knob_switch(editor, preset, block, current.parameter)) {
+            return GP100_EDIT_EVENT_INVALID;
+        }
+        editor->picker = GP100_PATCH_PICK_KNOB_SWITCH;
         return GP100_EDIT_EVENT_NAVIGATED;
     }
     if (editor->action == GP100_PATCH_ACTION_REMOVE) {
@@ -468,6 +585,10 @@ gp100_edit_event_result_t gp100_patch_editor_handle(
     const bool selected = gp100_patch_block_at(preset, editor->position, &block);
     if (editor->picker == GP100_PATCH_PICK_EXPRESSION) {
         return selected ? edit_expression(editor, preset, &block, &decoded)
+                        : GP100_EDIT_EVENT_INVALID;
+    }
+    if (editor->picker == GP100_PATCH_PICK_KNOB_SWITCH) {
+        return selected ? edit_knob_switch(editor, preset, &block, &decoded)
                         : GP100_EDIT_EVENT_INVALID;
     }
     if (decoded.kind == GP100_UI_CONTROL_ENCODER) {
@@ -664,6 +785,7 @@ const char *gp100_patch_editor_mode_label(const gp100_patch_editor_t *editor, gp
     case GP100_PATCH_PICK_ACTION: return "CHAIN MENU";
     case GP100_PATCH_PICK_CLEAR_CONFIRM: return "CLEAR PRESET";
     case GP100_PATCH_PICK_EXPRESSION: return "ASSIGN EXP";
+    case GP100_PATCH_PICK_KNOB_SWITCH: return "KNOB ON -/+";
     default: return mode == GP100_UI_MODE_CONSTRUCT ? "SIGNAL CHAIN" : "EDIT";
     }
 }
@@ -687,6 +809,8 @@ static const char *limit_message(gp100_patch_result_t result)
     case GP100_PATCH_MEMORY_LIMIT: return "Memory budget reached";
     case GP100_PATCH_INVALID: return "Effect unavailable";
     case GP100_PATCH_EXPRESSION_FULL: return "EXP moves 3 knobs";
+    case GP100_PATCH_KNOB_SWITCH_FULL: return "-/+ move 4 knobs already";
+    case GP100_PATCH_SWITCHED_TWICE: return "This switch also turns it off";
     default: return NULL;
     }
 }
@@ -844,6 +968,38 @@ bool gp100_patch_editor_render(
             }
         }
         screen.hint = "[PARA] apply  [EXIT] cancel";
+    } else if (picker == GP100_PATCH_PICK_KNOB_SWITCH &&
+               gp100_patch_block_at(preset, screen.selected_position, &selected)) {
+        const gp100_patch_knob_switch_t *draft = &editor->knob_switch;
+        const bool none = draft->parameter == EXPRESSION_NONE;
+        screen.selection_label = gp100_edit_screen_model_name(
+            selected.family, selected.algorithm, user_name);
+        const char *name = none ? "None" :
+            gp100_effect_parameter_name(selected.family, selected.algorithm, draft->parameter);
+        if (name == NULL) {
+            return false;
+        }
+        /* "On -/+": this knob is on a footswitch already; None takes all knobs of this effect off them. */
+        set_slot(&screen.slots[0], GP100_EDIT_SLOT_ALGORITHM, !none &&
+                     gp100_patch_knob_switch_find(preset, selected.id, draft->parameter) < GP100_PATCH_KNOB_SWITCHES
+                     ? "On -/+" : "Knob", name);
+        screen.hint = "[PARA] apply  [EXIT] cancel";
+        if (!none) {
+            set_slot(&screen.slots[1], GP100_EDIT_SLOT_ALGORITHM, "Footsw.", switch_labels[draft->footswitch + 1u]);
+            set_slot(&screen.slots[2], GP100_EDIT_SLOT_ALGORITHM, "Pressed", "");
+            if (gp100_effect_format_parameter_value(selected.family, selected.algorithm,
+                    draft->parameter, draft->other, selected.parameters,
+                    screen.slots[2].value, sizeof(screen.slots[2].value)) < 0) {
+                return false;
+            }
+            if ((selected.footswitches >> draft->footswitch & 1u) != 0u) {
+                screen.hint = draft->footswitch != 0u ? "+ also turns it on and off" : "- also turns it on and off";
+                screen.hint_is_warning = true;
+            } else if (gp100_patch_expression_find(preset, selected.id, draft->parameter) < GP100_PATCH_EXPRESSION_LINKS) {
+                screen.hint = "The EXP pedal lets go of it";
+                screen.hint_is_warning = true;
+            }
+        }
     } else if (picker != GP100_PATCH_PICK_NONE) {
         const char *group_name = gp100_effect_picker_group_name(editor->group);
         const size_t group_count = gp100_effect_picker_count(editor->group);
