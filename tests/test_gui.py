@@ -530,7 +530,8 @@ def test_the_left_bar_glides_and_can_be_turned_round(qapp):
             return w.side.width()
 
         def arrive():
-            run.resume()
+            if run.state() == run.State.Paused:
+                run.resume()
             until = time.monotonic() + 3
             while run.state() != run.State.Stopped and time.monotonic() < until:
                 qapp.processEvents()

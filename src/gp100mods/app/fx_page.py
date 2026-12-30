@@ -699,9 +699,6 @@ class FxPage(QWidget):
         for key in ("save", "undo", "redo", "guide", "more"):
             head.addWidget(self.btn[key])
         self.btn["guide"].setAccessibleName(tr("Guide"))
-        self.btn["save_new"] = QPushButton(tr("Save as new…"), self)              # stands in the menu, which presses it
-        self.btn["save_new"].clicked.connect(lambda _=False: self.save_as_new())
-        self.btn["save_new"].hide()
         self.send_btn = QPushButton(tr("Send to pedal…"))
         self.send_btn.setProperty("primary", True)
         self.send_btn.clicked.connect(lambda: self.send())      # not the click's `checked` value: False would mean slot 1
@@ -711,6 +708,7 @@ class FxPage(QWidget):
         self.file_menu = Menu(self)
         self.save_action = self.file_menu.addAction(tr("Save"), self.save)
         self.save_new_action = self.file_menu.addAction(tr("Save as new…"), self.save_as_new)     # only for an effect that is already in My effects
+        self.save_new_action.setVisible(False)
         self.file_menu.addSeparator()
         self.file_menu.addAction(tr("Empty ").strip(), self.new)                 # not the "Empty" of a slot
         self.examples_menu = self.file_menu.addMenu(tr("From an example"))
@@ -726,7 +724,6 @@ class FxPage(QWidget):
         self.file_menu.addSeparator()
         self.file_menu.addAction(tr("Show the whole effect"), lambda: self.view.fit())
         self.file_menu.setToolTipsVisible(True)
-        self.file_menu.aboutToShow.connect(self._fill_menu)
         self.btn["more"].setMenu(self.file_menu)
         self.btn["more"].setStyleSheet("QPushButton::menu-indicator { image: none; width: 0; }")
         outer.addLayout(head)
@@ -885,9 +882,6 @@ class FxPage(QWidget):
         """As wide as the name, so that what belongs to it stands beside it."""
         self.name.ensurePolished()
         self.name.setFixedWidth(max(90, self.name.fontMetrics().horizontalAdvance(self.name.text() or self.name.placeholderText()) + 24))
-
-    def _fill_menu(self):
-        self.save_new_action.setVisible(not self.btn["save_new"].isHidden())
 
     def _place_panels(self):
         """In a small window the canvas needs the room of the list of blocks; "+ Block" has them too."""
@@ -1231,8 +1225,8 @@ class FxPage(QWidget):
         self.open_tag.setText(text)
         self.open_tag.setToolTip(about)
         self.library.set_current(str(self.path) if mine else self.origin if example or isinstance(self.origin, int) else None, self.dirty)
-        self.btn["save_new"].setVisible(mine)
-        self.btn["save_new"].setToolTip(tr("Keep “{name}” as it is and save this as another effect", name=self.saved_name) if mine else "")
+        self.save_new_action.setVisible(mine)
+        self.save_new_action.setToolTip(tr("Keep “{name}” as it is and save this as another effect", name=self.saved_name) if mine else "")
         self.btn["save"].setVisible(self.dirty and not self.coach.practice)
         self.btn["save"].setToolTip(tr("Replaces “{name}” in My effects (Ctrl+S)", name=self.saved_name) if mine else tr("Keep it in My effects (Ctrl+S)"))
 

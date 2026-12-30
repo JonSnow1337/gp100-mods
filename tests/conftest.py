@@ -4,11 +4,14 @@ import os
 import struct
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 import hashlib
 
 import pytest
+
+import watchers
 
 # GUI tests must never open real windows on the developer's screen
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
@@ -46,6 +49,34 @@ def pytest_configure(config):
         with config.pluginmanager.getplugin("capturemanager").global_and_fixture_disabled():
             print("Waiting for another full test run to end (GP100_NO_TEST_LOCK=1: do not wait)", flush=True)
         fcntl.flock(_turn, fcntl.LOCK_EX)
+
+
+def pytest_collection_finish(session):
+    try:                                       # before the first test: many import the widgets only while they run
+        watchers.install()
+    except ImportError:                        # no Qt here: nothing to watch
+        pass
+
+
+@pytest.hookimpl(hookwrapper=True, trylast=True)
+def pytest_runtest_call(item):
+    """Inside pytest's own handling of thread exceptions, which only warns."""
+    hooks = sys.excepthook, threading.excepthook
+    sys.excepthook, threading.excepthook = watchers.excepthook, watchers.thread_excepthook
+    try:
+        yield
+    finally:
+        sys.excepthook, threading.excepthook = hooks
+
+
+@pytest.fixture(autouse=True)
+def _nothing_went_wrong_unseen():
+    """A test fails for what watchers.py saw while it ran, also when all its asserts passed."""
+    del watchers.found[:]
+    yield
+    seen, watchers.found[:] = list(watchers.found), []
+    if seen:
+        pytest.fail("seen while the test ran:\n\n" + "\n".join(seen), pytrace=False)
 
 
 def make_stock(path: Path):

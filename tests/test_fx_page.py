@@ -900,15 +900,15 @@ def open_mine(page, name):
 
 
 def test_save_as_new_is_only_offered_for_an_own_effect(page):
-    new = page.btn["save_new"]
+    new = page.save_new_action
     page.open_entry(library_entry("harm_trem"))
-    assert new.isHidden()
+    assert not new.isVisible()
     page.save()
-    assert not new.isHidden() and "Harm Trem" in page.btn["save"].toolTip()
+    assert new.isVisible() and "Harm Trem" in page.btn["save"].toolTip()
     page.new()
-    assert new.isHidden()
+    assert not new.isVisible()
     open_mine(page, "Harm Trem")
-    assert not new.isHidden()
+    assert new.isVisible()
 
 
 def test_save_as_new_keeps_the_old_effect(page, monkeypatch):
@@ -976,7 +976,7 @@ def test_renaming_or_deleting_the_open_effect_in_the_list(page):
     assert set(mine(page)) == {"Wobble"}                                               # the old name does not come back
     library.delete(page.path)
     page.library.changed.emit()
-    assert page.btn["save_new"].isHidden()
+    assert not page.save_new_action.isVisible()
     page.save()
     assert set(mine(page)) == {"Wobble"}
 
