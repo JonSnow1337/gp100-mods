@@ -485,7 +485,7 @@ class SongPlayer(QWidget):
         super().__init__()
         self.page, self.studio, self.songs = page, page.studio, page.songs
         self.id, self.about, self.mix, self.playing, self.loaded, self.clock, self.first_tick = "", None, {}, False, False, None, 0
-        self.data, self.targets, self.bars = None, [], 0
+        self.data, self.targets, self.bars, self.tick = None, [], 0, 0
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(10)
@@ -764,7 +764,7 @@ class SongPlayer(QWidget):
     # ---- opening
     def open(self, id_, section=None, speed=None, track=None):
         self.stop()
-        self.id, self.loaded, self.data = id_, False, None
+        self.id, self.loaded, self.data, self.tick = id_, False, None, 0
         self.map.set_song([], 0, [])
         self.mix = {int(k): list(m) for k, m in (self.songs.all[id_].get("mix") or {}).items()}
         self.wanted = {"section": section, "speed": speed, "track": track}
@@ -793,7 +793,10 @@ class SongPlayer(QWidget):
             self.playing = data["playing"]
             if not self.session.running:
                 self.play_btn.setText(tr("Pause") if self.playing else tr("Play"))
+            self.seen = None, 0
+            self._show_notes()
             if self.playing:
+                self.frame.start()
                 QTimer.singleShot(150, self, lambda: self.view.send_sound_to(self.studio.output()))
         elif kind == "finished":                                        # with Repeat on it comes after every round, and the song goes on
             if self.trainer.isChecked() and self.loop.isChecked() and not self.session.running and self.speed.value() < 100:
@@ -880,9 +883,11 @@ class SongPlayer(QWidget):
             self.map.set_range(self._chosen() if self.part.isChecked() else None)
             if self.playing:
                 self._make_clock()
+        self._show_notes()
 
     def _instrument_changed(self):
         self.neck.set_instrument(self.studio.instrument)
+        self._show_notes()
         if self.about and self.loaded:
             self._check_tuning()
 
@@ -1002,6 +1007,9 @@ class SongPlayer(QWidget):
             self._section()
 
     def _position(self, data):
+        self.tick = data["tick"]
+        if not self.playing:
+            self._show_notes()
         if self.data and self.map.starts:
             self.map.set_place(self.whole.seconds(data["tick"]))
             self._show_bar()
@@ -1015,13 +1023,17 @@ class SongPlayer(QWidget):
     def _show_notes(self):
         """The notes of this moment on the neck, between two messages of the player by the clock."""
         at, when = getattr(self, "seen", (None, 0))
+        frets = self.studio.instrument.frets
+        if not self.playing and not self.session.running:               # it stands still: the notes at the cursor stay
+            self.frame.stop()
+            tick = self.tick + 5                                        # the player can stop a rounding before the note
+            self.neck.show_sounding({tuple(p): 1.0 for t in (self.data or {}).get("targets", ()) if t["tick"] <= tick < t["tick"] + t["length"]
+                                     for p in t["places"] if p and p[1] <= frets})
+            return
         if not self.playing or at is None or time.perf_counter() - when > .5:
             self.neck.show_sounding({})
-            if not self.playing and not self.session.running:
-                self.frame.stop()
             return
         at += time.perf_counter() - when
-        frets = self.studio.instrument.frets
         self.neck.show_sounding({p: 1.0 for t in self.targets if t.time <= at < t.time + t.length for p in t.places if p[1] <= frets})
 
     def _mark(self, v) -> dict:
