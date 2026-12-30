@@ -561,3 +561,20 @@ def test_a_problem_is_told_when_the_card_opens_and_goes_away_by_itself(world, mo
     riffs.problem.timer.timeout.emit()
     assert d.go_btn.isEnabled() and riffs.record_btn.isEnabled() and riffs.text.isVisible()
     d.reject()
+
+
+def test_the_riff_stays_one_line_when_the_output_has_a_problem(world, monkeypatch):
+    from gp100mods.app import output_problem
+    page, card = world, world.riff
+    card.sound = riff.built_in()                              # then there is a button to play it, too
+    card._show()
+    page.resize(1100, 700)
+    page.riff_btn.click()
+    buttons = (card.play_btn, card.record_btn, card.problem.cure)
+    top = lambda b: b.mapTo(card, b.rect().topLeft()).y()
+    assert page.wait(lambda: card.play_btn.isVisible() and card.play_btn.height() < 60)
+    plain = card.height()
+    monkeypatch.setattr(output_problem.audio, "output_problem", lambda: (riff_card.audio.MUTED, ""))
+    card.problem.check()
+    assert page.wait(lambda: all(b.isVisible() and b.height() < 60 for b in buttons) and len({top(b) for b in buttons}) == 1)
+    assert card.height() <= plain + 10 and "muted" in card.problem.text.text()

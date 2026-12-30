@@ -2,6 +2,7 @@
 #include "app/firmware_runtime.h"
 #include "assets/ui/development_font.h"
 #include "ui/firmware_renderer.h"
+#include "ui/screens/looper_screen.h"
 #include "ui/ui_runtime.h"
 
 #include <stdio.h>
@@ -263,23 +264,39 @@ static bool play(int32_t level, int blocks)
     return true;
 }
 
-/* A loop with one overdub in it, in the Looper opened with both footswitches. */
-static int start_overdubbed_loop(gp100_footswitch_mode_t mode, bool dub_still_runs)
-{
-    static int32_t storage[48000];
-    static uint32_t undo[GP100_LOOPER_UNDO_WORDS];
+static gp100_looper_position_t loop_position = GP100_LOOPER_POST_EFFECTS;
+static int take_blocks = 100;                                    /* how long the first take is */
+static int32_t loop_storage[48000];
+static uint32_t undo_memory[GP100_LOOPER_UNDO_WORDS];
 
+/* The Looper, opened with both footswitches, with room for an undo. */
+static int open_looper(gp100_footswitch_mode_t mode)
+{
     CHECK(start(mode, true) == 0);
-    CHECK(gp100_looper_init(&looper, storage, sizeof(storage) / sizeof(storage[0]), GP100_LOOPER_POST_EFFECTS, 99u, 99u));
-    CHECK(gp100_looper_set_undo_memory(&looper, undo, GP100_LOOPER_UNDO_WORDS));
+    CHECK(gp100_looper_init(&looper, loop_storage, sizeof(loop_storage) / sizeof(loop_storage[0]), loop_position, 99u, 99u));
+    CHECK(gp100_looper_set_undo_memory(&looper, undo_memory, GP100_LOOPER_UNDO_WORDS));
     CHECK(gp100_settings_set_i16(&settings, GP100_SETTINGS_LOOPER_DRUMS_OUT, 1));
     CHECK(gp100_settings_set_i16(&settings, GP100_SETTINGS_DRUM_COUNT_IN, 0));
     SEND(PAIR_LOOPER);
     SEND(PAIR_TUNER);                                            /* let go */
     CHECK(ui.mode == GP100_UI_MODE_LOOPER);
+    return 0;
+}
+
+static int press(gp100_button_id_t footswitch)
+{
+    SEND(button(footswitch, GP100_BUTTON_PRESS));
+    SEND(button(footswitch, GP100_BUTTON_RELEASE));
+    return 0;
+}
+
+/* A loop with one overdub in it, in the Looper opened with both footswitches. */
+static int start_overdubbed_loop(gp100_footswitch_mode_t mode, bool dub_still_runs)
+{
+    CHECK(open_looper(mode) == 0);
     SEND(button(MINUS, GP100_BUTTON_PRESS));
     SEND(button(MINUS, GP100_BUTTON_RELEASE));
-    CHECK(play(1000000, 100) && looper.state == GP100_LOOPER_RECORDING && !gp100_looper_screen_plus_undoes(&looper));
+    CHECK(play(1000000, take_blocks) && looper.state == GP100_LOOPER_RECORDING && !gp100_looper_screen_plus_undoes(&looper));
     SEND(button(MINUS, GP100_BUTTON_PRESS));
     SEND(button(MINUS, GP100_BUTTON_RELEASE));
     CHECK(play(0, 150) && looper.state == GP100_LOOPER_PLAYING && !gp100_looper_screen_plus_undoes(&looper));
@@ -350,11 +367,119 @@ static int test_looper_undo_and_the_other_presses(void)
     return 0;
 }
 
+/* Is "UNDO" (in the accent colour) or "STOP" written over the right footswitch? */
+static int right_footswitch_says_undo(void)
+{
+    static uint16_t pixels[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT];
+    const gp100_looper_screen_snapshot_t snapshot = {.engine = &looper, .preset_name = "Momentary"};
+    gp100_looper_screen_theme_t theme;
+    gp100_display_canvas_t canvas;
+    int accent = 0;
+
+    if (!gp100_looper_screen_default_theme(&theme, gp100_development_font_5x7(), NULL) ||
+        !gp100_display_canvas_init(&canvas, pixels, GP100_UI_LOGICAL_WIDTH, GP100_UI_LOGICAL_HEIGHT, GP100_UI_LOGICAL_WIDTH) ||
+        !gp100_looper_screen_render(&canvas, &snapshot, &theme)) {
+        return -1;
+    }
+    for (size_t y = 76u; y < 90u; ++y) {
+        for (size_t x = 84u; x < 120u; ++x) {
+            accent += pixels[y * GP100_UI_LOGICAL_WIDTH + x] == theme.accent_rgb565;
+        }
+    }
+    return accent > 0;
+}
+
+static int test_looper_undo_before_the_effects(void)
+{
+    loop_position = GP100_LOOPER_PRE_EFFECTS;
+    CHECK(start_overdubbed_loop(GP100_FOOTSWITCH_MODE_PATCH, false) == 0);
+    CHECK(press(PLUS) == 0);
+    CHECK(play(0, 250) && looper.state == GP100_LOOPER_PLAYING && looper.undo_done);
+    CHECK(block[0] > 800000 && block[0] < 1200000);
+    loop_position = GP100_LOOPER_POST_EFFECTS;
+    return 0;
+}
+
+static int test_looper_too_long_for_undo_keeps_stop(void)
+{
+    const size_t half = sizeof(loop_storage) / sizeof(loop_storage[0]) / 2u;
+
+    take_blocks = (int)(half / (GP100_LOOPER_FACTORY_BLOCK_FRAMES * 2u)) + 20;
+    CHECK(open_looper(GP100_FOOTSWITCH_MODE_PATCH) == 0);
+    CHECK(press(MINUS) == 0 && play(1000000, take_blocks) && press(MINUS) == 0 && play(0, 150));
+    CHECK(looper.recorded_samples > half && press(MINUS) == 0 && play(3000000, 100) && looper.state == GP100_LOOPER_OVERDUBBING);
+    CHECK(!gp100_looper_screen_plus_undoes(&looper) && right_footswitch_says_undo() == 0);
+    CHECK(press(PLUS) == 0 && play(0, 50) && looper.state == GP100_LOOPER_STOPPED && !looper.undo_done);
+    take_blocks = 100;
+    return 0;
+}
+
+static int test_looper_undo_after_recording_goes_on_with_an_overdub(void)
+{
+    CHECK(open_looper(GP100_FOOTSWITCH_MODE_STOMP) == 0);
+    CHECK(gp100_settings_set_i16(&settings, GP100_SETTINGS_LOOPER_DUB_AFTER_REC, 1));
+    CHECK(press(MINUS) == 0 && play(1000000, 100) && press(MINUS) == 0);
+    CHECK(play(3000000, 120) && looper.state == GP100_LOOPER_OVERDUBBING);
+    CHECK(gp100_looper_screen_plus_undoes(&looper) && right_footswitch_says_undo() == 1);
+    CHECK(press(PLUS) == 0 && play(0, 250) && looper.state == GP100_LOOPER_PLAYING && looper.undo_done);
+    CHECK(block[0] > 800000 && block[0] < 1200000 && right_footswitch_says_undo() == 0);
+    return 0;
+}
+
+static int test_looper_undo_leaves_the_drums_and_the_menu(void)
+{
+    /* Sync 1/4 and drums in the loop: they play on. */
+    CHECK(open_looper(GP100_FOOTSWITCH_MODE_PATCH) == 0);
+    CHECK(gp100_settings_set_i16(&settings, GP100_SETTINGS_LOOPER_DRUMS_OUT, 0));
+    CHECK(gp100_settings_set_i16(&settings, GP100_SETTINGS_LOOPER_SYNC, 1));
+    CHECK(gp100_looper_set_tempo(&looper, 44100u, 300u));
+    gp100_looper_screen_apply_settings(&looper, &settings);
+    CHECK(looper.sync_grid == 1u);
+    uint8_t seen = 0u;
+    bool drums = false;
+    (void)gp100_looper_screen_follow_drums(&looper, &settings, &seen, &drums);
+    CHECK(press(MINUS) == 0);
+    looper.count_in_wait = false;                                /* the audio ends this wait when the drums are at their top */
+    CHECK(gp100_looper_screen_follow_drums(&looper, &settings, &seen, &drums) && drums);
+    CHECK(play(1000000, 100) && press(MINUS) == 0 && play(0, 300) && looper.state == GP100_LOOPER_PLAYING);
+    CHECK(press(MINUS) == 0 && play(3000000, 100) && looper.state == GP100_LOOPER_OVERDUBBING);
+    (void)gp100_looper_screen_follow_drums(&looper, &settings, &seen, &drums);
+    CHECK(press(PLUS) == 0 && play(0, 20));
+    (void)gp100_looper_screen_follow_drums(&looper, &settings, &seen, &drums);
+    CHECK(drums && looper.state == GP100_LOOPER_PLAYING);
+
+    /* With the LOOP + DRUMS menu open the footswitch still undoes, and the menu stays. */
+    CHECK(start_overdubbed_loop(GP100_FOOTSWITCH_MODE_PATCH, false) == 0);
+    SEND(button(GP100_BUTTON_EDIT, GP100_BUTTON_PRESS));
+    SEND(button(GP100_BUTTON_EDIT, GP100_BUTTON_RELEASE));
+    CHECK(ui.loop_drums_menu.open);
+    CHECK(press(PLUS) == 0 && play(0, 20) && looper.undo_done && looper.state == GP100_LOOPER_PLAYING && ui.loop_drums_menu.open);
+    return 0;
+}
+
+static int test_looper_undo_from_the_app_and_the_footswitch(void)
+{
+    bool cleared = false;
+
+    CHECK(start_overdubbed_loop(GP100_FOOTSWITCH_MODE_PATCH, false) == 0);
+    CHECK(right_footswitch_says_undo() == 1);
+    CHECK(press(PLUS) == 0 && play(0, 100) && looper.undo_done && right_footswitch_says_undo() == 0);
+    CHECK(gp100_looper_screen_press(&looper, &settings, GP100_LOOPER_BUTTON_UNDO, &cleared));      /* the app: Redo */
+    CHECK(play(0, 100) && !looper.undo_done && block[0] > 2500000 && right_footswitch_says_undo() == 1);
+    CHECK(gp100_looper_screen_press(&looper, &settings, GP100_LOOPER_BUTTON_UNDO, &cleared));      /* the app: Undo */
+    CHECK(play(0, 100) && looper.undo_done && right_footswitch_says_undo() == 0);
+    CHECK(press(PLUS) == 0 && looper.state == GP100_LOOPER_STOPPED);                               /* nothing to undo: STOP */
+    return 0;
+}
+
 int main(void)
 {
     return test_tap_stays() || test_hold_switches_back() || test_both_footswitches_take_it_back() ||
            test_hold_never_leaves_momentary() || test_edit_pressed_while_held() ||
            test_preset_changed_while_held() || test_other_screens_and_tap_tempo() ||
            test_the_other_two_modes_are_as_before() || test_global_menu_and_record() || test_every_screen_draws() ||
-           test_looper_undo_in_every_mode() || test_looper_undo_and_the_other_presses();
+           test_looper_undo_in_every_mode() || test_looper_undo_and_the_other_presses() ||
+           test_looper_undo_before_the_effects() || test_looper_too_long_for_undo_keeps_stop() ||
+           test_looper_undo_after_recording_goes_on_with_an_overdub() || test_looper_undo_leaves_the_drums_and_the_menu() ||
+           test_looper_undo_from_the_app_and_the_footswitch();
 }

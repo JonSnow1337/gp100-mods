@@ -37,6 +37,12 @@ def test_new_code_is_swapped_in_and_broken_code_is_survived(tmp_path):
     with log.open("w") as out:
         app = subprocess.Popen([sys.executable, str(copy / "tools/hot_app.py")], stdout=out, stderr=out, env=env, start_new_session=True)
     try:
+        ready = "\nimport builtins as _b\nfrom gp100mods.app import tab_view as _v\nfrom gp100mods.app.tabs_page import TabsPage as _P\n" \
+                "_v.available = lambda: True\nfrom types import SimpleNamespace as _N\n" \
+                "_P.prepare = lambda self: setattr(self, 'player', _N(view=_N(sounds=True, close_page=lambda: None)))\n_before = MainWindow.show\n" \
+                "def _ready(self):\n    page = self.made.get(TABS_PAGE)\n" \
+                "    _b.print('TABS', bool(page and page.player), flush=True)\n    _before(self)\n" \
+                "MainWindow.show = _ready\n"
         started = "\nimport builtins\nfrom PySide6.QtCore import QTimer as _T\n_show = MainWindow.show\n" \
                   "MainWindow.show = lambda self: (_show(self), _T.singleShot(0, lambda: builtins.print('WINDOW {}', flush=True)))\n"
         wait("when a change is ready")
@@ -49,8 +55,9 @@ def test_new_code_is_swapped_in_and_broken_code_is_survived(tmp_path):
         wait("the new code failed; waiting for the next change")
         change(good + started.format("two"))
         wait("WINDOW two")
-        change(good + started.format("three") + "_T.singleShot(1500, lambda: QApplication.instance().quit())\n")
+        change(good + ready + started.format("three") + "_T.singleShot(1500, lambda: QApplication.instance().quit())\n")
         wait("WINDOW three")
+        wait("TABS True")          # a reload of a running app: the web engine before the window shows, later the window would be made anew
     finally:
         if app.poll() is None:
             os.killpg(app.pid, 15)

@@ -177,3 +177,17 @@ def test_generate_is_off_while_it_does_not_fit(og):
     assert not og.generate.isEnabled() and og.why.text() == "Too big by 1 KB: make the animation shorter."
     og.media.set_mode("original")
     assert og.generate.isEnabled() and panel.space_text.text() == "5 KB of 1024 KB used"
+
+
+def test_the_tile_and_its_page_are_called_valeton_presets(og):
+    from PySide6.QtWidgets import QLabel
+    tile = og.part_rows["presets"]
+    words = [x.text() for x in tile.findChildren(QLabel)]
+    assert tile.accessibleName() == "Valeton presets" == words[-2] and og.preset_list.accessibleName() == "Valeton presets"
+    tile.clicked.emit()
+    part = og.parts.currentWidget()
+    assert part is not None and [x.text() for x in part.findChildren(QLabel) if x.text() == "Valeton presets" and not x.isHidden()] == ["Valeton presets"]
+    og.window().resize(1040, 600)
+    og.open_part("")
+    name = next(x for x in tile.findChildren(QLabel) if x.text() == "Valeton presets")
+    assert name.fontMetrics().horizontalAdvance(name.text()) <= name.width()

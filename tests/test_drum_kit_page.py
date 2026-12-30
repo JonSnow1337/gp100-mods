@@ -259,3 +259,46 @@ def test_the_update_page_tells_when_the_file_has_another_kit(tmp_path, monkeypat
         for key in ("last_package", "last_package_kit"):
             w.settings.remove(key)
         w.close()
+
+
+@pytest.mark.parametrize("act", ["hear it", "a change"])
+def test_one_sound_is_heard_without_a_rhythm_at_the_pages_volume(section0, settings, tmp_path, act):
+    """With the app's own Studio: the volume once went in where the times of the sound are told, and nothing was heard."""
+    from gp100mods.app.studio import Studio as AppStudio
+    players = []
+
+    class Player:
+        def __init__(self, failed=None, to=None):
+            self.gain, self.added, self.started = None, [], False
+            players.append(self)
+
+        def start(self):
+            self.started = True
+
+        def add(self, sound, starts=None, done=None):
+            self.added.append(sound)
+            if starts:
+                starts(0.0)                                   # a number here is not something to call
+
+        def finish(self):
+            pass
+
+        def stop(self):
+            pass
+    studio = AppStudio(None, tmp_path, player=Player)
+    p = DrumKitPage(studio, DrumKitRow(settings, lambda: SimpleNamespace(section0=section0)))
+    p.show()
+    try:
+        card(p, "drs").click()
+        players.clear()
+        if act == "hear it":
+            p.hear(SNARE)
+        else:
+            row = p.rows[SNARE]
+            row.source.setCurrentIndex(row.source.findData(drums.VALETON))
+            row.source.activated.emit(row.source.currentIndex())
+        (one,) = players
+        assert one.started and len(one.added) == 1 and np.abs(one.added[0]).max() > 0 and one.gain == p._gain()
+    finally:
+        p.close()
+        studio.close()

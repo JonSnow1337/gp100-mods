@@ -1002,3 +1002,58 @@ def test_the_progress_page_says_what_to_work_on(studio):
     page.work_btn.click()
     assert repeated[-1]["id"] == "bends"
     app_settings().remove("practice/bpm/pent1")
+
+
+def test_the_neck_shows_the_notes_at_the_cursor_while_a_tab_stands_still(studio, tmp_path, monkeypatch):
+    from PySide6.QtCore import Signal
+    from PySide6.QtWidgets import QWidget
+    from gp100mods.app import tab_view, tabs_page
+    wanted = []
+
+    class View(QWidget):
+        event = Signal(str, object)
+
+        def call(self, name, *args, then=None):
+            if name == "targets":
+                wanted.append(then)
+
+        def send_sound_to(self, _to):
+            pass
+    monkeypatch.setattr(tab_view, "available", lambda: True)
+    monkeypatch.setattr(tab_view, "TabView", View)
+    page = tabs_page.TabsPage(studio)
+    f = tmp_path / "One.gp5"
+    f.write_bytes(b"x")
+    page.add_files([f])
+    p = page.player
+    guitar = {"name": "Lead", "program": 29, "tuning": [40, 45, 50, 55, 59, 64], "capo": 0, "percussion": False}
+    bar, note = 3840, lambda tick, length, *places: {"tick": tick, "length": length, "places": [list(x) for x in places], "id": tick,
+                                                     "notes": [45] * len(places)}
+    chord, single = note(0, 960, (0, 3), (1, 2)), note(bar, 960, (2, 5), (3, studio.instrument.frets + 1))     # beyond the neck
+
+    def answer(*targets):
+        wanted.pop()(json.dumps({"tempo": [[0, 100]], "bars": [[0, bar], [bar, 2 * bar]], "sections": [], "targets": list(targets)}))
+
+    def at(tick):
+        p.view.event.emit("position", {"tick": tick, "seek": True})
+        return set(p.neck.sounding)
+
+    p.view.event.emit("loaded", {"title": "Song", "artist": "", "tempo": 100, "bars": 2, "tracks": [guitar, dict(guitar, name="Bass")]})
+    p.view.event.emit("ready", {"bars": 2})
+    answer(chord, single)
+    assert set(p.neck.sounding) == {(0, 3), (1, 2)}                          # the cursor stands at the start
+    assert at(1000) == set()                                                 # a rest
+    assert at(bar) == {(2, 5)} and at(bar - 3) == {(2, 5)}                   # a click on a bar; the player may stop a rounding early
+    assert at(500) == {(0, 3), (1, 2)}
+    p.track.activated.emit(1)                                                # another instrument while it stands
+    answer(note(0, 960, (0, 7)))
+    assert set(p.neck.sounding) == {(0, 7)}
+    p.view.event.emit("state", {"playing": True})
+    assert p.frame.isActive() and not p.neck.sounding                        # while it plays the clock decides, not the cursor
+    p.view.event.emit("state", {"playing": False})
+    assert set(p.neck.sounding) == {(0, 7)} and not p.frame.isActive()
+    f2 = tmp_path / "Two.gp5"
+    f2.write_bytes(b"y")
+    page.add_files([f2])
+    assert p.title.text() == "Two" and not p.neck.sounding and p.tick == 0
+    page.hide()
