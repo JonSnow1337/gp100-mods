@@ -4,7 +4,7 @@ import sys
 import time
 
 import pytest
-from PySide6.QtCore import QEvent, QObject
+from PySide6.QtCore import QEvent, QMetaObject, QObject, Qt
 from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
 
 from conftest import themed_app
@@ -752,8 +752,17 @@ def test_firmware_without_footswitch_editing_only_shows_them(qapp):
 
 
 def test_what_is_turned_back_is_no_change(page, qapp):
+    def shows(text):
+        return text in page.state_label.text() and page.save_btn.isEnabled() == (text == "Unsaved")
+
     def said(text):
-        return wait_for(lambda: text in page.state_label.text() and page.save_btn.isEnabled() == (text == "Unsaved"), qapp)
+        """... and still says it once every edit so far is answered: a late answer puts the boxes back to what the pedal had then,
+        and the next step of the test would start from that."""
+        if not wait_for(lambda: shows(text), qapp):
+            return False
+        QMetaObject.invokeMethod(page.worker, "sync", Qt.BlockingQueuedConnection)
+        qapp.processEvents()
+        return shows(text)
     assert said("All changes saved")
     knob, block = page.knobs[0], page.patch.blocks[0]
     was = knob.value()                                       # 0.6 or the like: any step inside its range will do
