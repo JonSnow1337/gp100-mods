@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from PySide6.QtCore import QMimeData, QUrl, Qt, Signal
+from PySide6.QtCore import QMimeData, QTimer, QUrl, Qt, Signal
 from PySide6.QtGui import QBrush, QColor, QDesktopServices, QDrag, QFontDatabase, QGuiApplication
 from PySide6.QtWidgets import (QAbstractItemView, QDialog, QGridLayout, QHBoxLayout, QInputDialog, QLineEdit, QMessageBox, QPlainTextEdit,
                                QPushButton, QTreeWidget, QTreeWidgetItem, QVBoxLayout)
@@ -84,6 +84,8 @@ class LibraryWidget(_Tree):
         self.itemClicked.connect(self._clicked)
         self.dropped.connect(self.send_file)
         self.slots, self.usage, self.pedal_ok = {}, {}, False
+        self.usage_came = QTimer(self, singleShot=True, interval=100)      # the answers for all 16 slots come one after another: one refresh for them
+        self.usage_came.timeout.connect(self.refresh)
         self.pedal_note = tr("Looking for the pedal…")
         self.current, self.edited = None, False       # the entry that is open: a file (str) or a pedal slot (int)
         self.refresh()
@@ -190,7 +192,7 @@ class LibraryWidget(_Tree):
 
     def set_usage(self, slot, positions):
         self.usage[slot] = positions
-        self.refresh()
+        self.usage_came.start()
 
     # ---- picking
     def _clicked(self, it, _col):

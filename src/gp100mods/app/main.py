@@ -1,6 +1,7 @@
 """OpenGP100 Studio: edit the pedal's presets, play along to tabs, practice, and build and install its firmware."""
 from __future__ import annotations
 
+import gc
 import hashlib
 import os
 import struct
@@ -41,6 +42,7 @@ from .widgets import Menu, Card, app_settings, label
 from .workers import Job, collect_garbage_here
 
 _ARGV: list = []
+_window = None                 # the main window that run() or reopen() made
 SHOW_STOCK_MODS = False        # the "Original firmware + mods" page (pages.StockPage) is hidden; True brings it back
 STOCK_PAGE = 1
 UPDATE_PAGE, EDITOR_PAGE = 2, 3
@@ -815,8 +817,38 @@ class MainWindow(QMainWindow):
         return answer == QMessageBox.Discard
 
 
+def reopen(between=lambda: None) -> bool:
+    """Close the window and open a new one while the program goes on: as after a new start, but much faster. For the lab, which starts every test
+    like that. between() runs while there is no window (the lab empties the settings then). False = the player stayed (unsaved changes).
+    The theme and the language stay. Call it from the main event loop, with no dialog open."""
+    global _window
+    app, old, reporter = QApplication.instance(), _window, _window.reporter
+    ends = app.quitOnLastWindowClosed()
+    app.setQuitOnLastWindowClosed(False)
+    try:
+        if not old.close():
+            return False
+        QThreadPool.globalInstance().waitForDone()
+        old.editor_page.shutdown()                     # what the end of the application does otherwise
+        old.close_tabs()
+        old.deleteLater()
+        _window = None
+        del old
+        QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+        gc.collect()
+        between()
+        w = _window = MainWindow()
+        w.reporter = reporter
+        reporter.report_problem = w.report_problem
+        w.prepare()
+        w.show()
+    finally:
+        app.setQuitOnLastWindowClosed(ends)
+    return True
+
+
 def run(argv=None):
-    global _ARGV
+    global _ARGV, _window
     argv = list(argv or sys.argv)
     selftest = "--selftest" in argv
     _ARGV = [a for a in argv if a != "--selftest"]        # Qt keeps pointers into argv: it must outlive the app
@@ -848,7 +880,8 @@ def run(argv=None):
         splash.show()
         app.processEvents()
     news = not selftest and news_waiting(app_settings())         # asked before the window writes its own settings
-    w = MainWindow()
+    w = _window = MainWindow()
+    w.reporter = reporter
     reporter.report_problem = w.report_problem
     if not selftest:
         w.prepare(splash.say)
@@ -890,6 +923,7 @@ def run(argv=None):
     code = app.exec()
     # Tear down in Qt's order: window (and its movies/timers) first, the QApplication last.
     QThreadPool.globalInstance().waitForDone()
+    w, _window = _window, None                         # reopen() may have made another one
     w.close()
     w.close_tabs()
     w.deleteLater()
