@@ -37,7 +37,7 @@ from .pedal_presets import PedalPresets
 from .preset_marks import Nameless, PresetMarks, clean_tag
 from .search_field import Nothing, SearchField
 from .settings_dialog import AUTO, DEFAULT_MODE, FULLPOWER, FirstRunDialog
-from .widgets import NoWheelComboBox, Menu, PEDAL_TEXT_HINT, Card, ElideButton, ElideComboBox, app_settings, ask_save_path, label, pedal_name_box
+from .widgets import NoWheelComboBox, Menu, PEDAL_TEXT_HINT, Card, ElideButton, ElideComboBox, TwoPartRow, app_settings, ask_save_path, label, pedal_name_box
 
 STAR = "★"
 STEP_MS = 400                  # a knob that rests this long has made its step for Undo
@@ -544,27 +544,20 @@ class EditorPage(QWidget):
         self.foot_btn.clicked.connect(self._foot_menu)
         self.pedal_btn.clicked.connect(self._pedal_menu)
         self.foot_btn.hide()
-        under_chain = QHBoxLayout()
-        under_chain.setSpacing(6)
-        under_chain.addWidget(self.numbers)
-        under_chain.addWidget(self.pedal_btn)
-        under_chain.addWidget(self.foot_btn)
-        under_chain.addStretch(1)
         self.chain_count = QLabel()
         self.chain_count.setProperty("role", "small")
-        under_chain.addWidget(self.chain_count)
         self.power = PowerCard()                             # what the chain uses of the pedal's power; opened with its line
         self.power_line = PowerLine(self.power)
         self.power_line.setChecked(app_settings().value("editor/power_open", False, type=bool))
         self.power_line.toggled.connect(lambda on: (app_settings().setValue("editor/power_open", on), self._show_power()))
-        for b in (self.riff_btn, self.spectrum_btn, self.power_line):      # each opens its card below; none closes another
-            under_chain.addWidget(b)
+        under_chain = TwoPartRow((self.numbers, self.pedal_btn, self.foot_btn),
+                                 (self.chain_count, self.riff_btn, self.spectrum_btn, self.power_line))      # each opens its card below; none closes another
         line = QFrame()
         line.setObjectName("divider")
         chain_card.body.addWidget(line)
         self.fs_overview.hide()                             # until an effect is on a footswitch
         chain_card.body.addWidget(self.fs_overview)
-        chain_card.body.addLayout(under_chain)
+        chain_card.body.addWidget(under_chain)
         chain_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
         chain_row = QHBoxLayout()
         chain_row.setContentsMargins(0, 0, SCROLL_BAR, 0)   # in line with the cards below

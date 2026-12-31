@@ -6,7 +6,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QBuffer, QEvent, QIODevice, QRectF, QRegularExpression, QSettings, QSize, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QMovie, QPainter, QRegularExpressionValidator
-from PySide6.QtWidgets import (QMenu, QWidgetAction, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
+from PySide6.QtWidgets import (QBoxLayout, QMenu, QWidgetAction, QComboBox, QDoubleSpinBox, QFileDialog, QFrame, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox,
                                QPushButton, QRadioButton, QSizePolicy, QSlider, QStyle, QStyledItemDelegate, QStyleOptionButton, QStyleOptionComboBox, QStylePainter, QToolTip, QVBoxLayout,
                                QWidget)
 
@@ -38,6 +38,45 @@ def centred(widget, width=PAGE_WIDTH) -> QHBoxLayout:
     row.addWidget(widget, 1000)
     row.addStretch(1)
     return row
+
+
+class TwoPartRow(QWidget):
+    """Two groups of controls in one row; the second goes on a line of its own while the window is too narrow for all of both."""
+
+    def __init__(self, first, second, spacing=6):
+        super().__init__()
+        self.parts = []
+        self.box = QBoxLayout(QBoxLayout.LeftToRight, self)
+        self.box.setContentsMargins(0, 0, 0, 0)
+        self.box.setSpacing(spacing)
+        for n, widgets in enumerate((first, second)):
+            part = QWidget()
+            row = QHBoxLayout(part)
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(spacing)
+            if n:
+                row.addStretch(1)
+            for w in widgets:
+                row.addWidget(w)
+            if not n:
+                row.addStretch(1)
+            self.parts.append(part)
+            self.box.addWidget(part, 1 - n)
+
+    def _arrange(self):
+        needed = sum(p.sizeHint().width() for p in self.parts) + self.box.spacing()
+        way = QBoxLayout.LeftToRight if needed <= self.width() else QBoxLayout.TopToBottom
+        if way != self.box.direction():
+            self.box.setDirection(way)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._arrange()
+
+    def event(self, e):
+        if e.type() == QEvent.LayoutRequest:                 # a text got longer or shorter, or a button came or went
+            self._arrange()
+        return super().event(e)
 
 
 class ElideButton(QPushButton):
