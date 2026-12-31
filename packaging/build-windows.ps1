@@ -52,6 +52,7 @@ $addons = "QtWebChannel.pyd", "Qt6WebChannel.dll", "Qt6Positioning.dll" | ForEac
     --paths firmware\opengp100\sources\tools --hidden-import stock_usb_update --exclude-module tkinter `
     --add-data "firmware\opengp100\sources\tools\*.py;opengp100\tools" `
     --add-data "firmware\opengp100\sources\storage\flash_layout.h;opengp100\storage" packaging\entry.py
+& $py packaging\slim.py dist\GP100FirmwareBuilder
 $env:GP100_REQUIRE_FIRMWARE = "1"
 $env:GP100_REQUIRE_AUDITION = "1"
 .\dist\GP100FirmwareBuilder\GP100FirmwareBuilder.exe --selftest

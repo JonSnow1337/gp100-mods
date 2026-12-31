@@ -55,10 +55,10 @@ jobs:
         shell: bash
         run: |
           cd dist
-          if [ "$RUNNER_OS" = "Windows" ]; then 7z a ../GP100FirmwareBuilder-${{ matrix.name }}.zip GP100FirmwareBuilder
+          if [ "$RUNNER_OS" = "Windows" ]; then 7z a -mx=9 ../GP100FirmwareBuilder-${{ matrix.name }}.zip GP100FirmwareBuilder
           else # -y: links stay links, else 160 MB of libraries are in it twice
                cp ../packaging/gp100.png ../packaging/install-linux-launcher.sh GP100FirmwareBuilder/
-               zip -r -y ../GP100FirmwareBuilder-${{ matrix.name }}.zip GP100FirmwareBuilder; fi
+               zip -r -y -9 ../GP100FirmwareBuilder-${{ matrix.name }}.zip GP100FirmwareBuilder; fi
       - uses: actions/upload-artifact@v4
         with:
           name: zip-${{ matrix.name }}

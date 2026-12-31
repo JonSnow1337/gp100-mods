@@ -31,3 +31,4 @@ pyinstaller --noconfirm --windowed --name GP100FirmwareBuilder --icon packaging/
   --add-data "firmware/opengp100/sources/tools/*.py${sep}opengp100/tools" \
   --add-data "firmware/opengp100/sources/storage/flash_layout.h${sep}opengp100/storage" \
   "${system[@]}" packaging/entry.py
+python packaging/slim.py dist/GP100FirmwareBuilder
