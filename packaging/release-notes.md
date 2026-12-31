@@ -2,41 +2,44 @@ Standalone GP-100 Firmware Builder for Windows and Linux. Unzip and run. You nee
 
 ## New
 
-* **31 new effects,** among them Key Harmony, Mono Synth, Talk Box, Boss HM-2, Fulltone OCD, Roland RE-201 and EHX Freeze. [What each one does](https://github.com/JonSnow1337/gp100-mods/blob/v0.6.1/docs/new-effects.md).
-* **Choose the effects** that go on the pedal when you build the firmware.
-* **Cabinets:** mix two in one block, and shape each with Low Cut, Hi Cut, Mic, Distance and Room.
-* **Expression pedal:** moves up to three knobs, can leave the preset's volume alone (#40), and is calibrated from the app.
-* **Effect builder:** switches with named options (#43), and effects as JSON (#46).
-* **Looper on the computer,** and count-in sounds with their own volume (#45).
-* **Tuner:** strobe view, capo and two tunings of your own.
-* **Riff:** play something once, and it repeats through the effects while you turn the knobs.
-* **Equal loudness:** the app sets the levels of the presets you choose.
-* **Practice:** bends and vibrato, CAGED and three-notes-per-string shapes, and saving the last 5 minutes you played.
-* **The app:** a Home page, a left menu you can reorder and shorten (#42), presets you can drag to other slots, and one button for where you listen and every volume.
+* **A new look for the whole app:** fewer buttons, one play button, and a Firmware page where one button builds the firmware and installs it.
+* **Footswitches:** momentary mode, where effects switch while your foot is down (#52), and a footswitch can move a knob to a second value and back (#48).
+* **MIDI:** 15 switches per preset (CC 102 to 116) for the effects you choose (#58).
+* **Looper:** undo the last overdub with the right footswitch, or in the app.
+* **Tuner:** All strings. Strum once and see which string is off.
+* **Input Level:** the input gain as an effect, so a preset can have its own.
+* **Test Drive:** learn the expression pedal with a car.
+* **11 drum kits,** or mix your own.
+* **13 more cabinets,** computed from the speaker makers' curves.
+* **Choosing an effect:** a short list with search, what each effect sounds like and who played it.
+* **Effect builder:** a guide with six missions, and knobs you can drag into another order (#50). For developers: `process_beat` (#55).
+* **Practice:** play over chords, open MIDI files as tabs, and cut out the good moment of what you played.
+* **Report a problem:** the app packs what is needed for a bug report.
 
 ## Better
 
-* Cleaner amps and drives, new noise gates and compressors, denser reverbs, clearer delays.
-* Windows: about half the delay when you play through the computer's headphones (choose **Fast** under Delay and buffers).
-* The pedal's screen is faster, and pressing a button no longer waits for it.
+* Presets change almost without a gap, and the looper and drums play on.
+* Far fewer clicks when you turn knobs, start or stop something.
+* What you do on the pedal shows in the app at once.
+* More effects fit into a preset.
+* The download is about half as big (#61).
 
 ## Fixed
 
-* **No sound at all on some pedals** (#53). They have another hardware revision.
-* The pedal could stop answering over USB, and the app on Windows froze then (#39).
-* Skips in the sound when changing presets.
-* Save right after a footswitch stored the wrong preset, and your changes were lost.
-* Your own effect was shown as "(empty)" after connecting.
+* Windows: the Effect builder stopped with error 0xc000001d on many computers.
+* Once in a while the pedal started without sound after an update.
 
 ## Good to know
 
-* **Your presets can sound a little different:** some dB louder or quieter, brighter or darker. Afterwards you can choose presets, right click, **Equal loudness**.
-* Install the new firmware too: many of the new things need it.
+* **Install the new firmware too:** many of the new things need it.
+* **Some presets sound a little different:** Pre Delay of Room, Hall, Church, Mod Verb and Shimmer now moves the whole reverb, and cabinets change by up to 1.5 dB.
+* 15 effects count for a little more power. In a preset that was full, the pedal may switch one effect off.
+* **Tabs:** click **Download tab support** once more after this update.
 * The app's backup does not include your own effects. Save them in the app too.
 
-Most of this release is the work of [DmytroNikitchenko](https://github.com/DmytroNikitchenko01). Thank you!
+Much of this release is the work of [DmytroNikitchenko](https://github.com/DmytroNikitchenko01). Thank you!
 
-Build the firmware on **Firmware > Build** and install it from **Firmware > Update pedal**.
+Build the firmware and install it on the **Firmware** page.
 
 **macOS:** there is no download. You can build the app from source (see docs/developers.md); it is untested, and reports and fixes are welcome.
 
@@ -47,4 +50,4 @@ can't edit your effect patches: use this app's **Effects** page instead. The off
 then only to install a firmware update (for example to go back to Valeton's firmware).
 
 **Recommendations:** back up your presets first, don't unplug the pedal or USB cable during the update, and read
-[docs/recovery.md](https://github.com/JonSnow1337/gp100-mods/blob/v0.6.1/docs/recovery.md) before flashing.
+[docs/recovery.md](https://github.com/JonSnow1337/gp100-mods/blob/v0.6.2/docs/recovery.md) before flashing.

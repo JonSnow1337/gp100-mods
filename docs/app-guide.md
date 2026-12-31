@@ -68,3 +68,8 @@ best with **Pedal > Sound and USB > Dry on the left, effects on the right**.
 
 **Pedal** in the left menu has what the pedal keeps for all presets: sound and USB, footswitches, tempo, drums and looper, and the limiter. Changes are stored at once.
 **Reset** has the factory reset, and a copy of the pedal's memory for a bug report.
+
+## When something goes wrong
+
+**Settings > Report a problem** packs the app's error log and a copy of the pedal's memory (your presets and settings) into one `.zip` and opens a filled-in GitHub issue. The app sends nothing by itself: you drag the file
+into the issue, and everybody can see it there.

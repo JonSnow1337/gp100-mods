@@ -73,7 +73,7 @@ ends the tuner; leaving the tuner on the pedal closes the window.
 
 ## From the computer
 
-* **Looper** at the bottom of the app: record, overdub, undo and redo of the last overdub (for loops up to about 22 s behind the effects, 45 s in front of them), stop, clear, the volumes, before or after the effects, drums. The footswitches go on working beside it. Count-in, what happens after recording and sync are in **Pedal settings**.
+* **Looper** at the bottom of the app: record, overdub, undo and redo of the last overdub (for loops up to about 22 s behind the effects, 45 s in front of them), stop, clear, the volumes, before or after the effects, drums. The footswitches go on working beside it. Count-in, what happens after recording and sync are in **Pedal > Drums and looper**.
 * **Pedal > Footswitches > Calibrate…:** heel down, toe down, press the toe switch. The same as GLOBAL > EXP Setting > Calibrate; nothing is changed before the last step.
 * **Effects, list of presets:** drag a preset (several chosen with Ctrl or Shift go together), or Alt with the arrow keys, or right click > *Move to slot…*. The presets in between move by one; the sound does not change.
 * **Pedal > Reset > Factory reset…:** as GLOBAL > Factory Reset, after a warning.
@@ -86,6 +86,8 @@ ends the tuner; leaving the tuner on the pedal closes the window.
   The first switch copies the jacks' settings, with the cabinets on; what you change after that belongs to the phones. While they are active, the volume in Play reads **Phones**. Both sets are saved, and so is the active one.
   The app's **Effects** page shows the active set in its **⋯** menu, at **Output**; the window switches between the two and changes everything in them.
   The pedal has one converter for all outputs: a set changes what you hear on the headphones *and* on the jacks. They cannot sound different at the same moment.
+* **EXP Setting:** the expression pedal's volume range, **Calibrate** and **Test Drive**: a car that revs with the pedal. Press hard on the toe to start it, rock the pedal
+  to rev, press hard again to switch it off. The pedal offers it after a calibration, too.
 * **Output Limiter:** on/off, threshold and ceiling.
 * **Global BPM:** one BPM for every patch (knob, tap tempo and the app change it). Play, Drums and the Looper show **G BPM** while it is on, and the drums follow it. Off gives each patch its own BPM back. On by default after a new install or factory reset (the app's Global BPM option can change that); an updated pedal keeps its setting.
 

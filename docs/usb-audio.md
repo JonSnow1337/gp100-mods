@@ -65,7 +65,7 @@ To undo it, delete the file and restart WirePlumber again.
 
 ## What to expect
 
-Measured on Linux with firmware 0.8.0, from the program's output through the pedal back to its input, the program's own buffer
+Measured on Linux, from the program's output through the pedal back to its input, the program's own buffer
 included, recording the dry guitar:
 
 | Way | Delay |

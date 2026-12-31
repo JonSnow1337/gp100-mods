@@ -17,7 +17,7 @@ your presets live and helps you practise.
 
 * **A free signal chain:** any effect in any position, as many as the pedal's power allows. 198 presets.
 * **Effects named after real gear**, or the classic names if you prefer.
-* **Forty-one new effects:** [what each one does](docs/new-effects.md).
+* **Forty-two new effects:** [what each one does](docs/new-effects.md).
 * **Two cabinets in one block**, with mic position, distance and room.
 * **NAM amp captures:** load your own.
 * **Your own effects:** wire them from blocks in the app.
@@ -45,7 +45,7 @@ Hear them on a guitar riff, then send them to one of 16 slots on the pedal.
 
 <img src="docs/img/app-tabs.png" width="100%" alt="The Tabs page: a song as tablature with the fretboard below it">
 
-* **Tabs:** open a Guitar Pro or MusicXML file, play it at any speed and get your playing marked.
+* **Tabs:** open a Guitar Pro, MusicXML or MIDI file, play it at any speed and get your playing marked.
 * **Exercises** for scales, chords and technique, a fretboard reference and a record of your progress.
 
 ## Install
