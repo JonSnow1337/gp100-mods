@@ -318,7 +318,7 @@ gp100_add_test(ui_palette ui/test_ui_palette.c)
 gp100_add_test(ui_runtime ui/test_ui_runtime.c)
 gp100_add_test(ui_live_runtime ui/test_ui_live_runtime.c)
 gp100_add_test(ui_momentary ui/test_ui_momentary.c)
-gp100_add_test(knob_ui ui/render/test_knob_ui.c)
+gp100_add_test(ui_kit ui/render/test_ui_kit.c)
 
 gp100_add_test(development_font ui/render/test_development_font.c)
 gp100_add_test(display_framebuffer ui/render/test_display_framebuffer.c)

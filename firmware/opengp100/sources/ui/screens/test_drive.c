@@ -2,6 +2,7 @@
 
 #include "assets/ui/test_drive_art.h"
 #include "audio/engine/car_engine.h"
+#include "ui/render/smooth_text.h"
 #include "ui/ui_geometry.h"
 
 #include <math.h>
@@ -212,8 +213,7 @@ static const char *title(void)
     return s.revs < 3u ? "Rock it to rev" : "Press hard again: off";
 }
 
-bool gp100_test_drive_render(gp100_display_canvas_t *canvas, const gp100_bitmap_font_t *font,
-                             const gp100_bitmap_font_t *small_font)
+bool gp100_test_drive_render(gp100_display_canvas_t *canvas)
 {
     const uint16_t ink = RGB(24, 16, 40);
     const float rpm = gp100_car_engine_rpm();
@@ -221,7 +221,7 @@ bool gp100_test_drive_render(gp100_display_canvas_t *canvas, const gp100_bitmap_
     const bool lit = running && (rpm > 4700.0f || gp100_car_engine_cranking());
     const int shake = running && rpm > 150.0f && (s.frame & 1u) != 0u ? -1 : 0;
 
-    if (canvas == NULL || font == NULL || small_font == NULL || canvas->width < GP100_UI_LOGICAL_WIDTH ||
+    if (canvas == NULL || canvas->width < GP100_UI_LOGICAL_WIDTH ||
         canvas->height < GP100_UI_LOGICAL_HEIGHT) {
         return false;
     }
@@ -233,27 +233,14 @@ bool gp100_test_drive_render(gp100_display_canvas_t *canvas, const gp100_bitmap_
     draw_smoke(canvas);
 
     (void)gp100_display_fill_rect(canvas, 0, 0, GP100_UI_LOGICAL_WIDTH, 16u, ink);
-    const gp100_text_style_t heading = {RGB(255, 222, 90), ink, GP100_TEXT_ALIGN_CENTER, true};
-    const gp100_text_style_t label = {RGB(240, 234, 244), ink, GP100_TEXT_ALIGN_LEFT, true};
-    (void)gp100_display_fill_rect(canvas, 3, 114, 154u, 12u, RGB(200, 190, 214));
-    (void)gp100_display_fill_rect(canvas, 4, 115, 152u, 10u, ink);
+    (void)gp100_display_fill_rect(canvas, 0, 111, GP100_UI_LOGICAL_WIDTH, 17u, ink);
     const int bars = (int)(rpm / GP100_CAR_ENGINE_MAX_RPM * 20.0f + 0.5f);
     for (int i = 0; i < 20; ++i) {
         const uint16_t color = i >= bars ? RGB(56, 46, 76) : i < 13 ? RGB(90, 220, 110)
                              : i < 17 ? RGB(255, 206, 50) : RGB(255, 60, 60);
-        (void)gp100_display_fill_rect(canvas, 35 + i * 6, 117, 5u, 6u, color);
+        gp100_round_box(canvas, 34.0f + (float)i * 6.0f, 115.0f, 5.0f, 9.0f, 1.5f, 0.0f, color, 255u);
     }
-    uint16_t width;
-    uint16_t height;
-    if (!gp100_display_measure_text(font, title(), &width, &height)) {
-        return false;
-    }
-    if (width > GP100_UI_LOGICAL_WIDTH - 4u) {
-        font = small_font;
-        (void)gp100_display_measure_text(font, title(), &width, &height);
-    }
-    const int title_y = (16 - (int)height) / 2;
-    (void)gp100_display_measure_text(small_font, "RPM", &width, &height);
-    return gp100_display_draw_text(canvas, font, 80, title_y, title(), &heading) &&
-           gp100_display_draw_text(canvas, small_font, 8, 120 - (int)height / 2, "RPM", &label);
+    (void)gp100_smooth_text(canvas, &gp100_smooth_medium, 80, 3, title(), 152, SMOOTH_CENTER, RGB(255, 222, 90));
+    (void)gp100_smooth_text(canvas, &gp100_smooth_small, 6, 116, "RPM", 30, SMOOTH_LEFT, RGB(240, 234, 244));
+    return true;
 }

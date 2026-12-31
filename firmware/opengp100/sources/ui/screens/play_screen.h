@@ -83,6 +83,8 @@ typedef struct gp100_play_screen_snapshot {
     uint8_t stomp_count[GP100_PLAY_STOMP_SWITCH_COUNT];
     gp100_play_effect_t stomp_effects[GP100_PLAY_STOMP_SWITCH_COUNT]
                                     [GP100_PATCH_MAX_BLOCKS];
+    uint8_t chain_count;       /* the effects of the preset in order; 0 for a preset of the original firmware */
+    gp100_play_effect_t chain[GP100_PATCH_MAX_BLOCKS];
     bool expression_active;
     gp100_play_effect_t expression_pedal;
     bool preset_modified;
@@ -202,8 +204,7 @@ bool gp100_play_screen_default_theme(
     const gp100_bitmap_font_t *small_font);
 
 /* The box asking to turn PARA again; also shown over the Looper screen. */
-bool gp100_play_screen_draw_unsaved_warning(gp100_display_canvas_t *canvas,
-                                            const gp100_play_screen_theme_t *theme);
+bool gp100_play_screen_draw_unsaved_warning(gp100_display_canvas_t *canvas);
 
 bool gp100_play_screen_render(
     gp100_display_canvas_t *canvas,

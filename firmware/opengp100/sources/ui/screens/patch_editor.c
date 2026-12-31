@@ -1,6 +1,5 @@
 #include "patch_editor.h"
 
-#include "ui/render/mode_chip.h"
 #include "ui/screens/play_screen.h"
 #include "ui/ui_palette.h"
 
@@ -781,12 +780,12 @@ gp100_edit_event_result_t gp100_patch_editor_handle(
 const char *gp100_patch_editor_mode_label(const gp100_patch_editor_t *editor, gp100_ui_mode_t mode)
 {
     switch (editor->picker) {
-    case GP100_PATCH_PICK_EFFECT: return editor->replacing ? "CHANGE EFFECT" : "ADD EFFECT";
-    case GP100_PATCH_PICK_ACTION: return "CHAIN MENU";
-    case GP100_PATCH_PICK_CLEAR_CONFIRM: return "CLEAR PRESET";
-    case GP100_PATCH_PICK_EXPRESSION: return "ASSIGN EXP";
-    case GP100_PATCH_PICK_KNOB_SWITCH: return "KNOB ON -/+";
-    default: return mode == GP100_UI_MODE_CONSTRUCT ? "SIGNAL CHAIN" : "EDIT";
+    case GP100_PATCH_PICK_EFFECT: return editor->replacing ? "CHANGE" : "ADD";
+    case GP100_PATCH_PICK_ACTION: return "MENU";
+    case GP100_PATCH_PICK_CLEAR_CONFIRM: return "CLEAR";
+    case GP100_PATCH_PICK_EXPRESSION: return "EXP";
+    case GP100_PATCH_PICK_KNOB_SWITCH: return "KNOB -/+";
+    default: return mode == GP100_UI_MODE_CONSTRUCT ? "CHAIN" : "EDIT";
     }
 }
 
@@ -818,7 +817,7 @@ static const char *limit_message(gp100_patch_result_t result)
 /* Group name that fits a knob column (the full name stays in the guide). */
 static const char *short_group_name(gp100_effect_group_t group)
 {
-    return group == GP100_EFFECT_GROUP_MODULATION ? "Modul." : gp100_effect_picker_group_name(group);
+    return group == GP100_EFFECT_GROUP_MODULATION ? "Modul." : group == GP100_EFFECT_GROUP_DYNAMICS ? "Dynam." : gp100_effect_picker_group_name(group);
 }
 
 static size_t append_number(char *out, size_t capacity, size_t length, size_t value)
@@ -912,6 +911,7 @@ bool gp100_patch_editor_render(
         screen.cards[pos] = (gp100_edit_chain_card_t){
             .family = block.family, .algorithm = block.algorithm,
             .present = true, .enabled = block.enabled,
+            .footswitches = construct ? (uint8_t)(block.footswitches & 3u) : 0u,
             .expression_assigned = construct &&
                 gp100_patch_expression_find(preset, block.id, GP100_PATCH_ANY_KNOB) < GP100_PATCH_EXPRESSION_LINKS
         };

@@ -1,3 +1,5 @@
+#include "tests/ui/ui_test.h"
+#include "ui/ui_palette.h"
 #include "assets/ui/development_font.h"
 #include "ui/render/effect_art.h"
 #include "ui/screens/play_screen.h"
@@ -14,23 +16,26 @@ static void write_u16(uint8_t *bytes, size_t offset, uint16_t value)
     bytes[offset + 1u] = (uint8_t)(value >> 8);
 }
 
+/* The frame of a footswitch's side: its upright line at the left edge. */
+static bool framed(const gp100_display_canvas_t *canvas, int side, uint16_t color)
+{
+    return ui_count(canvas->pixels, side == 0 ? 3 : 81, 45, 2, 30, color) == 30;
+}
+
 static bool test_stomp_frames(gp100_display_canvas_t *canvas,
                               const gp100_play_screen_theme_t *theme,
                               gp100_play_screen_snapshot_t snapshot)
 {
-    const uint16_t *frame_top = canvas->pixels + 59u * canvas->stride_pixels;
-    const uint16_t *frame_third_row = frame_top + 2u * canvas->stride_pixels;
+    const uint16_t accent = GP100_UI_ACCENT;
+    const uint16_t color = gp100_effect_art_accent(GP100_EFFECT_PRE_FX, 0u, theme->effect_rgb565[GP100_EFFECT_PRE_FX]);
 
-    /* The legacy fixture has a later effect enabled on the left. */
+    /* The legacy fixture has a later effect enabled on the left: the first one decides. */
     if (!gp100_play_screen_render(canvas, &snapshot, theme) ||
-        frame_top[12] != theme->track_rgb565 ||
-        frame_third_row[12] != theme->middle_rgb565 ||
-        frame_top[81] != theme->track_rgb565) {
+        framed(canvas, 0, accent) || framed(canvas, 1, accent)) {
         return false;
     }
     snapshot.effect_enabled[GP100_EFFECT_PRE_FX] = true;
-    if (!gp100_play_screen_render(canvas, &snapshot, theme) ||
-        frame_third_row[12] != theme->accent_rgb565) {
+    if (!gp100_play_screen_render(canvas, &snapshot, theme) || !framed(canvas, 0, accent)) {
         return false;
     }
 
@@ -40,8 +45,7 @@ static bool test_stomp_frames(gp100_display_canvas_t *canvas,
         .family = GP100_EFFECT_PRE_FX, .enabled = true
     };
     if (!gp100_play_screen_render(canvas, &snapshot, theme) ||
-        frame_top[12] != theme->middle_rgb565 ||
-        frame_third_row[90] != theme->accent_rgb565) {
+        framed(canvas, 0, color) || !framed(canvas, 1, color)) {
         return false;
     }
 
@@ -52,8 +56,7 @@ static bool test_stomp_frames(gp100_display_canvas_t *canvas,
         };
     }
     if (!gp100_play_screen_render(canvas, &snapshot, theme) ||
-        frame_third_row[21] != theme->accent_rgb565 ||
-        frame_top[99] != theme->accent_rgb565) {
+        !framed(canvas, 0, color) || !framed(canvas, 1, color)) {
         return false;
     }
 
@@ -61,15 +64,12 @@ static bool test_stomp_frames(gp100_display_canvas_t *canvas,
         snapshot.stomp_effects[0][i].enabled = !snapshot.stomp_effects[0][i].enabled;
     }
     if (!gp100_play_screen_render(canvas, &snapshot, theme) ||
-        frame_top[21] != theme->track_rgb565 ||
-        frame_third_row[21] != theme->middle_rgb565 ||
-        frame_top[99] != theme->accent_rgb565) {
+        framed(canvas, 0, color) || !framed(canvas, 1, color)) {
         return false;
     }
 
     snapshot.stomp_effects[0][0].algorithm = GP100_PATCH_UNKNOWN_ALGORITHM;
-    return gp100_play_screen_render(canvas, &snapshot, theme) &&
-        frame_third_row[21] == theme->accent_rgb565;
+    return gp100_play_screen_render(canvas, &snapshot, theme) && framed(canvas, 0, color);
 }
 
 static bool test_expression_icon(gp100_display_canvas_t *canvas,
@@ -80,9 +80,6 @@ static bool test_expression_icon(gp100_display_canvas_t *canvas,
     gp100_preset_record_t preset = *source;
     gp100_play_screen_snapshot_t snapshot;
     gp100_patch_block_t block;
-    bool silhouette[GP100_EFFECT_ART_WIDTH * GP100_EFFECT_ART_HEIGHT];
-    size_t painted = 0u;
-    size_t colored = 0u;
 
     gp100_patch_init(&preset);
     if (gp100_patch_insert(&preset, 0u, GP100_EFFECT_PRE_FX, 0u) != GP100_PATCH_OK ||
@@ -99,13 +96,8 @@ static bool test_expression_icon(gp100_display_canvas_t *canvas,
         snapshot.expression_active || !gp100_play_screen_render(canvas, &snapshot, theme)) {
         return false;
     }
-    for (size_t y = 6u; y < 6u + GP100_EFFECT_ART_HEIGHT; ++y) {
-        for (size_t x = 5u; x < 5u + GP100_EFFECT_ART_WIDTH; ++x) {
-            if (canvas->pixels[y * canvas->stride_pixels + x] != theme->top_rgb565) {
-                return false;
-            }
-        }
-    }
+    static uint16_t without[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT], enabled[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT];
+    memcpy(without, canvas->pixels, sizeof(without));
 
     if (!gp100_patch_expression_set_mode(&preset, GP100_EXPRESSION_PEDAL_EFFECT) ||
         !gp100_play_screen_snapshot_from_records(&snapshot, 0u, &preset, settings, false, false) ||
@@ -115,32 +107,16 @@ static bool test_expression_icon(gp100_display_canvas_t *canvas,
         !gp100_play_screen_render(canvas, &snapshot, theme)) {
         return false;
     }
-    for (size_t y = 0u; y < GP100_EFFECT_ART_HEIGHT; ++y) {
-        for (size_t x = 0u; x < GP100_EFFECT_ART_WIDTH; ++x) {
-            const uint16_t pixel = canvas->pixels[(y + 6u) * canvas->stride_pixels + x + 5u];
-            const bool ink = pixel != theme->top_rgb565;
-            silhouette[y * GP100_EFFECT_ART_WIDTH + x] = ink;
-            painted += ink;
-            colored += ink && pixel != theme->disabled_rgb565;
-        }
-    }
+    /* The effect on the expression pedal is the small picture top left, dark while it is off. */
+    memcpy(enabled, canvas->pixels, sizeof(enabled));
     block.enabled = false;
-    if (painted == 0u || colored == 0u || !gp100_patch_update(&preset, &block) ||
+    if (ui_changed(enabled, without, 5, 15, 19, 18) < 100 || !gp100_patch_update(&preset, &block) ||
         !gp100_play_screen_snapshot_from_records(&snapshot, 0u, &preset, settings, false, false) ||
         !snapshot.expression_active || snapshot.expression_pedal.enabled ||
         !gp100_play_screen_render(canvas, &snapshot, theme)) {
         return false;
     }
-    for (size_t y = 0u; y < GP100_EFFECT_ART_HEIGHT; ++y) {
-        for (size_t x = 0u; x < GP100_EFFECT_ART_WIDTH; ++x) {
-            const uint16_t expected = silhouette[y * GP100_EFFECT_ART_WIDTH + x]
-                ? theme->disabled_rgb565 : theme->top_rgb565;
-            if (canvas->pixels[(y + 6u) * canvas->stride_pixels + x + 5u] != expected) {
-                return false;
-            }
-        }
-    }
-    return true;
+    return ui_changed(canvas->pixels, enabled, 5, 15, 19, 18) > 100 && ui_changed(canvas->pixels, without, 5, 15, 19, 18) > 50;
 }
 
 int main(void)
@@ -235,30 +211,10 @@ int main(void)
         !gp100_play_screen_render(&canvas, &snapshot, &theme)) {
         return 5;
     }
-    if (pixels[0] != theme.top_rgb565 ||
-        pixels[58u * GP100_UI_LOGICAL_WIDTH] !=
-            theme.background_rgb565 ||
-        pixels[58u * GP100_UI_LOGICAL_WIDTH + 2u] !=
-            theme.middle_rgb565 ||
-        pixels[95u * GP100_UI_LOGICAL_WIDTH] != theme.bottom_rgb565 ||
-        pixels[12u * GP100_UI_LOGICAL_WIDTH + 62u] != theme.accent_rgb565 ||
-        pixels[25u * GP100_UI_LOGICAL_WIDTH + 62u] != theme.accent_rgb565 ||
-        pixels[14u * GP100_UI_LOGICAL_WIDTH + 13u] != theme.top_rgb565 ||
-        pixels[24u * GP100_UI_LOGICAL_WIDTH + 6u] != theme.top_rgb565 ||
-        pixels[6u * GP100_UI_LOGICAL_WIDTH + 6u] != theme.top_rgb565 ||
-        pixels[45u * GP100_UI_LOGICAL_WIDTH + 8u] != theme.top_rgb565 ||
-        pixels[62u * GP100_UI_LOGICAL_WIDTH + 79u] !=
-            theme.track_rgb565 ||
-        pixels[50u * GP100_UI_LOGICAL_WIDTH + 80u] !=
-            theme.accent_rgb565 ||
-        pixels[112u * GP100_UI_LOGICAL_WIDTH + 3u] !=
-            theme.accent_rgb565 ||
-        pixels[112u * GP100_UI_LOGICAL_WIDTH + 40u] !=
-            theme.track_rgb565 ||
-        pixels[112u * GP100_UI_LOGICAL_WIDTH + 57u] !=
-            theme.accent_rgb565 ||
-        pixels[112u * GP100_UI_LOGICAL_WIDTH + 90u] !=
-            theme.track_rgb565) {
+    /* The preset number large in the middle; three dials, lit as far as their values. */
+    if (ui_count(pixels, 45, 20, 70, 32, GP100_UI_ACCENT) < 400 ||
+        ui_count(pixels, 13, 86, 28, 26, GP100_UI_ACCENT) < 40 || ui_count(pixels, 13, 86, 28, 26, GP100_UI_TRACK) < 40 ||
+        ui_count(pixels, 66, 86, 28, 26, GP100_UI_ACCENT) < 20 || ui_count(pixels, 119, 86, 28, 26, GP100_UI_ACCENT) < 40) {
         return 6;
     }
     snapshot.footswitch_mode = GP100_FOOTSWITCH_MODE_STOMP;

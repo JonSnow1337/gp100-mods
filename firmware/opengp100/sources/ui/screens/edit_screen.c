@@ -2,8 +2,7 @@
 
 #include "audio/effects/cab/cabinet.h"
 
-#include "ui/render/knob_ui.h"
-#include "ui/render/mode_chip.h"
+#include "ui/render/ui_kit.h"
 
 #include "ui/render/effect_art.h"
 #include "ui/ui_palette.h"
@@ -14,26 +13,7 @@
 #include <math.h>
 #include <string.h>
 
-enum {
-    kChainY = 36,
-    kChainHeight = 45,
-    kChainCardWidth = 37,
-    kChainCardStride = 40,
-    kPanelY = 86,
-    kPanelHeight = 42,
-    kMaxActionMenuItems = 6,
-    kBarY = 106,
-    kBarWidth = 43,
-    kBarHeight = 4
-};
-
-static const int32_t slot_left[GP100_EDIT_PARAMETER_SLOTS] = {
-    1, 54, 109
-};
-
-static const int32_t slot_center[GP100_EDIT_PARAMETER_SLOTS] = {
-    25, 80, 134
-};
+enum { kMaxActionMenuItems = 6 };
 
 static bool copy_text(char *destination, size_t capacity, const char *source)
 {
@@ -696,7 +676,29 @@ bool gp100_edit_screen_snapshot_from_preset(
     }
     next.page_index = page_index;
 
-    if (!manage_signal_chain) {
+    next.chain_capacity = next.occupied_count = GP100_EDIT_CHAIN_SIZE;
+    for (size_t i = 0u; i < GP100_EDIT_CHAIN_SIZE; ++i) {
+        const gp100_effect_family_t family = next.chain[i];
+        uint32_t id;
+        const int index = gp100_preset_algorithm_id(preset, family, &id) ? (int)gp100_effect_algorithm_index(family, id) : -1;
+        next.cards[i] = (gp100_edit_chain_card_t){
+            .family = family, .algorithm = index < 0 ? GP100_PATCH_UNKNOWN_ALGORITHM : (uint16_t)index,
+            .present = true, .enabled = next.effect_enabled[family]
+        };
+    }
+    next.mode_label = manage_signal_chain ? "CHAIN" : "EDIT";
+    if (manage_signal_chain) {
+        static const char *const labels[] = {"ON/OFF", "Effect", "Order"};
+        static const char *const values[] = {"", "Change", "Move"};
+        for (slot_index = 0u; slot_index < GP100_EDIT_PARAMETER_SLOTS; ++slot_index) {
+            gp100_edit_parameter_slot_t *slot = &next.slots[slot_index];
+            slot->present = true;
+            slot->kind = slot_index == 0u ? GP100_EDIT_SLOT_EFFECT_ENABLED : GP100_EDIT_SLOT_ALGORITHM;
+            (void)copy_text(slot->label, sizeof(slot->label), labels[slot_index]);
+            (void)copy_text(slot->value, sizeof(slot->value), slot_index != 0u ? values[slot_index]
+                            : next.effect_enabled[next.selected_family] ? "ON" : "OFF");
+        }
+    } else {
         for (slot_index = 0u;
              slot_index < GP100_EDIT_PARAMETER_SLOTS;
              ++slot_index) {
@@ -773,78 +775,6 @@ bool gp100_edit_screen_default_theme(
     return true;
 }
 
-static bool draw_text(gp100_display_canvas_t *canvas,
-                      const gp100_bitmap_font_t *font,
-                      int32_t x,
-                      int32_t y,
-                      const char *text,
-                      gp100_text_alignment_t alignment,
-                      uint16_t foreground,
-                      uint16_t background)
-{
-    gp100_text_style_t style = {
-        foreground, background, alignment, true
-    };
-    return gp100_display_draw_text(
-        canvas, font, x, y, text, &style);
-}
-
-static void draw_border(gp100_display_canvas_t *canvas,
-                        int32_t x,
-                        int32_t y,
-                        int32_t width,
-                        int32_t height,
-                        uint16_t color)
-{
-    (void)gp100_display_draw_line(canvas, x, y,
-                                       x + width - 1, y, color);
-    (void)gp100_display_draw_line(canvas, x, y,
-                                       x, y + height - 1, color);
-    (void)gp100_display_draw_line(canvas, x + width - 1, y,
-                                       x + width - 1, y + height - 1, color);
-    (void)gp100_display_draw_line(canvas, x, y + height - 1,
-                                       x + width - 1, y + height - 1, color);
-}
-
-static void format_page(char output[8], size_t page, size_t total)
-{
-    size_t index = 0u;
-
-    output[index++] = (char)('0' + (page + 1u) / 10u);
-    if (output[0] == '0') {
-        index = 0u;
-    }
-    output[index++] = (char)('0' + (page + 1u) % 10u);
-    output[index++] = '/';
-    if (total >= 10u) {
-        output[index++] = (char)('0' + total / 10u);
-    }
-    output[index++] = (char)('0' + total % 10u);
-    output[index] = '\0';
-}
-
-static bool draw_fitted_text(gp100_display_canvas_t *canvas,
-                             const gp100_bitmap_font_t *font,
-                             int32_t x, int32_t y, const char *text,
-                             uint16_t max_width, uint16_t foreground,
-                             uint16_t background)
-{
-    char fitted[32];
-    uint16_t width;
-    uint16_t height;
-
-    if (!copy_text(fitted, sizeof(fitted), text)) {
-        return false;
-    }
-    size_t length = strlen(fitted);
-    while (gp100_display_measure_text(font, fitted, &width, &height) &&
-           width > max_width && length != 0u) {
-        fitted[--length] = '\0';
-    }
-    return draw_text(canvas, font, x, y, fitted, GP100_TEXT_ALIGN_CENTER,
-                     foreground, background);
-}
-
 static gp100_edit_screen_user_cab_name_fn s_userCabNames;
 
 void gp100_edit_screen_set_user_cab_names(gp100_edit_screen_user_cab_name_fn provider)
@@ -881,408 +811,164 @@ const char *gp100_edit_screen_model_name(gp100_effect_family_t family,
     return user_name;
 }
 
-static void format_page_label(char output[16], size_t page, size_t total)
-{
-    char number[8];
 
-    format_page(number, page, total);
-    memcpy(output, "PAGE ", 5u);
-    memcpy(output + 5, number, strlen(number) + 1u);
+/* ---- Drawing: the selected effect large in the middle, its neighbours on the cable beside it ---- */
+
+static uint16_t card_color(const gp100_edit_chain_card_t *card, const gp100_edit_screen_theme_t *theme)
+{
+    return card->algorithm == GP100_PATCH_UNKNOWN_ALGORITHM
+        ? theme->disabled_rgb565 : gp100_effect_art_accent(card->family, card->algorithm, theme->effect_rgb565[card->family]);
 }
 
-static uint16_t accent_color(const gp100_edit_screen_snapshot_t *snapshot,
-                             const gp100_edit_screen_theme_t *theme)
+static bool card_lit(const gp100_edit_chain_card_t *card)
 {
-    return snapshot->accent_rgb565 != 0u ? snapshot->accent_rgb565
-                                         : theme->selected_rgb565;
+    return card->enabled && gp100_effect_available(card->family, card->algorithm);
 }
 
-static bool render_header(gp100_display_canvas_t *canvas,
-                          const gp100_edit_screen_snapshot_t *snapshot,
+static void draw_card(const gp100_kit_t *k, const gp100_edit_chain_card_t *card, int x, int y, int scale,
+                      const gp100_edit_screen_theme_t *theme)
+{
+    gp100_effect_art_draw(k->c, x, y, (uint16_t)(scale * (int)GP100_EFFECT_ART_WIDTH), (uint16_t)(scale * (int)GP100_EFFECT_ART_HEIGHT),
+                          card->family, card->algorithm, theme->effect_rgb565[card->family], k->bg, card_lit(card));
+}
+
+/* A pedal further away: only its own pixels get darker, not the light and the cable around it. */
+static void draw_far_card(const gp100_kit_t *k, const gp100_edit_chain_card_t *card, int x, int y, unsigned dark,
                           const gp100_edit_screen_theme_t *theme)
 {
-    char code[GP100_PRESET_CODE_SIZE];
-    char page[16];
+    enum { width = GP100_EFFECT_ART_WIDTH, height = GP100_EFFECT_ART_HEIGHT };
+    uint16_t before[height][width];
+    for (int j = 0; j < height; ++j)
+        for (int i = 0; i < width; ++i) before[j][i] = gp100_get_pixel(k->c, x + i, y + j);
+    draw_card(k, card, x, y, 1, theme);
+    for (int j = 0; j < height; ++j)
+        for (int i = 0; i < width; ++i)
+            if (gp100_get_pixel(k->c, x + i, y + j) != before[j][i]) gp100_blend_pixel(k->c, x + i, y + j, k->bg, dark);
+}
 
-    if (!gp100_play_screen_patch_code(snapshot->logical_preset, code)) {
-        return false;
-    }
-    if (snapshot->native_chain) {
-        /* Mode name on a colored chip, page counter underneath (only for multi-page effects). */
-        format_page_label(page, snapshot->page_index, snapshot->page_count);
-        if (snapshot->mode_label != NULL &&
-            !gp100_mode_chip_draw(canvas, theme->small_font, snapshot->mode_label,
-                                  accent_color(snapshot, theme), theme->background_rgb565,
-                                  158, 1)) {
-            return false;
+static void draw_chain(const gp100_kit_t *k, const gp100_edit_screen_snapshot_t *snapshot, size_t stops,
+                       const gp100_edit_chain_card_t *card, uint16_t accent, const gp100_edit_screen_theme_t *theme)
+{
+    static const struct { int x; unsigned dark; } side[2] = {{12, 110u}, {-19, 180u}};
+    enum { kSideY = 40, kCableY = 53 };
+    const int at = (int)snapshot->selected_position;
+    const bool lit = card != NULL && card_lit(card);
+    uint16_t colors[GP100_EDIT_NATIVE_SIZE + 1u];
+    uint8_t alpha[GP100_EDIT_NATIVE_SIZE + 1u];
+
+    gp100_kit_glow(k, 80, 46, 80, 38, accent, lit ? (k->light ? 130u : 95u) : 28u);
+    gp100_blend_rect(k->c, 0, kCableY, (int)GP100_UI_LOGICAL_WIDTH, 2, k->faint, 255u);
+    for (int far = 1; far >= 0; --far) {
+        for (int sign = -1; sign <= 1; sign += 2) {
+            const int index = at + sign * (far + 1);
+            const int x = sign < 0 ? side[far].x : (int)GP100_UI_LOGICAL_WIDTH - 27 - side[far].x;
+            if (index < 0 || index >= (int)stops) continue;
+            if ((size_t)index < GP100_EDIT_NATIVE_SIZE && snapshot->cards[index].present) {
+                draw_far_card(k, &snapshot->cards[index], x, kSideY, side[far].dark, theme);
+            } else {
+                gp100_round_box(k->c, (float)x + 1.0f, kSideY + 1.0f, 25.0f, 25.0f, 4.0f, 0.0f, k->bg, 255u);
+                gp100_round_box(k->c, (float)x + 1.0f, kSideY + 1.0f, 25.0f, 25.0f, 4.0f, 1.0f, k->muted, 200u);
+                gp100_kit_plus(k, x + 14, kCableY + 1, 5, k->muted);
+            }
         }
-        if (snapshot->page_count > 1u &&
-            !draw_text(canvas, theme->small_font, 157, 15, page,
-                       GP100_TEXT_ALIGN_RIGHT,
-                       theme->foreground_rgb565, theme->background_rgb565)) {
-            return false;
+    }
+    if (card != NULL) {
+        draw_card(k, card, 53, 18, 2, theme);
+        int y = 19;
+        if (card->expression_assigned) {
+            (void)gp100_kit_text(k, GP100_KIT_TEXT, 112, y, "EXP", 40, SMOOTH_LEFT, k->fg);
+            y += 11;
+        }
+        if (card->footswitches != 0u) {
+            static const char *const label[4] = {"", "FS -", "FS +", "FS - +"};
+            (void)gp100_kit_text(k, GP100_KIT_TEXT, 112, y, label[card->footswitches & 3u], 40, SMOOTH_LEFT, k->fg);
         }
     } else {
-        format_page(page, snapshot->page_index, snapshot->page_count);
-        if (!draw_text(canvas, theme->small_font, 157, 4, page,
-                       GP100_TEXT_ALIGN_RIGHT,
-                       theme->foreground_rgb565, theme->background_rgb565) ||
-            (snapshot->mode_label != NULL &&
-             !draw_text(canvas, theme->small_font, 157, 19, snapshot->mode_label,
-                        GP100_TEXT_ALIGN_RIGHT, theme->selected_rgb565,
-                        theme->background_rgb565))) {
-            return false;
-        }
+        gp100_round_box(k->c, 56.0f, 19.0f, 48.0f, 48.0f, 8.0f, 0.0f, k->bg, 255u);
+        gp100_round_box(k->c, 56.0f, 19.0f, 48.0f, 48.0f, 8.0f, 2.0f, k->fg, 255u);
+        gp100_kit_plus(k, 80, 43, 10, k->fg);
     }
-    return draw_text(canvas, theme->large_font, 2, 1, code,
-                     GP100_TEXT_ALIGN_LEFT,
-                     theme->foreground_rgb565, theme->background_rgb565) &&
-           draw_text(canvas, theme->regular_font, 2, 19,
-                     snapshot->preset_name, GP100_TEXT_ALIGN_LEFT,
-                     theme->foreground_rgb565, theme->background_rgb565) &&
-           (!snapshot->preset_modified ||
-            draw_text(canvas, theme->regular_font, 50, 1, "*",
-                      GP100_TEXT_ALIGN_LEFT,
-                      theme->foreground_rgb565,
-                      theme->background_rgb565)) &&
-           (snapshot->selection_label == NULL ||
-            draw_fitted_text(canvas, theme->small_font, 80, 28,
-                             snapshot->selection_label, GP100_EDIT_NAME_WIDTH,
-                             theme->foreground_rgb565, theme->background_rgb565));
+    for (size_t i = 0u; i < stops; ++i) {
+        const gp100_edit_chain_card_t *stop = &snapshot->cards[i < GP100_EDIT_NATIVE_SIZE ? i : 0u];
+        const bool present = i < GP100_EDIT_NATIVE_SIZE && stop->present;
+        colors[i] = present ? card_color(stop, theme) : k->muted;
+        alpha[i] = present && card_lit(stop) ? 230u : 90u;
+    }
+    gp100_kit_ticks(k, 15, colors, alpha, stops, snapshot->selected_position);
 }
 
-static bool render_native_card(gp100_display_canvas_t *canvas,
-                               const gp100_edit_screen_snapshot_t *snapshot,
-                               const gp100_edit_screen_theme_t *theme,
-                               size_t position, int32_t x)
+static void draw_slots(const gp100_kit_t *k, const gp100_edit_screen_snapshot_t *snapshot, uint16_t accent)
 {
-    const gp100_edit_chain_card_t *card = &snapshot->cards[position];
-    const bool insertion = snapshot->manage_signal_chain &&
-                           position == snapshot->occupied_count;
-    const bool selected = position == snapshot->selected_position &&
-                          (card->present || insertion);
-    const bool available = card->present && gp100_effect_available(card->family, card->algorithm);
-    const bool enabled = available && card->enabled;
-    const int32_t middle = x + kChainCardWidth / 2;
-    const uint16_t accent = available ? theme->effect_rgb565[card->family]
-                                      : theme->track_rgb565;
-    /* Every unselected box looks the same; only the selected one (red) stands out, and a
-     * bypassed effect gets a darker border (and dimmed art). The family colour stays on the icon. */
-    uint16_t border = enabled ? theme->disabled_rgb565 : theme->track_rgb565;
-    if (selected) {
-        border = theme->chain_selection_rgb565;
-        draw_border(canvas, x + 1, kChainY + 1,
-                    kChainCardWidth - 2, kChainHeight - 2, border);
+    gp100_kit_knob_t knobs[GP100_EDIT_PARAMETER_SLOTS] = {{.kind = GP100_KIT_NONE}};
+    for (size_t i = 0u; i < GP100_EDIT_PARAMETER_SLOTS; ++i) {
+        const gp100_edit_parameter_slot_t *slot = &snapshot->slots[i];
+        if (!slot->present) continue;
+        knobs[i] = (gp100_kit_knob_t){.kind = GP100_KIT_CHOICE, .label = slot->label, .value = slot->value};
+        if (slot->kind == GP100_EDIT_SLOT_EFFECT_ENABLED || strcmp(slot->label, "Preview") == 0) {
+            knobs[i].kind = GP100_KIT_SWITCH;
+            knobs[i].ratio = strcmp(slot->value, "ON") == 0 ? 1.0f : 0.0f;
+        } else if (slot->kind == GP100_EDIT_SLOT_PARAMETER && slot->maximum > slot->minimum) {
+            knobs[i].kind = GP100_KIT_DIAL;
+            knobs[i].ratio = (slot->raw_value - slot->minimum) / (slot->maximum - slot->minimum);
+        }
     }
-    draw_border(canvas, x, kChainY, kChainCardWidth, kChainHeight, border);
-    if (card->present) {
-        char user_name[GP100_EDIT_SCREEN_USER_NAME_BYTES];
-        char label[6];
-        const char *name = gp100_effect_algorithm_short_name(card->family, card->algorithm);
-        if (name == NULL) {                 /* a user cabinet, or an effect that this build does not have */
-            name = gp100_edit_screen_model_name(card->family, card->algorithm, user_name);
-        }
-        const size_t length = strlen(name);
-        (void)copy_text(label, sizeof(label), name);
-        if (length > 5u &&
-            ((name[length - 1u] >= '0' && name[length - 1u] <= '9') ||
-             (name[length - 2u] >= '0' && name[length - 2u] <= '9'))) {
-            label[3] = name[length - 2u];
-            label[4] = name[length - 1u];
-        }
-        gp100_effect_art_draw(canvas, middle - 13, kChainY + 4,
-                               GP100_EFFECT_ART_WIDTH, GP100_EFFECT_ART_HEIGHT, card->family,
-                               card->algorithm, accent, theme->background_rgb565,
-                               enabled);
-        if (card->expression_assigned) {
-            const int32_t badge_x = x + kChainCardWidth - 22;
-            (void)gp100_display_fill_rect(canvas, badge_x, kChainY + 2, 20u, 8u,
-                                         theme->background_rgb565);
-            if (!draw_text(canvas, theme->small_font, badge_x + 1, kChainY + 2, "EXP",
-                           GP100_TEXT_ALIGN_LEFT, theme->selected_rgb565,
-                           theme->background_rgb565)) {
-                return false;
-            }
-        }
-        if (!available && !draw_text(canvas, theme->small_font, x + 4, kChainY + 2, "!",
-                                     GP100_TEXT_ALIGN_LEFT, theme->chain_selection_rgb565,
-                                     theme->background_rgb565)) {
-            return false;
-        }
-        return draw_fitted_text(canvas, theme->small_font, middle, kChainY + 33,
-                                label, GP100_EDIT_CARD_LABEL_WIDTH,
-                                enabled ? theme->foreground_rgb565 : theme->disabled_rgb565,
-                                theme->background_rgb565);
-    }
-    if (insertion) {
-        const uint16_t color = selected ? theme->selected_rgb565
-                                        : theme->disabled_rgb565;
-        (void)gp100_display_fill_rect(canvas, middle - 6, kChainY + 16, 13u, 2u, color);
-        (void)gp100_display_fill_rect(canvas, middle, kChainY + 10, 2u, 14u, color);
-        return draw_text(canvas, theme->small_font, middle, kChainY + 33, "ADD",
-                         GP100_TEXT_ALIGN_CENTER, color, theme->background_rgb565);
-    }
-    (void)gp100_display_fill_rect(canvas, middle - 3, kChainY + 20, 7u, 1u,
-                                  theme->track_rgb565);
-    return true;
+    gp100_kit_knobs(k, knobs, accent, false);
 }
 
-static bool render_chain(gp100_display_canvas_t *canvas,
-                         const gp100_edit_screen_snapshot_t *snapshot,
-                         const gp100_edit_screen_theme_t *theme)
-{
-    size_t window = snapshot->selected_position / GP100_EDIT_VISIBLE_EFFECTS;
-    size_t first = window * GP100_EDIT_VISIBLE_EFFECTS;
-    size_t visible;
-    const size_t capacity = snapshot->native_chain ? snapshot->chain_capacity
-                                                    : GP100_EDIT_CHAIN_SIZE;
-
-    for (visible = 0u; visible < GP100_EDIT_VISIBLE_EFFECTS; ++visible) {
-        size_t position = first + visible;
-        gp100_effect_family_t family;
-        uint16_t color;
-        int32_t x;
-
-        if (position >= capacity) {
-            break;
-        }
-        x = 1 + (int32_t)visible * kChainCardStride;
-        if (snapshot->native_chain) {
-            if (!render_native_card(canvas, snapshot, theme, position, x)) {
-                return false;
-            }
-            continue;
-        }
-        family = snapshot->chain[position];
-        color = snapshot->effect_enabled[family]
-                    ? theme->effect_rgb565[family]
-                    : theme->disabled_rgb565;
-        draw_border(canvas, x, kChainY, kChainCardWidth, kChainHeight,
-                    position == snapshot->selected_position
-                        ? theme->chain_selection_rgb565 : color);
-        if (position == snapshot->selected_position) {
-            draw_border(canvas, x + 1, kChainY + 1,
-                        kChainCardWidth - 2, kChainHeight - 2,
-                        theme->chain_selection_rgb565);
-        }
-        (void)gp100_display_fill_rect(
-            canvas, x + 5, kChainY + 5, kChainCardWidth - 10,
-            18u, color);
-        if (!draw_text(canvas, theme->small_font,
-                       x + kChainCardWidth / 2, kChainY + 28,
-                       gp100_play_screen_family_label(family),
-                       GP100_TEXT_ALIGN_CENTER, color,
-                       theme->background_rgb565)) {
-            return false;
-        }
-    }
-    if (window != 0u) {
-        (void)gp100_display_fill_triangle(
-            canvas, 1, 32, 8, 28, 8, 36, theme->foreground_rgb565);
-    }
-    const size_t reachable = snapshot->native_chain
-        ? snapshot->occupied_count + (snapshot->manage_signal_chain ? 1u : 0u)
-        : capacity;
-    if (first + GP100_EDIT_VISIBLE_EFFECTS < capacity &&
-        first + GP100_EDIT_VISIBLE_EFFECTS < reachable) {
-        (void)gp100_display_fill_triangle(
-            canvas, 159, 32, 152, 28, 152, 36, theme->foreground_rgb565);
-    }
-    return true;
-}
-
-static void render_bar(gp100_display_canvas_t *canvas,
-                       size_t slot_index,
-                       const gp100_edit_parameter_slot_t *slot,
-                       const gp100_edit_screen_theme_t *theme)
-{
-    float ratio;
-    uint16_t filled;
-
-    if (slot->maximum <= slot->minimum) {
-        return;
-    }
-    ratio = (slot->raw_value - slot->minimum) /
-            (slot->maximum - slot->minimum);
-    if (ratio < 0.0f) {
-        ratio = 0.0f;
-    } else if (ratio > 1.0f) {
-        ratio = 1.0f;
-    }
-    filled = (uint16_t)(ratio * (float)kBarWidth + 0.5f);
-    (void)gp100_display_fill_rect(
-        canvas, slot_left[slot_index], kBarY, kBarWidth, kBarHeight,
-        theme->track_rgb565);
-    if (filled != 0u) {
-        (void)gp100_display_fill_rect(
-            canvas, slot_left[slot_index], kBarY, filled, kBarHeight,
-            theme->selected_rgb565);
-    }
-}
-
-static bool render_parameter_panel(
-    gp100_display_canvas_t *canvas,
-    const gp100_edit_screen_snapshot_t *snapshot,
-    const gp100_edit_screen_theme_t *theme)
-{
-    size_t index;
-
-    (void)gp100_display_fill_rect(
-        canvas, 0, kPanelY, GP100_UI_LOGICAL_WIDTH, kPanelHeight,
-        theme->panel_rgb565);
-    if (snapshot->native_chain) {
-        (void)gp100_display_fill_rect(
-            canvas, 0, kPanelY, GP100_UI_LOGICAL_WIDTH, 2u,
-            accent_color(snapshot, theme));
-    }
-    if (snapshot->menu_items != NULL) {
-        /* More than three entries do not fit above the hint line as a list: two columns, read down then right. */
-        const bool columns = snapshot->menu_count > 3u;
-        const size_t rows = snapshot->menu_count > 4u ? 3u : 2u;
-        for (size_t item = 0; item < snapshot->menu_count; ++item) {
-            const int32_t x = columns && item >= rows ? 84 : columns ? 1 : 3;
-            const int32_t y = columns && rows == 2u ? 92 + (int32_t)(item % 2u) * 13
-                : columns ? 89 + (int32_t)(item % 3u) * 10 : 89 + (int32_t)item * 10;
-            const bool selected = item == snapshot->menu_selected;
-            const uint16_t color = selected ? theme->selected_rgb565
-                                            : theme->foreground_rgb565;
-            if (selected) {
-                (void)gp100_display_fill_rect(canvas, x, y - 1, columns ? (item >= rows ? 75u : 81u) : 154u, 10u, theme->value_rgb565);
-            }
-            if (!draw_text(canvas, theme->small_font, x + (columns ? 2 : 15), y,
-                           snapshot->menu_items[item], GP100_TEXT_ALIGN_LEFT,
-                           color, selected ? theme->value_rgb565 : theme->panel_rgb565)) {
-                return false;
-            }
-        }
-        return true;
-    }
-    if (snapshot->panel_title != NULL) {
-        return draw_fitted_text(canvas, theme->small_font, 80, 90,
-                                snapshot->panel_title, 154u,
-                                theme->foreground_rgb565, theme->panel_rgb565) &&
-               draw_fitted_text(canvas, theme->regular_font, 80, 103,
-                                snapshot->panel_value, 154u,
-                                theme->selected_rgb565, theme->panel_rgb565);
-    }
-    if (snapshot->manage_signal_chain && !snapshot->native_chain) {
-        const char *enabled = snapshot->effect_enabled[
-                                  snapshot->selected_family]
-                                  ? "On" : "Off";
-        return draw_text(canvas, theme->regular_font, 3, 89,
-                         "Manage Signal Chain",
-                         GP100_TEXT_ALIGN_LEFT,
-                         theme->foreground_rgb565, theme->panel_rgb565) &&
-               draw_text(canvas, theme->regular_font, 25, 110, enabled,
-                         GP100_TEXT_ALIGN_CENTER,
-                         theme->selected_rgb565, theme->value_rgb565) &&
-               draw_text(canvas, theme->regular_font, 80, 110, "Change",
-                         GP100_TEXT_ALIGN_CENTER,
-                         theme->selected_rgb565, theme->value_rgb565) &&
-               draw_text(canvas, theme->regular_font, 134, 110, "Move",
-                         GP100_TEXT_ALIGN_CENTER,
-                         theme->foreground_rgb565, theme->value_rgb565);
-    }
-    if (snapshot->native_chain) {
-        /* Knob columns: left = Quick 1, middle = Quick 2, right = Quick 3. */
-        unsigned columns = 0u;
-        for (index = 0u; index < GP100_EDIT_PARAMETER_SLOTS; ++index) {
-            columns |= snapshot->slots[index].present ? 1u << index : 0u;
-        }
-        for (index = 0u; index < GP100_EDIT_PARAMETER_SLOTS; ++index) {
-            const gp100_edit_parameter_slot_t *slot = &snapshot->slots[index];
-            const bool parameter = slot->kind == GP100_EDIT_SLOT_PARAMETER;
-            const gp100_knob_style_t style = {
-                theme->small_font, theme->value_rgb565, theme->foreground_rgb565,
-                parameter ? theme->foreground_rgb565 : accent_color(snapshot, theme),
-                accent_color(snapshot, theme), theme->track_rgb565
-            };
-            float ratio = -1.0f;
-
-            if (!slot->present) {
-                continue;
-            }
-            if (parameter && slot->maximum > slot->minimum) {
-                ratio = (slot->raw_value - slot->minimum) / (slot->maximum - slot->minimum);
-                ratio = ratio < 0.0f ? 0.0f : ratio;
-            }
-            if (!gp100_knob_box_draw(canvas, &style, index, columns, slot->label, slot->value, ratio)) {
-                return false;
-            }
-        }
-        return true;
-    }
-    for (index = 0u; index < GP100_EDIT_PARAMETER_SLOTS; ++index) {
-        const gp100_edit_parameter_slot_t *slot = &snapshot->slots[index];
-        uint16_t value_color;
-
-        if (!slot->present) {
-            continue;
-        }
-        value_color = slot->kind == GP100_EDIT_SLOT_PARAMETER
-                          ? theme->foreground_rgb565
-                          : theme->selected_rgb565;
-        if (!draw_fitted_text(canvas, theme->small_font, slot_center[index], 90,
-                             slot->label, 48u,
-                             theme->foreground_rgb565, theme->panel_rgb565) ||
-            !draw_fitted_text(canvas, theme->regular_font, slot_center[index], 111,
-                             slot->value, 48u, value_color, theme->value_rgb565)) {
-            return false;
-        }
-        if (slot->kind == GP100_EDIT_SLOT_PARAMETER) {
-            render_bar(canvas, index, slot, theme);
-        }
-    }
-    return true;
-}
-
-static bool render_hint(gp100_display_canvas_t *canvas,
-                        const gp100_edit_screen_snapshot_t *snapshot,
-                        const gp100_edit_screen_theme_t *theme)
-{
-    if (snapshot->hint == NULL) {
-        return true;
-    }
-    if (snapshot->native_chain && !snapshot->hint_is_warning) {
-        /* "[PARA] keep [EXIT] cancel": bracketed words are button chips. */
-        return gp100_hint_draw(canvas, theme->small_font, 3, 120, 154u, snapshot->hint,
-                               theme->foreground_rgb565, theme->background_rgb565,
-                               theme->disabled_rgb565, theme->panel_rgb565);
-    }
-    return draw_fitted_text(canvas, theme->small_font, 80, 121, snapshot->hint,
-                            156u, snapshot->hint_is_warning
-                                ? theme->chain_selection_rgb565 : theme->disabled_rgb565,
-                            theme->panel_rgb565);
-}
-
-/* GP100_UI_ASSET_REPLACEMENT: screen composition and widget geometry. */
 bool gp100_edit_screen_render(
     gp100_display_canvas_t *canvas,
     const gp100_edit_screen_snapshot_t *snapshot,
     const gp100_edit_screen_theme_t *theme)
 {
+    char code[GP100_PRESET_CODE_SIZE];
+
     if (canvas == NULL || snapshot == NULL || theme == NULL ||
         canvas->width < GP100_UI_LOGICAL_WIDTH ||
         canvas->height < GP100_UI_LOGICAL_HEIGHT ||
-        (!snapshot->native_chain && snapshot->selected_position >= GP100_EDIT_CHAIN_SIZE) ||
-        (snapshot->native_chain &&
-         (snapshot->chain_capacity > GP100_EDIT_NATIVE_SIZE ||
-          snapshot->selected_position >= snapshot->chain_capacity)) ||
+        snapshot->chain_capacity > GP100_EDIT_NATIVE_SIZE ||
+        snapshot->selected_position >= snapshot->chain_capacity ||
         snapshot->selected_family >= GP100_EFFECT_FAMILY_COUNT ||
         snapshot->page_count == 0u ||
         snapshot->page_index >= snapshot->page_count ||
         (snapshot->menu_items != NULL &&
          (snapshot->menu_count > kMaxActionMenuItems ||
           snapshot->menu_selected >= snapshot->menu_count)) ||
-        theme->regular_font == NULL || theme->large_font == NULL ||
-        theme->small_font == NULL) {
+        !gp100_play_screen_patch_code(snapshot->logical_preset, code)) {
         return false;
     }
-    (void)gp100_display_fill_rect(
-        canvas, 0, 0, GP100_UI_LOGICAL_WIDTH,
-        GP100_UI_LOGICAL_HEIGHT, theme->background_rgb565);
-    return render_header(canvas, snapshot, theme) &&
-           render_chain(canvas, snapshot, theme) &&
-           render_parameter_panel(canvas, snapshot, theme) &&
-           render_hint(canvas, snapshot, theme);
+    const gp100_kit_t k = gp100_kit_begin(canvas);
+    const gp100_edit_chain_card_t *card = &snapshot->cards[snapshot->selected_position];
+    size_t stops = snapshot->occupied_count;
+    /* The effect list already shows its effect behind the last one; the signal chain ends with the [+] place. */
+    if (snapshot->selected_position >= stops && card->present) stops = snapshot->selected_position + 1u;
+    if (snapshot->native_chain && snapshot->manage_signal_chain && stops < snapshot->chain_capacity) ++stops;
+    if (!card->present) card = NULL;
+    const uint16_t accent = card != NULL ? card_color(card, theme) : k.muted;
+    const char *name = snapshot->selection_label != NULL ? snapshot->selection_label : "";
+
+    draw_chain(&k, snapshot, stops, card, accent, theme);
+    gp100_kit_header(&k, code, snapshot->preset_name, snapshot->preset_modified, snapshot->mode_label,
+                     snapshot->accent_rgb565 != 0u ? snapshot->accent_rgb565 : theme->selected_rgb565);
+    if (snapshot->menu_items != NULL) {
+        const gp100_kit_list_t menu = {
+            .title = name, .names = snapshot->menu_items, .count = snapshot->menu_count,
+            .selected = snapshot->menu_selected, .accent = accent
+        };
+        gp100_kit_list(&k, &menu);
+    } else if (snapshot->panel_title != NULL && card == NULL) {
+        gp100_kit_name(&k, snapshot->panel_title, k.fg);
+        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 80, 92, snapshot->panel_value, 150, SMOOTH_CENTER, k.muted);
+    } else {
+        gp100_kit_name(&k, name, card != NULL && card_lit(card) ? k.fg : k.muted);
+        gp100_kit_pages(&k, snapshot->page_index, snapshot->page_count, accent);
+        if (snapshot->panel_title != NULL) {
+            const char *const lines[] = {snapshot->panel_value};
+            gp100_kit_message(&k, 72, 40, accent, snapshot->panel_title, lines, 1u);
+        } else {
+            draw_slots(&k, snapshot, accent);
+        }
+    }
+    if (snapshot->hint != NULL && snapshot->hint_is_warning) gp100_kit_warning(&k, snapshot->hint);
+    else gp100_kit_hint(&k, snapshot->hint);
+    return true;
 }

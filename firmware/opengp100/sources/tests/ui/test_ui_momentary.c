@@ -1,4 +1,6 @@
 /* Footswitch mode Momentary (#52): tap = stays switched, hold = switches back on release. */
+#include "tests/ui/ui_test.h"
+#include "ui/ui_palette.h"
 #include "app/firmware_runtime.h"
 #include "assets/ui/development_font.h"
 #include "ui/firmware_renderer.h"
@@ -374,19 +376,13 @@ static int right_footswitch_says_undo(void)
     const gp100_looper_screen_snapshot_t snapshot = {.engine = &looper, .preset_name = "Momentary"};
     gp100_looper_screen_theme_t theme;
     gp100_display_canvas_t canvas;
-    int accent = 0;
 
     if (!gp100_looper_screen_default_theme(&theme, gp100_development_font_5x7(), NULL) ||
         !gp100_display_canvas_init(&canvas, pixels, GP100_UI_LOGICAL_WIDTH, GP100_UI_LOGICAL_HEIGHT, GP100_UI_LOGICAL_WIDTH) ||
         !gp100_looper_screen_render(&canvas, &snapshot, &theme)) {
         return -1;
     }
-    for (size_t y = 76u; y < 90u; ++y) {
-        for (size_t x = 84u; x < 120u; ++x) {
-            accent += pixels[y * GP100_UI_LOGICAL_WIDTH + x] == theme.accent_rgb565;
-        }
-    }
-    return accent > 0;
+    return ui_count(pixels, 81, 66, 2, 10, GP100_UI_ACCENT) == 10;
 }
 
 static int test_looper_undo_before_the_effects(void)

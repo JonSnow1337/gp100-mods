@@ -1,3 +1,5 @@
+#include "tests/ui/ui_test.h"
+#include "ui/ui_palette.h"
 #include "ui/screens/save_screen.h"
 #include "ui/ui_runtime.h"
 
@@ -124,13 +126,10 @@ int main(void)
             &canvas, &state, "Old Name", &theme)) {
         return 8;
     }
-    if (pixels[0] != theme.background_rgb565 ||
-        pixels[94u * GP100_UI_LOGICAL_WIDTH + 3u] !=
-            theme.panel_rgb565 ||
-        pixels[94u * GP100_UI_LOGICAL_WIDTH + 57u] !=
-            theme.panel_rgb565 ||
-        pixels[94u * GP100_UI_LOGICAL_WIDTH + 111u] !=
-            theme.panel_rgb565) {
+    /* The slot large in the middle, the name in boxes under it, the letter at the cursor lit. */
+    if (ui_count(pixels, 40, 17, 80, 32, GP100_UI_MODE_SAVE_COLOR) < 400 ||
+        ui_count(pixels, 9, 65, 143, 17, GP100_UI_PANEL) < 1200 ||
+        ui_count(pixels, 9, 65, 143, 17, GP100_UI_ACCENT) < 100) {
         return 9;
     }
     event.code = gp100_encoder_event_code(

@@ -1,6 +1,6 @@
 #include "loop_drums_menu.h"
 #include "ui/ui_palette.h"
-#include "ui/render/knob_ui.h"
+#include "ui/render/ui_kit.h"
 #include "input/control_input.h"
 
 #include <stddef.h>
@@ -133,15 +133,6 @@ void gp100_loop_drums_menu_view_from_settings(
                          source == 1;
 }
 
-static bool draw_text(gp100_display_canvas_t *canvas, const gp100_bitmap_font_t *font,
-                      int32_t x, int32_t y, const char *text,
-                      gp100_text_alignment_t alignment, uint16_t foreground, uint16_t background)
-{
-    gp100_text_style_t style = {foreground, background, alignment, true};
-
-    return gp100_display_draw_text(canvas, font, x, y, text, &style);
-}
-
 /* "Patch 120" / "Drums 100" */
 static void tempo_text(char out[12], bool patch, bool global, uint16_t bpm)
 {
@@ -160,7 +151,7 @@ static void tempo_text(char out[12], bool patch, bool global, uint16_t bpm)
 
 bool gp100_loop_drums_menu_draw(gp100_display_canvas_t *canvas,
                                 const gp100_loop_drums_menu_view_t *view,
-                                const gp100_loop_drums_menu_theme_t *theme)
+                                uint16_t accent)
 {
     static const char *const names[GP100_LOOP_DRUMS_ROWS] = {
         "Tempo", "Count-in", "After rec", "Sync", "Drum bar", "Edit tone"};
@@ -170,8 +161,7 @@ bool gp100_loop_drums_menu_draw(gp100_display_canvas_t *canvas,
     static const char *const bar[2] = {"Show", "Hide"};
     char tempo[12];
 
-    if (canvas == NULL || view == NULL || theme == NULL ||
-        theme->regular_font == NULL || theme->small_font == NULL) {
+    if (canvas == NULL || view == NULL) {
         return false;
     }
     const uint8_t *v = view->value;
@@ -205,35 +195,15 @@ bool gp100_loop_drums_menu_draw(gp100_display_canvas_t *canvas,
     default:
         help = "Open the signal chain"; break;
     }
-    /* The whole screen: the screen's own top label would run into the wide chip. */
-    (void)gp100_display_fill_rect(canvas, 0, 0, 160u, 128u, theme->background_rgb565);
-    (void)gp100_display_fill_rect(canvas, 2, 17, 156u, 99u, theme->panel_rgb565);
-    (void)gp100_display_fill_rect(canvas, 2, 17, 156u, 2u, theme->top_rgb565);
-    for (uint8_t row = 0u; row < GP100_LOOP_DRUMS_ROWS; ++row) {
-        const int32_t y = 23 + (int32_t)row * 13;
-        const bool current = row == selected;
-        const uint16_t background = current ? theme->control_rgb565 : theme->panel_rgb565;
-        const uint16_t value_color = row == GP100_LOOP_DRUMS_ROW_SYNC && sync_idle ? GP100_UI_MUTED
-                                     : current ? theme->accent_rgb565 : GP100_UI_MUTED;
-
-        if (current) {
-            (void)gp100_display_fill_rect(canvas, 5, y - 2, 150u, 13u, theme->control_rgb565);
-        }
-        if (row == GP100_LOOP_DRUMS_ROW_EDIT_TONE) {
-            (void)gp100_display_draw_line(canvas, 6, y - 3, 153, y - 3, theme->control_rgb565);
-        }
-        if (!draw_text(canvas, theme->regular_font, 9, y, names[row], GP100_TEXT_ALIGN_LEFT,
-                       current ? theme->accent_rgb565 : theme->foreground_rgb565, background) ||
-            !draw_text(canvas, theme->regular_font, 151, y, values[row], GP100_TEXT_ALIGN_RIGHT,
-                       value_color, background)) {
-            return false;
-        }
-    }
-    return draw_text(canvas, theme->small_font, 80, 102, help, GP100_TEXT_ALIGN_CENTER,
-                     GP100_UI_MUTED, theme->panel_rgb565) &&
-           gp100_hint_draw(canvas, theme->small_font, 3, 120, 154u,
-                           selected == GP100_LOOP_DRUMS_ROW_EDIT_TONE
-                               ? "[PARA] open  [EXIT] back" : "[PARA] change  [EXIT] back",
-                           theme->foreground_rgb565, theme->background_rgb565, GP100_UI_MUTED,
-                           theme->background_rgb565);
+    const gp100_kit_t k = gp100_kit_over(canvas);
+    const gp100_kit_list_t list = {
+        .names = names, .values = values, .count = GP100_LOOP_DRUMS_ROWS, .selected = selected, .help = help, .accent = accent,
+        .idle = sync_idle ? 1u << GP100_LOOP_DRUMS_ROW_SYNC : 0u
+    };
+    /* The menu has its own title in the header of the screen it was opened from. */
+    gp100_blend_rect(canvas, 0, 0, 160, 14, k.bg, 255u);
+    gp100_kit_header(&k, NULL, NULL, false, "LOOP + DRUMS", accent);
+    gp100_kit_list(&k, &list);
+    gp100_kit_hint(&k, selected == GP100_LOOP_DRUMS_ROW_EDIT_TONE ? "[PARA] open  [EXIT] back" : "[PARA] change  [EXIT] back");
+    return true;
 }

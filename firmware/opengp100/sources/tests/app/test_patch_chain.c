@@ -6,7 +6,9 @@
 #include "audio/effects/extra/extra_effects.h"
 #include "storage/patch_chain.h"
 #include "ui/firmware_renderer.h"
-#include "ui/render/knob_ui.h"
+#include "ui/render/ui_kit.h"
+#include "ui/render/effect_art.h"
+#include "tests/ui/ui_test.h"
 #include "ui/screens/global_screen.h"
 #include "ui/screens/guide_screen.h"
 #include "ui/ui_palette.h"
@@ -252,42 +254,40 @@ static void test_native_render(void)
     assert(gp100_edit_screen_default_theme(&theme, gp100_development_font_10x14(),
                                           small, small));
     empty_patch(&preset);
+    static uint16_t before[160u * 128u];
+    const uint16_t foreground = GP100_UI_FOREGROUND;
+    /* No effect yet: a large [+] in the middle, in Edit and in the Signal Chain. */
     assert(gp100_patch_editor_render(&editor, GP100_UI_MODE_EDIT, &preset, 0u,
                                      false, &canvas, &theme));
-    assert(pixels[36u * 160u + 1u] == theme.track_rgb565);
-    assert(pixels[52u * 160u + 19u] == theme.background_rgb565);
+    assert(ui_count(pixels, 56, 19, 48, 48, foreground) > 200);
     assert(gp100_patch_editor_render(&editor, GP100_UI_MODE_CONSTRUCT, &preset, 0u,
                                      false, &canvas, &theme));
-    assert(pixels[36u * 160u + 1u] == theme.chain_selection_rgb565);
-    assert(pixels[52u * 160u + 19u] == theme.selected_rgb565);
-    assert(pixels[86u * 160u] == gp100_patch_editor_accent(&editor, GP100_UI_MODE_CONSTRUCT));   /* mode accent line */
-    assert(pixels[90u * 160u] == theme.panel_rgb565);
+    assert(ui_count(pixels, 56, 19, 48, 48, foreground) > 200);
 
+    /* Each effect has its own picture, also when the family color is the same. */
     assert(gp100_patch_insert(&preset, 0u, GP100_EFFECT_PRE_FX, 0u) == GP100_PATCH_OK);
     assert(gp100_patch_insert(&preset, 1u, GP100_EFFECT_PRE_FX, 6u) == GP100_PATCH_OK);
     assert(gp100_patch_editor_render(&editor, GP100_UI_MODE_EDIT, &preset, 0u,
                                      true, &canvas, &theme));
-    assert(pixels[52u * 160u + 99u] == theme.background_rgb565);
-    /* Each card uses its own drawing even when the family color is identical. */
-    unsigned changed_pixels = 0u;
-    for (size_t y = 40u; y < 65u; ++y) {
-        for (size_t x = 6u; x < 33u; ++x) {
-            changed_pixels += pixels[y * 160u + x] != pixels[y * 160u + x + 40u];
+    memcpy(before, pixels, sizeof(before));
+    editor.position = 1u;
+    assert(gp100_patch_editor_render(&editor, GP100_UI_MODE_EDIT, &preset, 0u,
+                                     true, &canvas, &theme));
+    assert(ui_changed(pixels, before, 53, 18, 54, 50) > 400);
+    editor.position = 0u;
+
+    /* The menu is one list; the chosen entry has the color of the effect. */
+    const uint16_t accent = gp100_effect_art_accent(GP100_EFFECT_PRE_FX, 0u, theme.effect_rgb565[GP100_EFFECT_PRE_FX]);
+    editor.picker = GP100_PATCH_PICK_ACTION;
+    for (unsigned action = 0u; action < GP100_PATCH_ACTION_COUNT; ++action) {
+        editor.action = (gp100_patch_action_t)action;
+        assert(gp100_patch_editor_render(&editor, GP100_UI_MODE_CONSTRUCT, &preset, 0u,
+                                         true, &canvas, &theme));
+        for (unsigned row = 0u; row < GP100_PATCH_ACTION_COUNT; ++row) {
+            const uint16_t color = pixels[(113u - 88u + 16u + row * 14u + 7u) * 160u + 145u];
+            assert(color == (row == action ? accent : theme.panel_rgb565));
         }
     }
-    assert(changed_pixels > 30u);
-
-    editor.picker = GP100_PATCH_PICK_ACTION;
-    editor.action = GP100_PATCH_ACTION_REMOVE;
-    assert(gp100_patch_editor_render(&editor, GP100_UI_MODE_CONSTRUCT, &preset, 0u,
-                                     true, &canvas, &theme));
-    assert(pixels[99u * 160u + 1u] == theme.value_rgb565);     /* selected entry (5 entries: two columns of three rows) */
-    assert(pixels[95u * 160u + 1u] == theme.panel_rgb565);
-    editor.action = GP100_PATCH_ACTION_CLEAR;                  /* last entry: right column, second row */
-    assert(gp100_patch_editor_render(&editor, GP100_UI_MODE_CONSTRUCT, &preset, 0u,
-                                     true, &canvas, &theme));
-    assert(pixels[99u * 160u + 84u] == theme.value_rgb565);
-    assert(pixels[99u * 160u + 1u] == theme.panel_rgb565);
 
     editor.position = 2u;
     editor.picker = GP100_PATCH_PICK_EFFECT;
@@ -295,7 +295,7 @@ static void test_native_render(void)
                                     &editor.group, &editor.choice));
     assert(gp100_patch_editor_render(&editor, GP100_UI_MODE_CONSTRUCT, &preset, 0u,
                                      true, &canvas, &theme));
-    assert(pixels[36u * 160u + 81u] == theme.chain_selection_rgb565);
+    assert(ui_count(pixels, 30, 71, 100, 11, GP100_UI_FOREGROUND) + ui_count(pixels, 30, 71, 100, 11, GP100_UI_MUTED) > 20);      /* the cabinet's name under its picture */
 }
 
 static void test_effect_picker_groups(void)
@@ -998,24 +998,20 @@ static void test_stomp_thumbnails(void)
     assert(screen.stomp_count[0] == 2u && screen.stomp_count[1] == 1u);
     assert(screen.stomp_effects[0][0].algorithm == 0u &&
            screen.stomp_effects[0][1].algorithm == 5u);
+    /* A footswitch whose first effect is on has a frame in its color; in a group each one that is on has a line below. */
+    const uint16_t left = gp100_effect_art_accent(GP100_EFFECT_PRE_FX, 0u, theme.effect_rgb565[GP100_EFFECT_PRE_FX]);
+    const uint16_t right = gp100_effect_art_accent(GP100_EFFECT_AMPLIFIER, 0u, theme.effect_rgb565[GP100_EFFECT_AMPLIFIER]);
     assert(gp100_play_screen_render(&canvas, &screen, &theme));
-    assert(pixels[61u * 160u + 21u] == theme.accent_rgb565);
-    assert(pixels[61u * 160u + 99u] == theme.accent_rgb565);
-    assert(pixels[86u * 160u + 43u] == theme.accent_rgb565);
-    assert(pixels[86u * 160u + 71u] != theme.accent_rgb565);
-    assert(pixels[86u * 160u + 135u] == theme.accent_rgb565);
+    assert(ui_count(pixels, 3, 45, 2, 30, left) == 30 && ui_count(pixels, 81, 45, 2, 30, right) == 30);
+    assert(ui_count(pixels, 3, 38, 76, 44, GP100_UI_ACCENT) == 20 && ui_count(pixels, 25, 38, 26, 44, GP100_UI_ACCENT) == 20);
 
     assert(gp100_play_footswitch(&settings, &preset, &logical_preset, 0u) ==
            GP100_PLAY_ACTION_PRESET_CHANGED);
     assert(gp100_play_screen_snapshot_from_records(
         &screen, logical_preset, &preset, &settings, false, false));
     assert(gp100_play_screen_render(&canvas, &screen, &theme));
-    assert(pixels[59u * 160u + 21u] == theme.track_rgb565);
-    assert(pixels[61u * 160u + 21u] == theme.middle_rgb565);
-    assert(pixels[61u * 160u + 99u] == theme.accent_rgb565);
-    assert(pixels[86u * 160u + 43u] != theme.accent_rgb565);
-    assert(pixels[86u * 160u + 71u] == theme.accent_rgb565);
-    assert(pixels[86u * 160u + 135u] == theme.accent_rgb565);
+    assert(ui_count(pixels, 3, 45, 2, 30, left) == 0 && ui_count(pixels, 81, 45, 2, 30, right) == 30);
+    assert(ui_count(pixels, 3, 38, 76, 44, GP100_UI_ACCENT) == 20 && ui_count(pixels, 52, 38, 26, 44, GP100_UI_ACCENT) == 20);
 
     empty_patch(&preset);
     for (size_t i = 0u; i < GP100_PATCH_V1_BLOCKS; ++i) {
@@ -1029,11 +1025,7 @@ static void test_stomp_thumbnails(void)
         &screen, logical_preset, &preset, &settings, false, false));
     assert(screen.stomp_count[0] == 8u && screen.stomp_count[1] == 8u);
     assert(gp100_play_screen_render(&canvas, &screen, &theme));
-    assert(pixels[89u * 160u + 73u] == theme.accent_rgb565);
-    assert(pixels[89u * 160u + 151u] == theme.accent_rgb565);
-    assert(pixels[90u * 160u + 77u] == theme.accent_rgb565);
-    assert(pixels[90u * 160u + 79u] == theme.track_rgb565);
-    assert(pixels[90u * 160u + 155u] == theme.accent_rgb565);
+    assert(ui_count(pixels, 3, 38, 76, 44, GP100_UI_ACCENT) == 8 * 9 && ui_count(pixels, 81, 38, 76, 44, GP100_UI_ACCENT) == 8 * 9);
 
     /* More than two rows: seven pedals and "+N" in the eighth place, nothing below the frame. */
     for (size_t i = GP100_PATCH_V1_BLOCKS; i < GP100_PATCH_MAX_BLOCKS; ++i) {
@@ -1047,7 +1039,7 @@ static void test_stomp_thumbnails(void)
         &screen, logical_preset, &preset, &settings, false, false));
     assert(screen.stomp_count[0] == GP100_PATCH_MAX_BLOCKS);
     assert(gp100_play_screen_render(&canvas, &screen, &theme));
-    assert(pixels[89u * 160u + 73u] != theme.accent_rgb565);   /* the eighth pedal is gone */
+    assert(ui_count(pixels, 3, 38, 76, 44, GP100_UI_ACCENT) == 7 * 9);   /* the eighth pedal is gone */
 }
 
 static void test_limits(void)
@@ -1753,11 +1745,11 @@ static void test_guide_and_help(void)
            runtime->ui.patch_editor.picker == GP100_PATCH_PICK_EFFECT);
     assert(memcmp(&runtime->preset, &previewed, sizeof(previewed)) == 0);
     for (size_t page = 0u; page < GP100_GUIDE_PAGE_COUNT; ++page) {
-        assert(gp100_guide_page_title(page) != NULL && gp100_guide_page_line(page, 0u) != NULL);
+        assert(gp100_guide_page_title(page) != NULL && gp100_guide_page_line(page, 0u) != NULL && gp100_guide_page_fits(page));
     }
 }
 
-static void test_mode_chips(void)
+static void test_mode_names(void)
 {
     static uint16_t pixels[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT];
     patch_fixture_t fixture = {0};
@@ -1770,7 +1762,7 @@ static void test_mode_chips(void)
     assert(gp100_display_canvas_init(&canvas, pixels, GP100_UI_LOGICAL_WIDTH,
                                      GP100_UI_LOGICAL_HEIGHT, GP100_UI_LOGICAL_WIDTH));
     assert(gp100_firmware_renderer_init_with_fonts(&renderer, gp100_development_font_10x14(), font, font));
-    /* One chip color per mode, at the same spot (top right). */
+    /* The name of the mode is top right, each in its own color. */
     const struct { gp100_ui_mode_t mode; uint16_t color; } chips[] = {
         {GP100_UI_MODE_PLAY, GP100_UI_MODE_PLAY_COLOR}, {GP100_UI_MODE_EDIT, GP100_UI_MODE_EDIT_COLOR},
         {GP100_UI_MODE_CONSTRUCT, GP100_UI_MODE_CHAIN_COLOR}, {GP100_UI_MODE_SAVE, GP100_UI_MODE_SAVE_COLOR},
@@ -1780,15 +1772,15 @@ static void test_mode_chips(void)
     for (size_t i = 0u; i < sizeof(chips) / sizeof(chips[0]); ++i) {
         assert(gp100_ui_runtime_set_mode(&runtime->ui, chips[i].mode, &runtime->preset, &runtime->settings));
         assert(gp100_firmware_renderer_render(&renderer, &canvas, runtime, NULL));
-        assert(pixels[2u * GP100_UI_LOGICAL_WIDTH + 156u] == chips[i].color);
+        assert(ui_count(pixels, 110, 2, 48, 11, chips[i].color) > 0);
     }
-    /* The picker is purple; the chip names the state. */
+    /* The picker is purple; the name tells the state. */
     assert(gp100_ui_runtime_set_mode(&runtime->ui, GP100_UI_MODE_EDIT, &runtime->preset, &runtime->settings));
     button(&fixture, GP100_BUTTON_EDIT, GP100_BUTTON_RELEASE);
     assert(runtime->ui.patch_editor.picker == GP100_PATCH_PICK_EFFECT);
     assert(gp100_firmware_renderer_render(&renderer, &canvas, runtime, NULL));
-    assert(pixels[2u * GP100_UI_LOGICAL_WIDTH + 156u] == GP100_UI_MODE_PICKER_COLOR);
-    assert(strcmp(gp100_patch_editor_mode_label(&runtime->ui.patch_editor, runtime->ui.mode), "CHANGE EFFECT") == 0);
+    assert(ui_count(pixels, 110, 2, 48, 11, GP100_UI_MODE_PICKER_COLOR) > 0);
+    assert(strcmp(gp100_patch_editor_mode_label(&runtime->ui.patch_editor, runtime->ui.mode), "CHANGE") == 0);
 }
 
 static void test_picker_knobs(void)
@@ -1848,15 +1840,6 @@ static void test_picker_knobs(void)
     assert(!runtime->ui.patch_editor.preview_muted);
 }
 
-/* Left box = Quick 1, middle = Quick 2, right = Quick 3: the lit circle of each box says which one. */
-static bool lit_circle(const uint16_t *pixels, size_t column, size_t circle, uint16_t color)
-{
-    const int32_t center = gp100_knob_box_center(column);
-    const int32_t x = center - 11 + (int32_t)circle * 8 + 2;
-    const int32_t y = GP100_KNOB_BOX_Y + 2 + 2;
-    return pixels[(size_t)y * GP100_UI_LOGICAL_WIDTH + (size_t)x] == color;
-}
-
 static void test_knob_columns(void)
 {
     static uint16_t pixels[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT];
@@ -1895,46 +1878,16 @@ static void test_knob_columns(void)
         }
         assert(gp100_patch_editor_render(&runtime->ui.patch_editor, runtime->ui.mode, &runtime->preset,
                                          0u, false, &canvas, &theme));
-        const uint16_t accent = gp100_patch_editor_accent(&runtime->ui.patch_editor, runtime->ui.mode);
-        /* The expression screen shows only Knob (Quick 1) while nothing is assigned. */
-        const size_t boxes = screen == 3 ? 1u : GP100_KNOB_COLUMNS;
-        for (size_t column = 0u; column < boxes; ++column) {
-            const size_t x = (size_t)gp100_knob_box_left(column) + 1u;
-            if (screen == 1 && column == 1u) {
-                /* Signal Chain: Quick 2 is unused, so no box is drawn there. */
-                assert(pixels[(size_t)(GP100_KNOB_BOX_Y + 12) * GP100_UI_LOGICAL_WIDTH + x] == theme.panel_rgb565);
-                continue;
-            }
-            assert(pixels[(size_t)(GP100_KNOB_BOX_Y + 12) * GP100_UI_LOGICAL_WIDTH + x] == theme.value_rgb565 ||
-                   pixels[(size_t)(GP100_KNOB_BOX_Y + 12) * GP100_UI_LOGICAL_WIDTH + x] == theme.track_rgb565);
-            for (size_t circle = 0u; circle < GP100_KNOB_COLUMNS; ++circle) {
-                assert(lit_circle(pixels, column, circle, accent) == (circle == column));
-            }
+        /* What a knob does is drawn above it: left = Quick 1, middle = Quick 2, right = Quick 3. Quick 2 does nothing in the
+         * Signal Chain; the expression screen shows only Knob (Quick 1) while nothing is assigned. */
+        const uint16_t background = gp100_kit_over(&canvas).bg;
+        for (int column = 0; column < 3; ++column) {
+            const bool used = screen == 3 ? column == 0 : screen != 1 || column != 1;
+            const int empty = ui_count(pixels, 27 + 53 * column - 12, 86, 24, 28, background);
+            assert(used ? empty < 24 * 28 - 60 : empty == 24 * 28);
         }
-        if (screen == 3) {
-            const size_t x = (size_t)gp100_knob_box_left(1) + 1u;
-            assert(pixels[(size_t)(GP100_KNOB_BOX_Y + 12) * GP100_UI_LOGICAL_WIDTH + x] == theme.panel_rgb565);
-        }
-        /* Button hints are chips: white block at the left edge of the bottom line. */
-        assert(pixels[121u * GP100_UI_LOGICAL_WIDTH + 4u] == theme.foreground_rgb565);
-    }
-}
-
-static void test_hint_chips(void)
-{
-    static uint16_t pixels[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT];
-    gp100_display_canvas_t canvas;
-    const gp100_bitmap_font_t *font = gp100_development_font_5x7();
-    assert(gp100_display_canvas_init(&canvas, pixels, GP100_UI_LOGICAL_WIDTH, GP100_UI_LOGICAL_HEIGHT,
-                                     GP100_UI_LOGICAL_WIDTH));
-    memset(pixels, 0, sizeof(pixels));
-    assert(gp100_hint_draw(&canvas, font, 3, 120, 154u, "[PARA] keep  [EXIT] cancel", 0xffffu, 0x0001u, 0x1234u, 0u));
-    assert(pixels[121u * GP100_UI_LOGICAL_WIDTH + 4u] == 0xffffu);        /* first chip */
-    /* A hint that is too wide loses its tail instead of running off the screen. */
-    memset(pixels, 0, sizeof(pixels));
-    assert(gp100_hint_draw(&canvas, font, 3, 120, 60u, "[PARA] keep  [EXIT] cancel", 0xffffu, 0x0001u, 0x1234u, 0u));
-    for (size_t x = 64u; x < GP100_UI_LOGICAL_WIDTH; ++x) {
-        assert(pixels[121u * GP100_UI_LOGICAL_WIDTH + x] == 0u);
+        /* The buttons stand in the bottom line. */
+        assert(ui_count(pixels, 0, 116, 60, 12, GP100_UI_TRACK) > 100);
     }
 }
 
@@ -2217,8 +2170,7 @@ static void test_expression_assignment(void)
     assert(gp100_edit_screen_default_theme(&theme, NULL, font, font));
     assert(gp100_patch_editor_render(&runtime->ui.patch_editor, runtime->ui.mode,
         &runtime->preset, 0u, true, &canvas, &theme));
-    assert(pixels[38u * GP100_UI_LOGICAL_WIDTH + 57u] == theme.selected_rgb565);
-    assert(pixels[38u * GP100_UI_LOGICAL_WIDTH + 17u] != theme.selected_rgb565);
+    assert(ui_count(pixels, 111, 18, 20, 10, GP100_UI_FOREGROUND) > 8);      /* EXP beside the picture */
 
     knob(&fixture, GP100_ENCODER_QUICK_3, false);
     assert(gp100_patch_block_at(&runtime->preset, 0u, &second));
@@ -2613,10 +2565,9 @@ int main(void)
     test_hold_edit_menu_and_undo();
     test_guide_and_help();
     test_menu_navigation();
-    test_mode_chips();
+    test_mode_names();
     test_picker_knobs();
     test_knob_columns();
-    test_hint_chips();
     test_stomp_thumbnails();
     test_limits();
     test_long_chain_random_edits();

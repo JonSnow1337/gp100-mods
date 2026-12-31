@@ -41,12 +41,15 @@ static void rect(const effect_art_t *art, int x, int y, int w, int h, uint16_t c
 static void line(const effect_art_t *art, int x1, int y1, int x2, int y2,
                  uint16_t color)
 {
-    (void)gp100_display_draw_line(
-        art->canvas,
-        art->x + x1 * art->width / (int32_t)GP100_EFFECT_ART_WIDTH,
-        art->y + y1 * art->height / (int32_t)GP100_EFFECT_ART_HEIGHT,
-        art->x + x2 * art->width / (int32_t)GP100_EFFECT_ART_WIDTH,
-        art->y + y2 * art->height / (int32_t)GP100_EFFECT_ART_HEIGHT, color);
+    const int thick = art->width >= 2 * (int32_t)GP100_EFFECT_ART_WIDTH ? 2 : 1;
+    for (int i = 0; i < thick * thick; ++i) {
+        (void)gp100_display_draw_line(
+            art->canvas,
+            art->x + i % thick + x1 * art->width / (int32_t)GP100_EFFECT_ART_WIDTH,
+            art->y + i / thick + y1 * art->height / (int32_t)GP100_EFFECT_ART_HEIGHT,
+            art->x + i % thick + x2 * art->width / (int32_t)GP100_EFFECT_ART_WIDTH,
+            art->y + i / thick + y2 * art->height / (int32_t)GP100_EFFECT_ART_HEIGHT, color);
+    }
 }
 
 static void dial(const effect_art_t *art, int x, int y)
@@ -405,13 +408,8 @@ static void draw_enclosure(const effect_art_t *art, gp100_effect_family_t family
     }
 }
 
-void gp100_effect_art_draw(gp100_display_canvas_t *canvas, int32_t x, int32_t y,
-                           uint16_t width, uint16_t height,
-                           gp100_effect_family_t family, uint16_t model,
-                           uint16_t accent, uint16_t background, bool enabled)
+uint16_t gp100_effect_art_accent(gp100_effect_family_t family, uint16_t model, uint16_t accent)
 {
-    const uint16_t dark = GP100_UI_RGB565(16, 20, 25);
-    const uint16_t light = GP100_UI_RGB565(252, 246, 228);
     if (family == GP100_EFFECT_PRE_FX && model == GP100_PRE_FX_LIMITTER) {
         accent = GP100_UI_RGB565(236, 153, 83);
 #if GP100_PROFILE_PRE_FX & (UINT64_C(1) << GP100_PRE_FX_STUDIO_COMP)
@@ -452,6 +450,17 @@ void gp100_effect_art_draw(gp100_display_canvas_t *canvas, int32_t x, int32_t y,
         default: break;
         }
     }
+    return accent;
+}
+
+void gp100_effect_art_draw(gp100_display_canvas_t *canvas, int32_t x, int32_t y,
+                           uint16_t width, uint16_t height,
+                           gp100_effect_family_t family, uint16_t model,
+                           uint16_t accent, uint16_t background, bool enabled)
+{
+    const uint16_t dark = GP100_UI_RGB565(16, 20, 25);
+    const uint16_t light = GP100_UI_RGB565(252, 246, 228);
+    accent = gp100_effect_art_accent(family, model, accent);
     const effect_art_t art = {
         .canvas = canvas, .x = x, .y = y,
         .width = width, .height = height,

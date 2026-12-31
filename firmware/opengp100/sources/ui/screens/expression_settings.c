@@ -1,6 +1,7 @@
 #include "expression_settings.h"
 
 #include "storage/expression_calibration_record.h"
+#include "ui/render/setting_icons.h"
 #include "ui/ui_palette.h"
 
 #include <string.h>
@@ -206,130 +207,93 @@ bool gp100_expression_settings_default_theme(
     return true;
 }
 
-static bool draw_text(gp100_display_canvas_t *canvas,
-                      const gp100_bitmap_font_t *font,
-                      int32_t x,
-                      int32_t y,
-                      const char *text,
-                      gp100_text_alignment_t alignment,
-                      uint16_t foreground,
-                      uint16_t background)
-{
-    gp100_text_style_t style = {
-        foreground, background, alignment, true
-    };
-    return gp100_display_draw_text(canvas, font, x, y, text, &style);
-}
-
-/* GP100_UI_ASSET_REPLACEMENT: screen composition and widget geometry. */
 bool gp100_expression_settings_render(
     gp100_display_canvas_t *canvas,
     const gp100_expression_settings_snapshot_t *snapshot,
     const gp100_expression_settings_theme_t *theme)
 {
-    static const int32_t centers[3] = {27, 80, 133};
-    size_t row;
-    size_t index;
+    static const gp100_setting_icon_t icons[GP100_EXPRESSION_MENU_ITEMS] = {GP100_ICON_EXPRESSION, GP100_ICON_CALIBRATE, GP100_ICON_CAR};
+    const uint16_t plain = GP100_UI_MODE_CHAIN_COLOR;
+    uint16_t colors[GP100_EXPRESSION_MENU_ITEMS];
+    gp100_kit_knob_t knobs[GP100_EXPRESSION_CONTROL_SLOTS] = {{.kind = GP100_KIT_NONE}};
 
     if (canvas == NULL || snapshot == NULL || theme == NULL ||
-        theme->regular_font == NULL || theme->small_font == NULL ||
         canvas->width < GP100_UI_LOGICAL_WIDTH ||
         canvas->height < GP100_UI_LOGICAL_HEIGHT ||
         (unsigned)snapshot->selected_item >= GP100_EXPRESSION_MENU_ITEMS) {
         return false;
     }
-    (void)gp100_display_fill_rect(
-        canvas, 0, 0, GP100_UI_LOGICAL_WIDTH,
-        GP100_UI_LOGICAL_HEIGHT, theme->background_rgb565);
-    if (!draw_text(canvas, theme->regular_font, 5, 7, "< EXP Setting",
-                   GP100_TEXT_ALIGN_LEFT, theme->foreground_rgb565,
-                   theme->background_rgb565)) {
-        return false;
+    const gp100_kit_t k = gp100_kit_begin(canvas);
+    const int at = (int)snapshot->selected_item;
+    gp100_kit_header(&k, NULL, "EXP pedal", false, "GLOBAL", GP100_UI_MODE_GLOBAL_COLOR);
+    for (size_t i = 0u; i < GP100_EXPRESSION_MENU_ITEMS; ++i) colors[i] = plain;
+    gp100_kit_ticks(&k, 15, colors, NULL, GP100_EXPRESSION_MENU_ITEMS, (size_t)at);
+    for (int item = at - 1; item <= at + 1; item += 2) {
+        if (item < 0 || item >= (int)GP100_EXPRESSION_MENU_ITEMS) continue;
+        gp100_setting_icon_draw(&k, icons[item], 80.0f + (float)(item - at) * 48.0f, 46.0f, 0.5f,
+                                gp100_kit_dim(&k, gp100_kit_ink(&k, plain), 120u), gp100_kit_dim(&k, k.fg, 120u), k.bg);
     }
-    for (row = 0u; row < GP100_EXPRESSION_MENU_ITEMS; ++row) {
-        index = row;
-        if (index == (size_t)snapshot->selected_item) {
-            (void)gp100_display_fill_rect(
-                canvas, 2, (int32_t)(25u + row * 18u), 154u, 17u,
-                theme->selected_rgb565);
-        }
-        if (!draw_text(canvas, theme->regular_font, 6,
-                       (int32_t)(27u + row * 18u), menu_names[index],
-                       GP100_TEXT_ALIGN_LEFT,
-                       index == (size_t)snapshot->selected_item
-                           ? theme->background_rgb565
-                           : theme->foreground_rgb565,
-                       index == (size_t)snapshot->selected_item
-                           ? theme->selected_rgb565
-                           : theme->background_rgb565)) {
-            return false;
-        }
+    gp100_setting_icon_draw(&k, icons[at], 80.0f, 43.0f, 1.05f, gp100_kit_ink(&k, plain), k.fg, k.bg);
+    gp100_kit_name(&k, menu_names[at], k.fg);
+    /* The other two entries only open something. */
+    const bool controls = snapshot->selected_item == GP100_EXPRESSION_VOLUME_RANGE;
+    for (size_t i = 0u; controls && i < GP100_EXPRESSION_CONTROL_SLOTS; ++i) {
+        const gp100_expression_control_t *control = &snapshot->controls[i];
+        if (!control->present) continue;
+        unsigned percent = 0u;
+        const char *digit = control->value;
+        while (*digit >= '0' && *digit <= '9') percent = percent * 10u + (unsigned)(*digit++ - '0');
+        knobs[i] = (gp100_kit_knob_t){.kind = digit != control->value ? GP100_KIT_DIAL : GP100_KIT_CHOICE,
+                                      .label = control->label, .value = control->value, .ratio = (float)percent / 100.0f};
     }
-    (void)gp100_display_fill_rect(
-        canvas, 2, 81, 156u, 47u, theme->panel_rgb565);
-    for (index = 0u; index < 3u; ++index) {
-        const gp100_expression_control_t *control =
-            &snapshot->controls[index];
-        if (!control->present) {
-            continue;
-        }
-        (void)gp100_display_fill_rect(
-            canvas, centers[index] - 22, 105, 44u, 19u,
-            theme->value_rgb565);
-        if (!draw_text(canvas, theme->small_font, centers[index], 87,
-                       control->label, GP100_TEXT_ALIGN_CENTER,
-                       theme->foreground_rgb565, theme->panel_rgb565) ||
-            !draw_text(canvas, theme->small_font, centers[index], 108,
-                       control->value, GP100_TEXT_ALIGN_CENTER,
-                       theme->selected_rgb565, theme->value_rgb565)) {
-            return false;
-        }
-    }
+    gp100_kit_knobs(&k, knobs, plain, false);
+    gp100_kit_hint(&k, controls ? "[EXIT] back" : "[PARA] open  [EXIT] back");
     return true;
 }
 
-/* GP100_UI_ASSET_REPLACEMENT: screen composition and widget geometry. */
 bool gp100_expression_calibration_render(
     gp100_display_canvas_t *canvas,
     const gp100_expression_calibration_t *calibration,
     const gp100_expression_settings_theme_t *theme)
 {
-    static const char *const instruction[] = {
-        "Lift pedal fully up", "Press pedal fully down", "Press strongly",
-        "Calibration saved", "Calibration failed", "Save failed"
-    };
-    static const char *const action[] = {
-        "Next", "Next", "Save", "PARA: yes   EXIT: no", "Retry", "Retry"
+    static const struct {
+        const char *title, *text, *hint;
+        float tilt;
+    } steps[] = {
+        [GP100_EXPRESSION_CALIBRATE_HEEL] = {"Heel all the way down", "Step 1 of 3", "[PARA] next  [EXIT] cancel", -1.0f},
+        [GP100_EXPRESSION_CALIBRATE_TOE] = {"Toe all the way down", "Step 2 of 3", "[PARA] next  [EXIT] cancel", 1.0f},
+        [GP100_EXPRESSION_CALIBRATE_SWITCH] = {"Press the toe hard", "Step 3 of 3", "[PARA] save  [EXIT] cancel", 1.25f},
+        [GP100_EXPRESSION_CALIBRATE_COMPLETE] = {"Calibration saved", "Take a test drive?", "[PARA] yes  [EXIT] no", 0.0f},
+        [GP100_EXPRESSION_CALIBRATE_FAILED] = {"Calibration failed", "Try it once more", "[PARA] try again  [EXIT] back", 0.0f},
+        [GP100_EXPRESSION_CALIBRATE_SAVE_FAILED] = {"Save failed", "Try it once more", "[PARA] try again  [EXIT] back", 0.0f}
     };
 
     if (canvas == NULL || calibration == NULL || theme == NULL ||
-        theme->regular_font == NULL || theme->small_font == NULL ||
         canvas->width < GP100_UI_LOGICAL_WIDTH ||
         canvas->height < GP100_UI_LOGICAL_HEIGHT ||
         (unsigned)calibration->step >
             GP100_EXPRESSION_CALIBRATE_SAVE_FAILED) {
         return false;
     }
-    (void)gp100_display_fill_rect(
-        canvas, 0, 0, GP100_UI_LOGICAL_WIDTH,
-        GP100_UI_LOGICAL_HEIGHT, theme->background_rgb565);
-    (void)gp100_display_fill_rect(
-        canvas, 2, 83, 156u, 43u, theme->panel_rgb565);
-    if (calibration->step == GP100_EXPRESSION_CALIBRATE_COMPLETE &&
-        !draw_text(canvas, theme->regular_font, 80, 65, "Take a test drive?",
-                   GP100_TEXT_ALIGN_CENTER, theme->selected_rgb565,
-                   theme->background_rgb565)) {
-        return false;
+    const gp100_kit_t k = gp100_kit_begin(canvas);
+    const unsigned step = (unsigned)calibration->step;
+    const uint16_t plain = step == GP100_EXPRESSION_CALIBRATE_COMPLETE ? GP100_UI_SUCCESS
+                           : step > GP100_EXPRESSION_CALIBRATE_COMPLETE ? GP100_UI_DANGER : GP100_UI_MODE_CHAIN_COLOR;
+    const uint16_t color = gp100_kit_ink(&k, plain);
+    gp100_kit_header(&k, NULL, "Calibrate EXP", false, "GLOBAL", GP100_UI_MODE_GLOBAL_COLOR);
+    gp100_pedal_side_draw(&k, 80.0f, 44.0f, 1.3f, steps[step].tilt, color, k.fg);
+    if (step <= GP100_EXPRESSION_CALIBRATE_SWITCH) {         /* where to press */
+        const float x = step == GP100_EXPRESSION_CALIBRATE_HEEL ? 53.0f : 107.0f;
+        gp100_thick_line(canvas, x, 18.0f, x, 29.0f, 2.4f, k.fg, 255u);
+        gp100_thick_line(canvas, x - 4.0f, 25.0f, x, 29.5f, 2.4f, k.fg, 255u);
+        gp100_thick_line(canvas, x + 4.0f, 25.0f, x, 29.5f, 2.4f, k.fg, 255u);
+        if (step == GP100_EXPRESSION_CALIBRATE_SWITCH) {
+            gp100_thick_line(canvas, x - 4.0f, 18.0f, x, 22.5f, 2.4f, k.fg, 255u);
+            gp100_thick_line(canvas, x + 4.0f, 18.0f, x, 22.5f, 2.4f, k.fg, 255u);
+        }
     }
-    return draw_text(canvas, theme->regular_font, 5, 7, "< Calibrate",
-                     GP100_TEXT_ALIGN_LEFT, theme->foreground_rgb565,
-                     theme->background_rgb565) &&
-           draw_text(canvas, theme->regular_font, 80, 49,
-                     instruction[(unsigned)calibration->step],
-                     GP100_TEXT_ALIGN_CENTER, theme->foreground_rgb565,
-                     theme->background_rgb565) &&
-           draw_text(canvas, theme->regular_font, 80, 98,
-                     action[(unsigned)calibration->step],
-                     GP100_TEXT_ALIGN_CENTER, theme->foreground_rgb565,
-                     theme->panel_rgb565);
+    (void)gp100_kit_text(&k, GP100_KIT_BIG, 80, 78, steps[step].title, 152, SMOOTH_CENTER, k.fg);
+    (void)gp100_kit_text(&k, GP100_KIT_TEXT, 80, 98, steps[step].text, 152, SMOOTH_CENTER, k.muted);
+    gp100_kit_hint(&k, steps[step].hint);
+    return true;
 }

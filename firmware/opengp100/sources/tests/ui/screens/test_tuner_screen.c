@@ -1,3 +1,4 @@
+#include "tests/ui/ui_test.h"
 #include "ui/screens/tuner_screen.h"
 #include "ui/ui_palette.h"
 
@@ -10,7 +11,6 @@ static const gp100_bitmap_font_t empty_font = {
     5u,
 };
 
-#define PIXEL(x, y) pixels[(y) * GP100_UI_LOGICAL_WIDTH + (x)]
 
 static gp100_tuner_screen_event_result_t send(gp100_tuner_model_t *model,
                                               gp100_settings_record_t *settings,
@@ -51,38 +51,38 @@ int main(void)
         return 1;
     }
 
-    /* Chromatic, no signal: no needle, green zone drawn. */
+    /* The ring is open at the bottom: left half flat, right half sharp, in tune at the top. */
+    #define LEFT(color) ui_count(pixels, 39, 20, 37, 62, color)
+    #define RIGHT(color) ui_count(pixels, 85, 20, 37, 62, color)
+    #define TOP(color) ui_count(pixels, 74, 13, 13, 12, color)
+    /* Chromatic, no signal: an empty ring. */
     if (!gp100_tuner_screen_render(&canvas, &model, &theme) ||
-        PIXEL(0, 0) != theme.background_rgb565 ||
-        PIXEL(77, 88) != GP100_UI_RGB565(34, 70, 48) ||
-        PIXEL(80, 88) != theme.in_tune_rgb565 ||
-        PIXEL(2, 110) != theme.background_rgb565) {
+        LEFT(theme.far_marker_rgb565) != 0 || RIGHT(theme.far_marker_rgb565) != 0 ||
+        LEFT(GP100_UI_TRACK) < 200 || RIGHT(GP100_UI_TRACK) < 200) {
         return 2;
     }
 
-    /* -20 cents: red needle left of centre (x = 80 - 28), right arrow dark. */
+    /* -20 cents: red on the left, nothing on the right. */
     model.reading.valid = true;
     model.reading.stable_note_index = 53u;
     model.reading.target_note_index = 53u;
     model.reading.target_cents = -20.0f;
     if (!gp100_tuner_screen_render(&canvas, &model, &theme) ||
-        PIXEL(52, 91) != theme.far_marker_rgb565 ||
-        PIXEL(42, 36) != theme.far_marker_rgb565 ||
-        PIXEL(118, 36) != theme.control_background_rgb565) {
+        LEFT(theme.far_marker_rgb565) < 50 || RIGHT(theme.far_marker_rgb565) != 0) {
         return 3;
     }
-    /* +2 cents: in tune, green needle near the centre and both arrows green. */
+    const int left_at_20 = LEFT(theme.far_marker_rgb565);
+    /* +2 cents: in tune, the green marker at the top, no red. */
     model.reading.target_cents = 2.0f;
     if (!gp100_tuner_screen_render(&canvas, &model, &theme) ||
-        PIXEL(83, 91) != theme.in_tune_rgb565 ||
-        PIXEL(42, 36) != theme.in_tune_rgb565 ||
-        PIXEL(118, 36) != theme.in_tune_rgb565) {
+        TOP(theme.in_tune_rgb565) < 40 ||
+        LEFT(theme.far_marker_rgb565) != 0 || RIGHT(theme.far_marker_rgb565) != 0) {
         return 4;
     }
-    /* Far past +50: needle pinned at the right end. */
+    /* Far past +50: the whole right side, not further. */
     model.reading.target_cents = 200.0f;
     if (!gp100_tuner_screen_render(&canvas, &model, &theme) ||
-        PIXEL(153, 91) != theme.far_marker_rgb565) {
+        RIGHT(theme.far_marker_rgb565) < 2 * left_at_20 || LEFT(theme.far_marker_rgb565) != 0) {
         return 5;
     }
 
@@ -151,7 +151,7 @@ int main(void)
     if (send(&model, &settings, release(GP100_BUTTON_EDIT), &next_mode) !=
             GP100_TUNER_SCREEN_EVENT_VIEW_CHANGED ||
         !model.menu_open || !gp100_tuner_screen_render(&canvas, &model, &theme) ||
-        PIXEL(4, 17) != GP100_UI_MODE_TUNER_COLOR ||
+        ui_count(pixels, 8, 14, 144, 100, GP100_UI_MODE_TUNER_COLOR) < 1000 ||
         send(&model, &settings, release(GP100_BUTTON_PARA), &next_mode) !=
             GP100_TUNER_SCREEN_EVENT_SETTINGS_CHANGED ||
         model.tuning != 4u || model.string_manual ||

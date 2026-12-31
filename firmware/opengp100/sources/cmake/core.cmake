@@ -64,8 +64,10 @@ add_library(gp100_core STATIC
     ui/screens/effect_picker.c
     ui/screens/guide_screen.c
     ui/render/effect_art.c
-    ui/render/mode_chip.c
-    ui/render/knob_ui.c
+    ui/render/smooth_text.c
+    ui/render/smooth_fonts.c
+    ui/render/ui_kit.c
+    ui/render/setting_icons.c
     ui/screens/patch_editor.c
     storage/expression_calibration_record.c
     input/expression_event.c

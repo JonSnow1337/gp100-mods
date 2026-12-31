@@ -1,6 +1,7 @@
 #include "save_screen.h"
 
 #include "play_screen.h"
+#include "ui/render/ui_kit.h"
 #include "ui/ui_palette.h"
 
 #include <string.h>
@@ -289,109 +290,71 @@ bool gp100_save_screen_default_theme(
     return true;
 }
 
-static bool draw_text(gp100_display_canvas_t *canvas,
-                      const gp100_bitmap_font_t *font,
-                      int32_t x,
-                      int32_t y,
-                      const char *text,
-                      gp100_text_alignment_t alignment,
-                      uint16_t foreground,
-                      uint16_t background)
-{
-    gp100_text_style_t style = {
-        foreground, background, alignment, true
-    };
-    return gp100_display_draw_text(canvas, font, x, y, text, &style);
-}
-
-/* GP100_UI_ASSET_REPLACEMENT: screen composition and widget geometry. */
 bool gp100_save_screen_render(
     gp100_display_canvas_t *canvas,
     const gp100_save_screen_state_t *state,
     const char *destination_name,
     const gp100_save_screen_theme_t *theme)
 {
-    static const int32_t panel_left[3] = {3, 57, 111};
-    static const int32_t panel_center[3] = {26, 80, 134};
-    static const char *const panel_label[3] = {"Letter", "Cursor", "EDIT del"};
-    char code[GP100_PRESET_CODE_SIZE];
-    char prefix[GP100_SAVE_NAME_CHARACTERS + 1u];
-    int32_t cursor_x;
-    size_t index;
-    uint16_t name_width;
-    uint16_t prefix_width;
-    uint16_t ignored_height;
+    enum { kCell = 13 };
+    char code[GP100_PRESET_CODE_SIZE], other[GP100_PRESET_CODE_SIZE];
 
     if (canvas == NULL || !valid_state(state) || destination_name == NULL ||
         theme == NULL || canvas->width < GP100_UI_LOGICAL_WIDTH ||
         canvas->height < GP100_UI_LOGICAL_HEIGHT ||
-        theme->large_font == NULL || theme->regular_font == NULL ||
-        theme->small_font == NULL) {
+        !gp100_play_screen_patch_code(state->destination, code)) {
         return false;
     }
-    if (!gp100_play_screen_patch_code(state->destination, code)) {
-        return false;
-    }
-    (void)gp100_display_fill_rect(
-        canvas, 0, 0, GP100_UI_LOGICAL_WIDTH,
-        GP100_UI_LOGICAL_HEIGHT, theme->background_rgb565);
+    const gp100_kit_t k = gp100_kit_begin(canvas);
+    const uint16_t red = GP100_UI_MODE_SAVE_COLOR, accent = gp100_kit_ink(&k, GP100_UI_ACCENT);
+    gp100_kit_header(&k, NULL, "Save to", false, "SAVE", red);
+    (void)gp100_smooth_text(canvas, GP100_KIT_HUGE, 80, 17, code, 100, SMOOTH_CENTER, gp100_kit_ink(&k, red));
+    (void)gp100_kit_text(&k, GP100_KIT_TEXT, 80, 52, state->destination == state->source ? "this preset" : destination_name,
+                            120, SMOOTH_CENTER, k.muted);
     if (state->confirming) {
-        const char *lines[] = {"Overwrite slot?", code, destination_name, "Replace with", state->name,
-                               "SAVE overwrite", "EXIT back"};
-        for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); ++i) {
-            if (!draw_text(canvas, theme->regular_font, 80, 14 + (int32_t)i * 16, lines[i],
-                           GP100_TEXT_ALIGN_CENTER, i == 0 || i == 5 ? theme->delete_rgb565 :
-                           theme->foreground_rgb565, theme->background_rgb565)) return false;
-        }
+        gp100_blend_rect(canvas, 0, 14, 160, 114, k.bg, 170u);
+        gp100_round_box(canvas, 8.0f, 24.0f, 144.0f, 84.0f, 6.0f, 0.0f, k.panel, 255u);
+        gp100_round_box(canvas, 8.0f, 24.0f, 144.0f, 84.0f, 6.0f, 1.5f, gp100_kit_ink(&k, red), 255u);
+        char question[24] = "Overwrite ";
+        size_t length = 10u;
+        for (const char *from = code; *from != '\0'; ++from) question[length++] = *from;
+        question[length++] = '?';
+        question[length] = '\0';
+        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 80, 31, question, 130, SMOOTH_CENTER, gp100_kit_ink(&k, red));
+        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 80, 50, destination_name, 130, SMOOTH_CENTER, k.muted);
+        gp100_thick_line(canvas, 80.0f, 66.0f, 80.0f, 76.0f, 1.6f, k.muted, 255u);
+        gp100_thick_line(canvas, 76.0f, 72.5f, 80.0f, 76.5f, 1.6f, k.muted, 255u);
+        gp100_thick_line(canvas, 84.0f, 72.5f, 80.0f, 76.5f, 1.6f, k.muted, 255u);
+        (void)gp100_kit_text(&k, GP100_KIT_BIG, 80, 84, state->name, 130, SMOOTH_CENTER, k.fg);
+        gp100_kit_hint(&k, "[SAVE] overwrite  [EXIT] back");
         return true;
     }
-    if (!draw_text(canvas, theme->large_font, 4, 3, "SAVE",
-                   GP100_TEXT_ALIGN_LEFT, theme->foreground_rgb565,
-                   theme->background_rgb565) ||
-        !draw_text(canvas, theme->large_font, 80, 24, code,
-                   GP100_TEXT_ALIGN_CENTER, theme->foreground_rgb565,
-                   theme->background_rgb565) ||
-        !draw_text(canvas, theme->regular_font, 80, 43, destination_name,
-                   GP100_TEXT_ALIGN_CENTER, theme->foreground_rgb565,
-                   theme->background_rgb565) ||
-        !draw_text(canvas, theme->regular_font, 80, 66, state->name,
-                   GP100_TEXT_ALIGN_CENTER, theme->foreground_rgb565,
-                   theme->background_rgb565)) {
-        return false;
+    if (gp100_play_screen_patch_code(wrapped_index((uint8_t)state->destination, -1, GP100_USER_PRESETS), other))
+        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 22, 29, other, 40, SMOOTH_CENTER, k.muted);
+    if (gp100_play_screen_patch_code(wrapped_index((uint8_t)state->destination, 1, GP100_USER_PRESETS), other))
+        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 138, 29, other, 40, SMOOTH_CENTER, k.muted);
+
+    /* The name, one box per letter. */
+    const int length = (int)strlen(state->name);
+    const int left = 80 - kCell * (int)GP100_SAVE_NAME_CHARACTERS / 2;
+    for (int i = 0; i < (int)GP100_SAVE_NAME_CHARACTERS; ++i) {
+        const bool here = i == state->cursor;
+        const char letter[2] = {i < length ? state->name[i] : ' ', '\0'};
+        const int x = left + i * kCell;
+        gp100_round_box(canvas, (float)x, 65.0f, (float)kCell - 1.0f, 17.0f, 3.0f, 0.0f, here ? accent : k.panel, 255u);
+        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, x + kCell / 2, 69, letter, 16, SMOOTH_CENTER, here ? k.bg : k.fg);
     }
-    (void)gp100_display_fill_triangle(
-        canvas, 29, 34, 36, 29, 36, 39, theme->foreground_rgb565);
-    (void)gp100_display_fill_triangle(
-        canvas, 131, 34, 124, 29, 124, 39, theme->foreground_rgb565);
-    memcpy(prefix, state->name, state->cursor);
-    prefix[state->cursor] = '\0';
-    if (!gp100_display_measure_text(
-            theme->regular_font, state->name, &name_width, &ignored_height) ||
-        !gp100_display_measure_text(
-            theme->regular_font, prefix, &prefix_width, &ignored_height)) {
-        return false;
-    }
-    cursor_x = 80 - (int32_t)name_width / 2 + (int32_t)prefix_width;
-    (void)gp100_display_fill_rect(
-        canvas, cursor_x, 62, 5u, 2u, theme->cursor_rgb565);
-    (void)gp100_display_fill_triangle(
-        canvas, cursor_x + 2, 83, cursor_x - 2, 89,
-        cursor_x + 6, 89, theme->cursor_rgb565);
-    for (index = 0u; index < 3u; ++index) {
-        uint16_t label_color = index == 1u ? theme->cursor_rgb565
-                               : index == 2u ? theme->delete_rgb565
-                               : theme->foreground_rgb565;
-        (void)gp100_display_fill_rect(
-            canvas, panel_left[index], 94, 49u, 34u, theme->panel_rgb565);
-        if (index == 2u && !draw_text(canvas, theme->small_font, panel_center[index], 99, "Hold",
-                                      GP100_TEXT_ALIGN_CENTER, theme->foreground_rgb565,
-                                      theme->panel_rgb565)) return false;
-        if (!draw_text(canvas, index == 2u ? theme->small_font : theme->regular_font,
-                       panel_center[index], index == 2u ? 112 : 106,
-                       panel_label[index], GP100_TEXT_ALIGN_CENTER,
-                       label_color, theme->panel_rgb565)) {
-            return false;
-        }
-    }
+    const char current[2] = {state->cursor < length ? state->name[state->cursor] : ' ', '\0'};
+    char place[8];
+    (void)gp100_kit_number(place, state->cursor + 1u);
+    const gp100_kit_knob_t knobs[3] = {
+        {GP100_KIT_CHOICE, "Letter", current[0] == ' ' ? "space" : current, 0.0f, 0u},
+        {GP100_KIT_CHOICE, "Cursor", place, 0.0f, 0u},
+        {GP100_KIT_NONE, NULL, NULL, 0.0f, 0u}
+    };
+    gp100_kit_knobs(&k, knobs, GP100_UI_ACCENT, false);
+    (void)gp100_kit_text(&k, GP100_KIT_TEXT, 133, 91, "Hold EDIT", 50, SMOOTH_CENTER, k.fg);
+    (void)gp100_kit_text(&k, GP100_KIT_TEXT, 133, 104, "Delete", 50, SMOOTH_CENTER, k.muted);
+    gp100_kit_hint(&k, "[SAVE] store  [EXIT] cancel");
     return true;
 }

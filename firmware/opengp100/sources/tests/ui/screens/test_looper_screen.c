@@ -1,3 +1,5 @@
+#include "tests/ui/ui_test.h"
+#include "ui/ui_palette.h"
 #include "ui/screens/looper_screen.h"
 
 #include <string.h>
@@ -45,14 +47,9 @@ int main(void)
         return 1;
     }
     if (strcmp(gp100_looper_screen_status(&snapshot), "Empty") != 0 ||
-        pixels[0] != theme.background_rgb565 ||
-        pixels[43u * GP100_UI_LOGICAL_WIDTH + 33u] !=
-            theme.track_rgb565 ||
-        pixels[73u * GP100_UI_LOGICAL_WIDTH + 3u] !=
-            theme.control_rgb565 ||
-        pixels[98u * GP100_UI_LOGICAL_WIDTH] != theme.panel_rgb565 ||
-        pixels[111u * GP100_UI_LOGICAL_WIDTH + 4u] !=
-            theme.accent_rgb565) {
+        ui_count(pixels, 4, 34, 152, 8, GP100_UI_TRACK) < 1000 ||        /* the empty bar */
+        ui_count(pixels, 4, 34, 152, 8, GP100_UI_DANGER) != 0 ||
+        ui_count(pixels, 3, 66, 2, 10, GP100_UI_DANGER) != 10) {        /* footswitch - records: a red card */
         return 2;
     }
 
@@ -61,12 +58,20 @@ int main(void)
     if (!gp100_looper_screen_render(&canvas, &snapshot, &theme) ||
         strcmp(gp100_looper_screen_status(&snapshot), "Recording") !=
             0 ||
-        pixels[21u * GP100_UI_LOGICAL_WIDTH + 8u] !=
-            theme.record_rgb565 ||
-        pixels[43u * GP100_UI_LOGICAL_WIDTH + 50u] !=
-            theme.record_rgb565) {
+        ui_count(pixels, 4, 34, 152, 8, GP100_UI_DANGER) < 30 ||        /* the bar fills in red */
+        ui_count(pixels, 3, 66, 2, 10, GP100_UI_PLAYBACK) != 10) {      /* and the next press plays */
         return 3;
     }
+    snapshot.menu.value[GP100_LOOP_DRUMS_ROW_AFTER_REC] = 1u;           /* After rec: Overdub */
+    if (!gp100_looper_screen_render(&canvas, &snapshot, &theme) || ui_count(pixels, 3, 66, 2, 10, GP100_UI_DANGER) != 10) {
+        return 3;
+    }
+    engine.count_in_wait = true;                                        /* either footswitch calls it off */
+    if (!gp100_looper_screen_render(&canvas, &snapshot, &theme) || ui_count(pixels, 3, 66, 2, 10, GP100_UI_MODE_DRUM_COLOR) != 10 ||
+        ui_count(pixels, 81, 66, 2, 10, GP100_UI_MODE_DRUM_COLOR) != 10) {
+        return 3;
+    }
+    engine.count_in_wait = false;
     snapshot.clear_feedback = true;
     if (strcmp(gp100_looper_screen_status(&snapshot), "Clean") != 0) {
         return 4;

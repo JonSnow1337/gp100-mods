@@ -12,12 +12,12 @@ The pedal also has a built-in guide: hold **GLOBAL** on any screen to see help f
 
 ## Basics
 
-* Every screen shows its mode as a colored tag in the top right (PLAY green, EDIT blue, SIGNAL CHAIN orange, effect list purple).
-* The three knobs under the screen are **Q1, Q2, Q3**. The boxes above them on screen say what each does. The bottom line lists the buttons.
+* Every screen shows its mode in its own color in the top right (PLAY green, EDIT blue, CHAIN orange, effect list purple).
+* The three knobs under the screen are **Q1, Q2, Q3**. The dials and switches above them on screen say what each does. The bottom line lists the buttons.
 * **EXIT** goes back one step and never keeps a change. **PARA** turn moves, **PARA** press confirms.
 * **Hold a footswitch** to switch between PATCH and STOMP. In MOMENTARY (**GLOBAL > Footswitch Mode**) a hold switches the effects while your foot is down, and the mode stays.
 * **Hold PARA** switches between Edit and Signal Chain. In Play it locks the knobs and buttons (footswitches and the expression pedal keep working). Hold PARA again to unlock.
-* A **\*** next to the preset number means unsaved edits. Turning PARA in Play then shows **UNSAVED CHANGES**: turn again to continue (edits are lost) or press SAVE.
+* A **dot** next to the preset name (in Play: **Unsaved**) means unsaved edits. Turning PARA in Play then shows **Unsaved changes**: turn again to continue (edits are lost) or press SAVE.
   The footswitches never ask. You can switch the warning off in **GLOBAL > Editing**.
 
 ## Change an effect
@@ -57,7 +57,7 @@ Press **EDIT** in the Looper or Drum screen for the **LOOP + DRUMS** menu: tempo
 
 ## Tuner
 
-The tuner shows the note, the direction to turn and a needle. Choose from 12 tunings (including Drop D, DADGAD, 7-string and bass); the footswitches pick the string. It listens to the guitar before the input level, so no setting changes what it shows.
+The tuner shows the note in a ring: left is flat, right is sharp, in tune at the top. Choose from 12 tunings (including Drop D, DADGAD, 7-string and bass); the footswitches pick the string. It listens to the guitar before the input level, so no setting changes what it shows.
 Press **EDIT** for the menu. What you set there is remembered:
 
 * **Capo:** the fret it is on. Every string is then tuned that much higher.

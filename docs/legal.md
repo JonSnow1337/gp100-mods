@@ -44,6 +44,11 @@ responses the makers of the speakers publish. No recording is in them. The names
 **Font (committed, `src/gp100mods/data/fonts/`):** Inter by The Inter Project Authors, SIL Open Font License 1.1, unmodified.
 Anyone distributing the app must keep `data/fonts/LICENSE.txt` with it.
 
+**Fonts of the pedal's screen (committed, `firmware/opengp100/sources/assets/ui/fonts/`):** small text is Helvetica Bold from the X Window System's
+bitmap fonts, copyright Adobe Systems and Digital Equipment Corporation, free to use and change with their notice (`HELVETICA-BDF-LICENSE.txt`).
+Large text is made from Fira Sans Condensed by The Mozilla Foundation and Telefonica S.A., SIL Open Font License 1.1
+(`FIRA-SANS-LICENSE.txt`). Keep both files with the firmware's sources.
+
 **NAM block (committed):** the network code is tone3000/embedded (MIT, TONE3000); the capture converter in the app is adapted from
 the tools of OpenGP5/NAM-Loader (MIT). Names, links and
 licence texts are in `firmware/opengp100/sources/audio/effects/nam/NOTICE-NAM.md`, and a copy ships with the app

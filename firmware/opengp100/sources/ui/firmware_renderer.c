@@ -2,7 +2,7 @@
 #include "ui/screens/test_drive.h"
 #include "audio/engine/audio_output.h"
 
-#include "ui/render/mode_chip.h"
+#include "ui/render/ui_kit.h"
 #include "ui/screens/guide_screen.h"
 
 #include "ui_palette.h"
@@ -110,10 +110,7 @@ static bool render_play(
     snapshot.lock_progress_percent = (uint8_t)(runtime->ui.lock_progress_ms >= GP100_LOCK_HOLD_MS
                                                    ? 100u
                                                    : runtime->ui.lock_progress_ms * 100u / GP100_LOCK_HOLD_MS);
-    if (!built || !gp100_play_screen_render(canvas, &snapshot, &renderer->play)) return false;
-    return !snapshot.io_warning || snapshot.lock_progress ||
-           gp100_mode_chip_draw(canvas, renderer->global.small_font, "I/O", GP100_UI_ACCENT,
-                                GP100_UI_PANEL, 107, 1);
+    return built && gp100_play_screen_render(canvas, &snapshot, &renderer->play);
 }
 
 static bool render_drum(
@@ -179,7 +176,7 @@ static bool render_looper(
     return gp100_looper_screen_render(
                canvas, &snapshot, &renderer->looper) &&
            (!(runtime->ui.unsaved_warning && runtime->preset_modified) ||
-            gp100_play_screen_draw_unsaved_warning(canvas, &renderer->play));
+            gp100_play_screen_draw_unsaved_warning(canvas));
 }
 
 static bool render_edit(
@@ -226,9 +223,7 @@ static bool render_global(
                    canvas, &snapshot, &renderer->global);
     }
     case GP100_GLOBAL_VIEW_GUIDE:
-        return gp100_guide_screen_render(
-            canvas, renderer->global.large_font, renderer->global.regular_font,
-            renderer->global.small_font, global->guide_page);
+        return gp100_guide_screen_render(canvas, global->guide_page);
     case GP100_GLOBAL_VIEW_EXPRESSION: {
         gp100_expression_settings_snapshot_t snapshot;
 
@@ -246,11 +241,10 @@ static bool render_global(
             canvas, &global->expression_calibration,
             &renderer->expression);
     case GP100_GLOBAL_VIEW_TEST_DRIVE:
-        return gp100_test_drive_render(canvas, renderer->global.regular_font, renderer->global.small_font);
+        return gp100_test_drive_render(canvas);
     case GP100_GLOBAL_VIEW_PRESET_REORDER:
         return gp100_preset_reorder_render(canvas, &global->reorder,
-            context == NULL ? NULL : context->load_preset_name,
-            renderer->global.regular_font);
+            context == NULL ? NULL : context->load_preset_name);
     default:
         return false;
     }
@@ -329,32 +323,11 @@ bool gp100_firmware_renderer_render(
     if (!render_screen(renderer, canvas, runtime, context)) {
         return false;
     }
-    /* The editor draws its own chip (it also names the picker and menu states). */
     if (runtime->ui.mode == GP100_UI_MODE_EDIT || runtime->ui.mode == GP100_UI_MODE_CONSTRUCT) {
-        if (io_warning(&runtime->settings) != NULL &&
-            !gp100_mode_chip_draw(canvas, renderer->global.small_font, "I/O", GP100_UI_ACCENT,
-                                  GP100_UI_BACKGROUND, 96, 14)) return false;
-        /* Blocks switched off because USB audio streams: the same red tag as on Play, under the chip. */
-        if (runtime->ui.usb_shed != 0u) {
-            char tag[8] = "USB -";
-            tag[5] = (char)('0' + (runtime->ui.usb_shed > 9u ? 9u : runtime->ui.usb_shed));
-            tag[6] = '\0';
-            const gp100_text_style_t style = {GP100_UI_DANGER, renderer->global.background_rgb565, GP100_TEXT_ALIGN_LEFT, true};
-            return gp100_display_draw_text(canvas, renderer->global.small_font, 120, 13, tag, &style);
-        }
-        return true;
+        const gp100_kit_t kit = gp100_kit_over(canvas);
+        gp100_kit_tags(&kit, gp100_patch_is_native(&runtime->preset)
+                                 ? gp100_patch_editor_mode_label(&runtime->ui.patch_editor, runtime->ui.mode) : "CHAIN",
+                       io_warning(&runtime->settings) != NULL, runtime->ui.usb_shed);
     }
-    if (runtime->ui.mode == GP100_UI_MODE_GLOBAL && runtime->ui.global.view == GP100_GLOBAL_VIEW_TEST_DRIVE) {
-        return true;   /* its title takes the whole width */
-    }
-    const bool loop_drums = (runtime->ui.mode == GP100_UI_MODE_DRUM ||
-                             runtime->ui.mode == GP100_UI_MODE_LOOPER) &&
-                            runtime->ui.loop_drums_menu.open;
-    const char *label = loop_drums ? "LOOP + DRUMS"
-                        : runtime->ui.mode == GP100_UI_MODE_TUNER && runtime->ui.tuner.menu_open
-                            ? "TUNER MENU" : gp100_mode_chip_label(runtime->ui.mode);
-    return label == NULL ||
-           gp100_mode_chip_draw(canvas, renderer->global.small_font, label,
-                                gp100_mode_chip_color(runtime->ui.mode),
-                                renderer->global.background_rgb565, 158, 1);
+    return true;
 }

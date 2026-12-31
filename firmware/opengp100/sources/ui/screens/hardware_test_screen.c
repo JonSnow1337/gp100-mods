@@ -1,25 +1,9 @@
 #include "hardware_test_screen.h"
 
-#include <stddef.h>
+#include "ui/render/ui_kit.h"
+#include "ui/ui_palette.h"
 
-enum {
-    kSliderX = 50,
-    kSliderY = 34,
-    kSliderWidth = 70,
-    kSliderHeight = 13,
-    kKeyX = 50,
-    kKeyY = 50,
-    kKeyWidth = 80,
-    kKeyHeight = 16,
-    kEffectX = 3,
-    kEffectY = 68,
-    kEffectWidth = 60,
-    kEffectHeight = 17,
-    kInstructionX = 2,
-    kInstructionY = 87,
-    kInstructionWidth = 130,
-    kInstructionHeight = 13,
-};
+#include <stddef.h>
 
 static bool append_text(char *buffer,
                         size_t capacity,
@@ -81,92 +65,34 @@ static bool format_fixed(char *buffer,
     return true;
 }
 
-static void draw_outline(gp100_display_canvas_t *canvas,
-                         int32_t x,
-                         int32_t y,
-                         uint16_t width,
-                         uint16_t height,
-                         uint16_t color)
+static void draw_pill(const gp100_kit_t *k, int x, int y, int width, const char *text, bool active)
 {
-    (void)gp100_display_fill_rect(canvas, x, y, width, 1u, color);
-    (void)gp100_display_fill_rect(
-        canvas, x, y + (int32_t)height - 1, width, 1u, color);
-    (void)gp100_display_fill_rect(canvas, x, y, 1u, height, color);
-    (void)gp100_display_fill_rect(
-        canvas, x + (int32_t)width - 1, y, 1u, height, color);
+    gp100_round_box(k->c, (float)x, (float)y, (float)width, 15.0f, 4.0f, 0.0f, active ? gp100_kit_ink(k, GP100_UI_SUCCESS) : k->panel, 255u);
+    (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, x + width / 2, y + 4, text, width - 4, SMOOTH_CENTER, active ? k->bg : k->fg);
 }
 
-static bool draw_box(gp100_display_canvas_t *canvas,
-                     const gp100_bitmap_font_t *font,
-                     int32_t x,
-                     int32_t y,
-                     uint16_t width,
-                     uint16_t height,
-                     const char *text,
-                     bool active,
-                     const gp100_hardware_test_theme_t *theme)
+static void draw_row(const gp100_kit_t *k, int x, int y, const char *label, const char *value)
 {
-    gp100_text_style_t style;
-    uint16_t foreground = active ? theme->background_rgb565
-                                 : theme->foreground_rgb565;
-    uint16_t background = active ? theme->accent_rgb565
-                                 : theme->background_rgb565;
-    int32_t text_y;
-
-    (void)gp100_display_fill_rect(canvas, x, y, width, height,
-                                       background);
-    draw_outline(canvas, x, y, width, height, theme->foreground_rgb565);
-    style.foreground_rgb565 = foreground;
-    style.background_rgb565 = background;
-    style.alignment = GP100_TEXT_ALIGN_CENTER;
-    style.transparent_background = true;
-    text_y = y + ((int32_t)height - font->line_height) / 2;
-    return gp100_display_draw_text(
-        canvas, font, x + (int32_t)(width / 2u), text_y, text, &style);
+    (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, x, y, label, 60, SMOOTH_LEFT, k->muted);
+    (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, x + 42, y, value, 60, SMOOTH_LEFT, k->fg);
 }
 
-static bool draw_plain(gp100_display_canvas_t *canvas,
-                       const gp100_bitmap_font_t *font,
-                       int32_t x,
-                       int32_t y,
-                       const char *text,
-                       const gp100_hardware_test_theme_t *theme)
-{
-    gp100_text_style_t style = {
-        theme->foreground_rgb565,
-        theme->background_rgb565,
-        GP100_TEXT_ALIGN_LEFT,
-        true,
-    };
-
-    return gp100_display_draw_text(canvas, font, x, y, text, &style);
-}
-
-/* GP100_UI_ASSET_REPLACEMENT: diagnostic layout, key and encoder indicators. */
 bool gp100_hardware_test_render(
     gp100_display_canvas_t *canvas,
     const gp100_hardware_test_snapshot_t *snapshot,
     const gp100_hardware_test_theme_t *theme)
 {
     char hardware_line[64] = "Board: ";
-    char version_line[48] = "version:";
-    char value[16];
+    char version_line[48] = "Version: ";
     size_t hardware_length = sizeof("Board: ") - 1u;
-    size_t version_length = 8u;
-    uint16_t slider_fill;
-    const char *key_label;
-    const char *effect_label;
-    const char *instruction;
-    const gp100_bitmap_font_t *small_font;
+    size_t version_length = 9u;
 
     if (canvas == NULL || snapshot == NULL || theme == NULL ||
-        snapshot->test == NULL || theme->regular_font == NULL ||
+        snapshot->test == NULL ||
         canvas->width < GP100_UI_LOGICAL_WIDTH ||
         canvas->height < GP100_UI_LOGICAL_HEIGHT) {
         return false;
     }
-    small_font = theme->small_font != NULL ? theme->small_font
-                                           : theme->regular_font;
     if (!append_text(hardware_line, sizeof(hardware_line), &hardware_length,
                      snapshot->hardware_info != NULL
                          ? snapshot->hardware_info
@@ -176,64 +102,32 @@ bool gp100_hardware_test_render(
         return false;
     }
 
-    (void)gp100_display_fill_rect(
-        canvas, 0, 0, GP100_UI_LOGICAL_WIDTH,
-        GP100_UI_LOGICAL_HEIGHT, theme->background_rgb565);
-
-    if (!draw_plain(canvas, theme->regular_font, 0, 16, "TUNER:", theme) ||
-        !draw_plain(canvas, theme->regular_font, 0, 0, "PEDAL:", theme) ||
-        !draw_plain(canvas, theme->regular_font, 0, 32, "Encode:", theme) ||
-        !draw_plain(canvas, theme->regular_font, 125, 32, "ID:", theme) ||
-        !draw_plain(canvas, theme->regular_font, 0, 48, "Key:", theme)) {
+    const gp100_kit_t k = gp100_kit_begin(canvas);
+    char pedal[16], tuner[16], encoder[16];
+    if (!format_fixed(tuner, sizeof(tuner), snapshot->tuner_value, 3u) ||
+        !format_fixed(pedal, sizeof(pedal), snapshot->pedal_value, 3u) ||
+        !format_fixed(encoder, sizeof(encoder), snapshot->encoder_id, 1u)) {
         return false;
     }
-    if (!format_fixed(value, sizeof(value), snapshot->tuner_value, 3u) ||
-        !draw_plain(canvas, theme->regular_font, 48, 16, value, theme) ||
-        !format_fixed(value, sizeof(value), snapshot->pedal_value, 3u) ||
-        !draw_plain(canvas, theme->regular_font, 48, 0, value, theme) ||
-        !format_fixed(value, sizeof(value), snapshot->encoder_id, 1u) ||
-        !draw_plain(canvas, theme->regular_font, 142, 32, value, theme)) {
-        return false;
-    }
-
-    (void)gp100_display_fill_rect(
-        canvas, kSliderX, kSliderY, kSliderWidth, kSliderHeight,
-        theme->background_rgb565);
-    draw_outline(canvas, kSliderX, kSliderY, kSliderWidth, kSliderHeight,
-                 theme->foreground_rgb565);
-    slider_fill = (uint16_t)(((uint32_t)(kSliderWidth - 2) *
-                              snapshot->test->encoder_value) /
-                             GP100_HARDWARE_TEST_ENCODER_MAX);
-    if (slider_fill != 0u) {
-        (void)gp100_display_fill_rect(
-            canvas, kSliderX + 1, kSliderY + 1, slider_fill,
-            kSliderHeight - 2, theme->accent_rgb565);
-    }
-
-    key_label = gp100_hardware_test_key_label(snapshot->test);
-    effect_label = snapshot->test->effect_enabled ? "EFFECT" : "BYPASS";
-    instruction = snapshot->test->effect_enabled
-                      ? "Hold L+R for BYPASS"
-                      : "Hold L+R for EFFECT";
-    if (!draw_box(canvas, small_font, kKeyX, kKeyY, kKeyWidth, kKeyHeight,
-                  key_label, snapshot->test->key_pressed, theme) ||
-        !draw_box(canvas, small_font, kEffectX, kEffectY, kEffectWidth,
-                  kEffectHeight, effect_label, false, theme) ||
-        !draw_box(canvas, small_font, kInstructionX, kInstructionY,
-                  kInstructionWidth, kInstructionHeight, instruction, false,
-                  theme) ||
-        !draw_plain(canvas, small_font, 2, 102, version_line, theme) ||
-        !draw_plain(canvas, small_font, 2, 111, hardware_line, theme) ||
-        (snapshot->hardware_variant != NULL &&
-         !draw_plain(canvas, small_font, 2, 120, snapshot->hardware_variant,
-                     theme))) {
-        return false;
-    }
-    if (snapshot->test->completion_visible &&
-        (!draw_plain(canvas, small_font, 80, 0, "Test Complete", theme) ||
-         !draw_plain(canvas, small_font, 82, 11, "Press any key", theme) ||
-         !draw_plain(canvas, small_font, 82, 22, "to exit", theme))) {
-        return false;
+    gp100_kit_header(&k, NULL, NULL, false, "HARDWARE TEST", GP100_UI_ACCENT);
+    draw_row(&k, 5, 6, "Pedal", pedal);
+    draw_row(&k, 5, 19, "Tuner", tuner);
+    draw_row(&k, 5, 32, "Encoder", encoder);
+    gp100_round_box(canvas, 72.0f, 33.0f, 83.0f, 7.0f, 3.5f, 0.0f, k.faint, 255u);
+    if (snapshot->test->encoder_value != 0u)
+        gp100_round_box(canvas, 72.0f, 33.0f, 7.0f + 76.0f * (float)snapshot->test->encoder_value / (float)GP100_HARDWARE_TEST_ENCODER_MAX,
+                        7.0f, 3.5f, 0.0f, gp100_kit_ink(&k, GP100_UI_SUCCESS), 255u);
+    (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 5, 50, "Key", 40, SMOOTH_LEFT, k.muted);
+    draw_pill(&k, 47, 46, 108, gp100_hardware_test_key_label(snapshot->test), snapshot->test->key_pressed);
+    draw_pill(&k, 5, 66, 46, snapshot->test->effect_enabled ? "EFFECT" : "BYPASS", false);
+    draw_pill(&k, 55, 66, 100, snapshot->test->effect_enabled ? "Hold L+R for BYPASS" : "Hold L+R for EFFECT", false);
+    (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 5, 90, version_line, 150, SMOOTH_LEFT, k.muted);
+    (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 5, 102, hardware_line, 150, SMOOTH_LEFT, k.muted);
+    if (snapshot->hardware_variant != NULL)
+        (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 5, 114, snapshot->hardware_variant, 150, SMOOTH_LEFT, k.muted);
+    if (snapshot->test->completion_visible) {
+        static const char *const lines[] = {"Press any key to exit"};
+        gp100_kit_message(&k, 40, 40, GP100_UI_SUCCESS, "Test complete", lines, 1u);
     }
     return true;
 }

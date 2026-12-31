@@ -1,3 +1,5 @@
+#include "tests/ui/ui_test.h"
+#include "ui/ui_palette.h"
 #include "ui/screens/factory_reset_screen.h"
 
 static const gp100_bitmap_font_t empty_font = {
@@ -53,18 +55,17 @@ int main(void)
         !gp100_factory_reset_default_theme(
             &theme, &empty_font, NULL) ||
         !gp100_factory_reset_render(&canvas, &state, &theme) ||
-        pixels[83u * GP100_UI_LOGICAL_WIDTH + 2u] !=
-            theme.panel_rgb565) {
+        ui_count(pixels, 58, 20, 44, 44, GP100_UI_SUCCESS) < 800) {      /* a large check mark */
         return 4;
     }
     gp100_factory_reset_init(&state);
     if (!gp100_factory_reset_render(&canvas, &state, &theme) ||
-        pixels[101u * GP100_UI_LOGICAL_WIDTH + 8u] !=
-            theme.selected_rgb565 ||
+        ui_count(pixels, 10, 92, 66, 18, GP100_UI_ACCENT) < 500 ||        /* Cancel is chosen first */
+        ui_count(pixels, 84, 92, 66, 18, GP100_UI_DANGER) != 0 ||
         !gp100_factory_reset_select(&state, true) ||
         !gp100_factory_reset_render(&canvas, &state, &theme) ||
-        pixels[101u * GP100_UI_LOGICAL_WIDTH + 87u] !=
-            theme.selected_rgb565) {
+        ui_count(pixels, 10, 92, 66, 18, GP100_UI_ACCENT) != 0 ||
+        ui_count(pixels, 84, 92, 66, 18, GP100_UI_DANGER) < 500) {
         return 5;
     }
     return 0;

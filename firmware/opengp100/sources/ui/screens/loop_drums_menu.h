@@ -51,17 +51,6 @@ typedef struct gp100_loop_drums_menu_view {
     bool tempo_global;      /* Global tempo is on: the drums always follow it */
 } gp100_loop_drums_menu_view_t;
 
-typedef struct gp100_loop_drums_menu_theme {
-    const gp100_bitmap_font_t *regular_font;
-    const gp100_bitmap_font_t *small_font;
-    uint16_t background_rgb565;
-    uint16_t foreground_rgb565;
-    uint16_t panel_rgb565;
-    uint16_t control_rgb565;
-    uint16_t accent_rgb565;
-    uint16_t top_rgb565;    /* the colour of the screen the menu was opened from */
-} gp100_loop_drums_menu_theme_t;
-
 /* Stored value of one row (0 if unset or out of range). */
 uint8_t gp100_loop_drums_menu_value(const gp100_settings_record_t *settings, uint8_t row);
 
@@ -85,10 +74,10 @@ void gp100_loop_drums_menu_view_from_settings(
     uint16_t patch_bpm,
     bool drums_on);
 
-/* Draws the whole screen below the mode chip. */
+/* Draws the menu over the screen it was opened from; accent = that screen's color. */
 bool gp100_loop_drums_menu_draw(gp100_display_canvas_t *canvas,
                                 const gp100_loop_drums_menu_view_t *view,
-                                const gp100_loop_drums_menu_theme_t *theme);
+                                uint16_t accent);
 
 #ifdef __cplusplus
 }

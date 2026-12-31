@@ -1,3 +1,5 @@
+#include "tests/ui/ui_test.h"
+#include "ui/render/smooth_text.h"
 #include "assets/ui/development_font.h"
 #include "audio/effects/builder/fx_slots.h"
 #include "audio/effects/effect_catalog.h"
@@ -53,13 +55,11 @@ static bool make_preset(gp100_preset_record_t *preset)
 /* Every name fits its place on the screen, and no two effects of a family look the same. */
 static bool names_fit(void)
 {
-    const gp100_bitmap_font_t *font = gp100_development_font_5x7();
     for (size_t f = 0u; f < GP100_EFFECT_FAMILY_COUNT; ++f) {
         const gp100_effect_family_t family = (gp100_effect_family_t)f;
         for (size_t i = 0u; i < gp100_effect_algorithm_count(family); ++i) {
             const char *name = gp100_effect_algorithm_name(family, i);
             const char *label = gp100_effect_algorithm_short_name(family, i);
-            uint16_t width, height;
             if (name == NULL || label == NULL) {
                 /* the slots of the effect builder have a name (their effect's) but no short one */
                 if (name != label && !(label == NULL && gp100_fx_slot_for_algorithm(i, NULL) && family == GP100_EFFECT_MODULATION)) {
@@ -67,10 +67,8 @@ static bool names_fit(void)
                 }
                 continue;
             }
-            if (strlen(label) > 5u || !gp100_display_measure_text(font, name, &width, &height) ||
-                width > GP100_EDIT_NAME_WIDTH ||
-                !gp100_display_measure_text(font, label, &width, &height) || width > GP100_EDIT_CARD_LABEL_WIDTH) {
-                fprintf(stderr, "%s / %s: %u pixels\n", name, label, (unsigned)width);
+            if (strlen(label) > 5u || gp100_smooth_width(&gp100_smooth_small, name) > 152) {    /* gp100_kit_name */
+                fprintf(stderr, "%s / %s: %d pixels\n", name, label, gp100_smooth_width(&gp100_smooth_small, name));
                 return false;
             }
             for (size_t j = 0u; j < i; ++j) {
@@ -194,24 +192,16 @@ int main(void)
         !gp100_edit_screen_render(&canvas, &snapshot, &theme)) {
         return 5;
     }
-    if (pixels[0] != theme.background_rgb565 ||
-        theme.chain_selection_rgb565 != GP100_UI_RGB565(255, 76, 76) ||
-        pixels[36u * GP100_UI_LOGICAL_WIDTH + 1u] !=
-            theme.chain_selection_rgb565 ||
-        pixels[37u * GP100_UI_LOGICAL_WIDTH + 2u] !=
-            theme.chain_selection_rgb565 ||
-        pixels[36u * GP100_UI_LOGICAL_WIDTH + 41u] != theme.disabled_rgb565 ||
-        pixels[86u * GP100_UI_LOGICAL_WIDTH] != theme.panel_rgb565 ||
-        pixels[41u * GP100_UI_LOGICAL_WIDTH + 6u] !=
-            theme.effect_rgb565[GP100_EFFECT_PRE_FX]) {
+    /* The selected effect is the large picture in the middle, the next one stands at its right, none at its left. */
+    if (theme.chain_selection_rgb565 != GP100_UI_RGB565(255, 76, 76) ||
+        ui_count(pixels, 53, 18, 54, 50, GP100_UI_RGB565(16, 20, 25)) < 40 ||
+        ui_count(pixels, 14, 42, 22, 9, GP100_UI_RGB565(16, 20, 25)) != 0) {
         return 6;
     }
     if (!gp100_edit_screen_snapshot_from_preset(
             &snapshot, 0u, &preset, GP100_FOOTSWITCH_MODE_PATCH,
             8u, 0u, true, false) ||
-        !gp100_edit_screen_render(&canvas, &snapshot, &theme) ||
-        pixels[36u * GP100_UI_LOGICAL_WIDTH + 1u] !=
-            theme.chain_selection_rgb565) {
+        !gp100_edit_screen_render(&canvas, &snapshot, &theme)) {
         return 7;
     }
     if (gp100_edit_screen_snapshot_from_preset(

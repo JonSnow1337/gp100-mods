@@ -1,3 +1,5 @@
+#include "tests/ui/ui_test.h"
+#include "ui/ui_palette.h"
 #include "ui/screens/drum_screen.h"
 #include "ui/screens/play_screen.h"
 
@@ -81,18 +83,10 @@ int main(void)
         snapshot.tempo_bpm != 120u || snapshot.volume != 90u) {
         return 4;
     }
-    if (pixels[0] != theme.background_rgb565 ||
-        pixels[41u * GP100_UI_LOGICAL_WIDTH + 23u] !=
-            theme.accent_rgb565 ||
-        pixels[30u * GP100_UI_LOGICAL_WIDTH + 90u] !=
-            theme.accent_rgb565 ||
-        pixels[94u * GP100_UI_LOGICAL_WIDTH] != theme.panel_rgb565 ||
-        pixels[112u * GP100_UI_LOGICAL_WIDTH + 2u] !=
-            theme.control_rgb565 ||
-        pixels[111u * GP100_UI_LOGICAL_WIDTH + 70u] !=
-            theme.accent_rgb565 ||
-        pixels[111u * GP100_UI_LOGICAL_WIDTH + 150u] !=
-            theme.accent_rgb565) {
+    /* The drum in the middle is lit, the dials of the tempo and the volume show their values. */
+    if (ui_count(pixels, 50, 20, 60, 48, GP100_UI_MODE_DRUM_COLOR) < 300 ||
+        ui_count(pixels, 66, 82, 28, 24, GP100_UI_MODE_DRUM_COLOR) < 10 ||
+        ui_count(pixels, 119, 82, 28, 24, GP100_UI_MODE_DRUM_COLOR) <= ui_count(pixels, 66, 82, 28, 24, GP100_UI_MODE_DRUM_COLOR)) {
         return 5;
     }
     if (!gp100_drum_adjust_setting(

@@ -1,4 +1,6 @@
 /* EXP Setting > Test Drive: the ways in and out, the toe switch, the titles. The engine itself: test_car_engine.c. */
+#include "ui/render/smooth_text.h"
+#include "ui/ui_palette.h"
 #include "app/firmware_runtime.h"
 #include "assets/ui/development_font.h"
 #include "audio/engine/car_engine.h"
@@ -66,24 +68,19 @@ static void press_toe(void)
     gp100_test_drive_press();
 }
 
-/* The screen's heading is `title`, in one of the two fonts. */
+/* The screen's heading is `title`. */
 static bool shows(const char *title)
 {
-    const gp100_bitmap_font_t *font = gp100_development_font_5x7();
-    const uint16_t ink = (uint16_t)(((24 >> 3) << 11) | ((16 >> 2) << 5) | (40 >> 3));
-    const gp100_text_style_t heading = {(uint16_t)(((255 >> 3) << 11) | ((222 >> 2) << 5) | (90 >> 3)), ink,
-                                        GP100_TEXT_ALIGN_CENTER, true};
+    const uint16_t ink = GP100_UI_RGB565(24, 16, 40);
     gp100_display_canvas_t canvas, want;
-    uint16_t width, height;
 
     if (!gp100_display_canvas_init(&canvas, pixels, GP100_UI_LOGICAL_WIDTH, GP100_UI_LOGICAL_HEIGHT, GP100_UI_LOGICAL_WIDTH) ||
         !gp100_display_canvas_init(&want, expected, GP100_UI_LOGICAL_WIDTH, GP100_UI_LOGICAL_HEIGHT, GP100_UI_LOGICAL_WIDTH) ||
-        !gp100_test_drive_render(&canvas, font, font) ||
-        !gp100_display_measure_text(font, title, &width, &height) || width > GP100_UI_LOGICAL_WIDTH) {
+        !gp100_test_drive_render(&canvas) || gp100_smooth_width(&gp100_smooth_medium, title) > 152) {
         return false;
     }
     (void)gp100_display_fill_rect(&want, 0, 0, GP100_UI_LOGICAL_WIDTH, TITLE_ROWS, ink);
-    (void)gp100_display_draw_text(&want, font, 80, (int)(TITLE_ROWS - height) / 2, title, &heading);
+    (void)gp100_smooth_text(&want, &gp100_smooth_medium, 80, 3, title, 152, SMOOTH_CENTER, GP100_UI_RGB565(255, 222, 90));
     return memcmp(pixels, expected, TITLE_ROWS * GP100_UI_LOGICAL_WIDTH * sizeof(uint16_t)) == 0;
 }
 
@@ -202,7 +199,7 @@ static int test_every_way_out(void)
     return 0;
 }
 
-/* No mode chip over its title. */
+/* No name of the mode over its title. */
 static int test_the_whole_screen_is_its_own(void)
 {
     const gp100_firmware_render_context_t context = {"development", "Destination", "GP-100", "board", 440, 2048, 0u, NULL};
@@ -220,7 +217,7 @@ static int test_the_whole_screen_is_its_own(void)
     CHECK(gp100_display_canvas_init(&canvas, pixels, GP100_UI_LOGICAL_WIDTH, GP100_UI_LOGICAL_HEIGHT, GP100_UI_LOGICAL_WIDTH));
     CHECK(gp100_display_canvas_init(&want, expected, GP100_UI_LOGICAL_WIDTH, GP100_UI_LOGICAL_HEIGHT, GP100_UI_LOGICAL_WIDTH));
     CHECK(gp100_firmware_renderer_render(&renderer, &canvas, &runtime, &context));
-    CHECK(gp100_test_drive_render(&want, font, font));
+    CHECK(gp100_test_drive_render(&want));
     CHECK(memcmp(pixels, expected, sizeof(pixels)) == 0);
     gp100_test_drive_close();
     return 0;

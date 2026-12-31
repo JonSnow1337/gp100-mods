@@ -1,3 +1,5 @@
+#include "tests/ui/ui_test.h"
+#include "ui/ui_palette.h"
 #include "ui/screens/expression_settings.h"
 
 #include <string.h>
@@ -85,15 +87,13 @@ int main(void)
         !gp100_expression_settings_snapshot_from_preset(
             &snapshot, &preset, GP100_EXPRESSION_CALIBRATE) ||
         !gp100_expression_settings_render(&canvas, &snapshot, &theme) ||
-        pixels[81u * GP100_UI_LOGICAL_WIDTH + 2u] !=
-            theme.panel_rgb565) {
+        ui_count(pixels, 57, 20, 46, 46, GP100_UI_MODE_CHAIN_COLOR) < 100) {
         return 7;
     }
     gp100_expression_calibration_init(&calibration);
     if (!gp100_expression_calibration_render(
             &canvas, &calibration, &theme) ||
-        pixels[83u * GP100_UI_LOGICAL_WIDTH + 2u] !=
-            theme.panel_rgb565 ||
+        ui_count(pixels, 45, 14, 70, 55, GP100_UI_MODE_CHAIN_COLOR) < 200 ||
         gp100_expression_menu_item_name(
             (gp100_expression_menu_item_t)
                 GP100_EXPRESSION_MENU_ITEMS) != NULL) {

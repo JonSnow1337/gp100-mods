@@ -1,3 +1,5 @@
+#include "tests/ui/ui_test.h"
+#include "ui/ui_palette.h"
 #include "ui/screens/hardware_test_screen.h"
 
 #include <stdio.h>
@@ -39,18 +41,19 @@ int main(void)
     test.last_button = GP100_BUTTON_SAVE;
     test.last_button_valid = true;
     test.key_pressed = true;
-    test.completion_visible = true;
     if (!gp100_display_canvas_init(
             &canvas, pixels, GP100_UI_LOGICAL_WIDTH,
             GP100_UI_LOGICAL_HEIGHT, GP100_UI_LOGICAL_WIDTH) ||
         !gp100_hardware_test_render(&canvas, &snapshot, &theme)) {
         return 1;
     }
-    if (pixels[0] != 0x0000u ||
-        pixels[34u * GP100_UI_LOGICAL_WIDTH + 50u] != 0xffffu ||
-        pixels[36u * GP100_UI_LOGICAL_WIDTH + 52u] != 0x07e0u ||
-        pixels[51u * GP100_UI_LOGICAL_WIDTH + 51u] != 0x07e0u ||
-        pixels[68u * GP100_UI_LOGICAL_WIDTH + 3u] != 0xffffu) {
+    /* The bar of the turned encoder is half full; "Test complete" is over the rest. */
+    if (ui_count(pixels, 72, 33, 83, 6, GP100_UI_SUCCESS) < 200 || ui_count(pixels, 72, 33, 83, 6, GP100_UI_TRACK) < 150) {
+        return 2;
+    }
+    test.completion_visible = true;
+    if (!gp100_hardware_test_render(&canvas, &snapshot, &theme) ||
+        ui_count(pixels, 6, 40, 148, 40, GP100_UI_PANEL) < 3000) {
         return 2;
     }
     if (gp100_hardware_test_render(NULL, &snapshot, &theme)) {
@@ -65,8 +68,8 @@ int main(void)
             &canvas, pixels, 128u, 160u, 128u,
             GP100_DISPLAY_ROTATION_COUNTER_CLOCKWISE) ||
         !gp100_hardware_test_render(&canvas, &snapshot, &theme) ||
-        pixels[50u * 128u + 93u] != 0xffffu ||
-        pixels[109u * 128u + 34u] != 0x0000u) {
+        /* logical (80, 45), on the sheet: (x, y) is stored at (127 - y, x) */
+        pixels[80u * 128u + 127u - 45u] != GP100_UI_PANEL) {
         return 5;
     }
     return 0;

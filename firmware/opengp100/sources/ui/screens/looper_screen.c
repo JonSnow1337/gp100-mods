@@ -1,6 +1,7 @@
 #include "looper_screen.h"
 
 #include "play_screen.h"
+#include "ui/render/ui_kit.h"
 #include "ui/ui_palette.h"
 
 #include "protocol/midi/midi_cc.h"
@@ -10,16 +11,7 @@
 #include <stddef.h>
 #include <string.h>
 
-enum {
-    kPanelMaxLevel = 99,
-    kBarLabelX = 3,      /* "DRUM" / "LOOP" labels left of the two bars */
-    kBarX = 32,
-    kBarWidth = 124,
-    kStatusY = 17,
-    kDrumRowY = 31,      /* label text y; the bars sit just below the label tops */
-    kLoopRowY = 41,
-    kBottomY = 98,
-};
+enum { kPanelMaxLevel = 99 };
 
 static bool engine_is_valid(const gp100_looper_engine_t *engine)
 {
@@ -534,39 +526,6 @@ gp100_looper_event_result_t gp100_looper_screen_handle_event(
     return GP100_LOOPER_EVENT_MODE_CHANGED;
 }
 
-static bool draw_text(gp100_display_canvas_t *canvas,
-                      const gp100_bitmap_font_t *font,
-                      int32_t x,
-                      int32_t y,
-                      const char *text,
-                      gp100_text_alignment_t alignment,
-                      uint16_t foreground,
-                      uint16_t background)
-{
-    gp100_text_style_t style = {
-        foreground,
-        background,
-        alignment,
-        true,
-    };
-
-    return gp100_display_draw_text(
-        canvas, font, x, y, text, &style);
-}
-
-static void append_text(char *buffer,
-                        size_t capacity,
-                        size_t *length,
-                        const char *text)
-{
-    while (*text != '\0' && *length + 1u < capacity) {
-        buffer[*length] = *text;
-        ++*length;
-        ++text;
-    }
-    buffer[*length] = '\0';
-}
-
 static void format_unsigned(char *buffer, size_t capacity, uint32_t value)
 {
     char reversed[10];
@@ -651,285 +610,160 @@ static void format_time(char *out, const gp100_looper_engine_t *engine)
     out[length] = '\0';
 }
 
-static uint16_t loop_bar_width(const gp100_looper_engine_t *engine)
+/* Where the loop is, 0 to 1; while recording: how full the memory is. */
+static float loop_part(const gp100_looper_engine_t *engine)
 {
-    size_t numerator;
-    size_t denominator;
-
-    if (engine->state == GP100_LOOPER_RECORDING) {
-        numerator = frame_count(engine, engine->recorded_samples);
-        denominator = frame_count(engine, engine->storage_capacity_samples);
-    } else {
-        numerator = frame_count(engine, engine->playback_position);
-        denominator = frame_count(engine, engine->recorded_samples);
-    }
-    if (denominator == 0u) {
-        return 0u;
-    }
-    if (numerator >= denominator) {
-        return kBarWidth;
-    }
-    return (uint16_t)(((uint64_t)numerator * kBarWidth) / denominator);
+    const bool recording = engine->state == GP100_LOOPER_RECORDING;
+    const size_t whole = recording ? engine->storage_capacity_samples : engine->recorded_samples;
+    const size_t part = recording ? engine->recorded_samples : engine->playback_position;
+    return whole == 0u || engine->count_in_wait ? 0.0f : part >= whole ? 1.0f : (float)part / (float)whole;
 }
 
-static bool format_preset(char *buffer,
-                          size_t capacity,
-                          uint16_t logical_index,
-                          const char *name)
+static uint16_t status_color(const gp100_looper_screen_snapshot_t *snapshot)
 {
-    size_t length = 0u;
-
-    if (logical_index >= GP100_TOTAL_LOGICAL_PRESETS ||
-        capacity < GP100_PRESET_CODE_SIZE + 2u) {
-        return false;
-    }
-    if (!gp100_play_screen_patch_code(logical_index, buffer)) {
-        return false;
-    }
-    length = strlen(buffer);
-    if (name != NULL && name[0] != '\0') {
-        buffer[length++] = ' ';
-        buffer[length] = '\0';
-        append_text(buffer, capacity, &length, name);
-    } else {
-        buffer[length] = '\0';
-    }
-    return true;
+    const gp100_looper_engine_t *engine = snapshot->engine;
+    if (engine->count_in_wait) return GP100_UI_MODE_DRUM_COLOR;
+    if (snapshot->clear_feedback) return GP100_UI_MUTED;
+    return engine->state == GP100_LOOPER_RECORDING || engine->state == GP100_LOOPER_OVERDUBBING ? GP100_UI_DANGER
+         : engine->state == GP100_LOOPER_PLAYING ? GP100_UI_PLAYBACK : GP100_UI_MUTED;
 }
 
-static uint16_t status_color(const gp100_looper_engine_t *engine,
-                             const gp100_looper_screen_theme_t *theme)
+/* A bar with round ends, filled from the left. */
+static void draw_bar(const gp100_kit_t *k, int y, int height, float part, uint16_t color, uint16_t back)
 {
-    if (engine->state == GP100_LOOPER_RECORDING ||
-        engine->state == GP100_LOOPER_OVERDUBBING) {
-        return theme->record_rgb565;
-    }
-    if (engine->state == GP100_LOOPER_PLAYING) {
-        return theme->play_rgb565;
-    }
-    return theme->foreground_rgb565;
+    enum { kLeft = 4, kWidth = 152 };
+    const float radius = (float)height / 2.0f, width = part * (float)kWidth;
+    gp100_round_box(k->c, kLeft, (float)y, kWidth, (float)height, radius, 0.0f, back, 255u);
+    if (part > 0.0f)
+        gp100_round_box(k->c, kLeft, (float)y, width < (float)height ? (float)height : width, (float)height, radius, 0.0f, color, 255u);
 }
 
-static bool draw_bottom(gp100_display_canvas_t *canvas,
-                        const gp100_looper_engine_t *engine,
-                        const gp100_looper_screen_theme_t *theme)
+/* One footswitch and what a press does now, like the cards on the Play screen. color 0 = nothing to light up. */
+static void draw_card(const gp100_kit_t *k, bool plus, const char *action, bool hold, uint16_t color)
 {
-    char record_level[4];
-    char playback_level[4];
-    const char *mode = engine->position == GP100_LOOPER_PRE_EFFECTS
-                           ? "PRE"
-                           : "POST";
-
-    format_unsigned(record_level, sizeof(record_level), engine->record_level);
-    format_unsigned(playback_level, sizeof(playback_level),
-                    engine->playback_level);
-    (void)gp100_display_fill_rect(
-        canvas, 0, kBottomY, 160u, 30u, theme->panel_rgb565);
-    (void)gp100_display_fill_rect(
-        canvas, 3, 110, 45u, 5u, theme->track_rgb565);
-    (void)gp100_display_fill_rect(
-        canvas, 3, 110,
-        (uint16_t)((45u * engine->record_level) /
-                   kPanelMaxLevel),
-        5u, theme->accent_rgb565);
-    (void)gp100_display_fill_rect(
-        canvas, 112, 110, 45u, 5u, theme->track_rgb565);
-    (void)gp100_display_fill_rect(
-        canvas, 112, 110,
-        (uint16_t)((45u * engine->playback_level) /
-                   kPanelMaxLevel),
-        5u, theme->accent_rgb565);
-    (void)gp100_display_fill_rect(
-        canvas, 55, 109, 50u, 17u, theme->control_rgb565);
-
-    return draw_text(canvas, theme->small_font, 25, 99, "Rec VOL",
-                     GP100_TEXT_ALIGN_CENTER,
-                     theme->foreground_rgb565, theme->panel_rgb565) &&
-           draw_text(canvas, theme->small_font, 80, 99, "Mode",
-                     GP100_TEXT_ALIGN_CENTER,
-                     theme->foreground_rgb565, theme->panel_rgb565) &&
-           draw_text(canvas, theme->small_font, 135, 99, "Play VOL",
-                     GP100_TEXT_ALIGN_CENTER,
-                     theme->foreground_rgb565, theme->panel_rgb565) &&
-           draw_text(canvas, theme->regular_font, 25, 117, record_level,
-                     GP100_TEXT_ALIGN_CENTER,
-                     theme->foreground_rgb565, theme->panel_rgb565) &&
-           draw_text(canvas, theme->regular_font, 80, 114, mode,
-                     GP100_TEXT_ALIGN_CENTER,
-                     theme->accent_rgb565, theme->control_rgb565) &&
-           draw_text(canvas, theme->regular_font, 135, 117,
-                     playback_level, GP100_TEXT_ALIGN_CENTER,
-                     theme->foreground_rgb565, theme->panel_rgb565);
+    const int left = plus ? 81 : 3;
+    const uint16_t ink = gp100_kit_ink(k, color);
+    gp100_round_box(k->c, (float)left, 60.0f, 76.0f, 22.0f, 6.0f, 0.0f, color != 0u ? gp100_mix(k->bg, ink, 60u) : k->panel, 255u);
+    if (color != 0u) gp100_round_box(k->c, (float)left, 60.0f, 76.0f, 22.0f, 6.0f, 1.5f, ink, 255u);
+    gp100_kit_footswitch(k, left + 11, 71, plus, color != 0u ? ink : k->muted);
+    if (action == NULL) return;
+    if (hold) (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, left + 48, 67, action, 54, SMOOTH_CENTER, k->fg);
+    else (void)gp100_kit_text(k, GP100_KIT_MEDIUM, left + 47, 66, action, 52, SMOOTH_CENTER, k->fg);
 }
 
-/* GP100_UI_ASSET_REPLACEMENT: screen composition and widget geometry. */
+static void draw_cards(const gp100_kit_t *k, const gp100_looper_screen_snapshot_t *snapshot)
+{
+    const gp100_looper_engine_t *engine = snapshot->engine;
+    const uint16_t red = GP100_UI_DANGER, blue = GP100_UI_PLAYBACK;
+    if (engine->count_in_wait) {                    /* either footswitch calls the take off */
+        draw_card(k, false, "CANCEL", false, GP100_UI_MODE_DRUM_COLOR);
+        draw_card(k, true, "CANCEL", false, GP100_UI_MODE_DRUM_COLOR);
+        return;
+    }
+    const bool dub_next = snapshot->menu.value[GP100_LOOP_DRUMS_ROW_AFTER_REC] == 1u;
+    switch (engine->state) {
+    case GP100_LOOPER_IDLE: draw_card(k, false, "REC", false, red); break;
+    case GP100_LOOPER_RECORDING: draw_card(k, false, dub_next ? "DUB" : "PLAY", false, dub_next ? red : blue); break;
+    case GP100_LOOPER_PLAYING: draw_card(k, false, "DUB", false, red); break;
+    default: draw_card(k, false, "PLAY", false, blue); break;
+    }
+    if (gp100_looper_screen_plus_undoes(engine)) draw_card(k, true, "UNDO", false, GP100_UI_ACCENT);
+    else if (engine->state == GP100_LOOPER_IDLE && engine->recorded_samples == 0u) draw_card(k, true, NULL, false, 0u);
+    else if (engine->state == GP100_LOOPER_IDLE || engine->state == GP100_LOOPER_STOPPED) draw_card(k, true, "Hold: clear", true, 0u);
+    else draw_card(k, true, "STOP", false, 0u);
+}
+
+/* The state in large letters, the time, the loop as a bar and the drums (or the beats of the count-in) as a thin one below it. */
+static void draw_loop(const gp100_kit_t *k, const gp100_looper_screen_snapshot_t *snapshot, const char *status)
+{
+    const gp100_looper_engine_t *engine = snapshot->engine;
+    const uint16_t color = gp100_kit_ink(k, status_color(snapshot)), drum = gp100_kit_ink(k, GP100_UI_MODE_DRUM_COLOR);
+    const uint16_t dim = gp100_mix(k->bg, k->faint, 150u);
+    const bool runs = engine->state == GP100_LOOPER_RECORDING || engine->state == GP100_LOOPER_OVERDUBBING ||
+                      engine->state == GP100_LOOPER_PLAYING;
+    char time[24];
+
+    if (!engine->count_in_wait && engine->state == GP100_LOOPER_RECORDING) status = "Rec";
+    else if (engine->state == GP100_LOOPER_OVERDUBBING) status = "Dub";
+    if (runs) gp100_disc(k->c, 10.0f, 22.5f, 4.5f, color, 255u);
+    const int width = gp100_kit_text(k, GP100_KIT_BIG, runs ? 19 : 4, 14, status, 90, SMOOTH_LEFT, runs ? color : k->fg);
+    format_time(time, engine);
+    (void)gp100_kit_text(k, GP100_KIT_MEDIUM, 156, 18, time, 156 - (runs ? 19 : 4) - width - 6, SMOOTH_RIGHT, k->fg);
+
+    draw_bar(k, 34, 8, loop_part(engine), color, k->faint);
+    for (int quarter = 1; quarter < 4; ++quarter) gp100_blend_rect(k->c, 4 + 38 * quarter, 34, 1, 8, k->bg, 200u);
+    if (engine->count_in_beat != 0u) {
+        const int beats = engine->count_in_beats >= 2u && engine->count_in_beats <= 9u ? engine->count_in_beats : 4;
+        for (int beat = 0; beat < beats; ++beat)
+            gp100_blend_rect(k->c, 4 + beat * 152 / beats, 44, 152 / beats - 3, 3, beat < engine->count_in_beat ? drum : dim, 255u);
+    } else if (snapshot->drum_bar != GP100_LOOPER_DRUM_BAR_HIDE) {
+        draw_bar(k, 44, 3, engine->drum_pattern_ticks != 0u
+                               ? (float)engine->drum_pattern_position / (float)engine->drum_pattern_ticks : 0.0f, drum, dim);
+    }
+}
+
+/* What the drums do while they are silent. */
+static const char *drum_note(const gp100_looper_screen_snapshot_t *snapshot)
+{
+    const gp100_looper_engine_t *engine = snapshot->engine;
+    if (engine->drum_waiting) return "Drums wait";
+    if (snapshot->drum_bar == GP100_LOOPER_DRUM_BAR_HIDE || engine->drum_pattern_ticks != 0u || engine->count_in_beat != 0u) return NULL;
+    return !snapshot->drums_in ? "Drums off"
+         : engine->state == GP100_LOOPER_IDLE || engine->state == GP100_LOOPER_STOPPED ? "Drums on" : NULL;
+}
+
 bool gp100_looper_screen_render(
     gp100_display_canvas_t *canvas,
     const gp100_looper_screen_snapshot_t *snapshot,
     const gp100_looper_screen_theme_t *theme)
 {
-    char preset[32];
-    char time[16];
-    const char *status;
-    uint16_t color;
-    uint16_t filled;
-    const gp100_looper_engine_t *engine;
+    static const char *const sync[] = {"Sync off", "Sync 1/4", "Sync 1/8", "Sync 1/16"};
+    char code[GP100_PRESET_CODE_SIZE];
+    char text[16], record[8], playback[8];
 
     if (canvas == NULL || snapshot == NULL || theme == NULL ||
-        !engine_is_valid(snapshot->engine) || theme->regular_font == NULL ||
-        theme->small_font == NULL ||
+        !engine_is_valid(snapshot->engine) ||
         canvas->width < GP100_UI_LOGICAL_WIDTH ||
         canvas->height < GP100_UI_LOGICAL_HEIGHT ||
-        !format_preset(preset, sizeof(preset),
-                       snapshot->logical_preset_index,
-                       snapshot->preset_name)) {
+        !gp100_play_screen_patch_code(snapshot->logical_preset_index, code)) {
         return false;
     }
-    engine = snapshot->engine;
-    status = gp100_looper_screen_status(snapshot);
+    const gp100_looper_engine_t *engine = snapshot->engine;
+    const char *status = gp100_looper_screen_status(snapshot);
     if (status == NULL) {
         return false;
     }
-    color = snapshot->clear_feedback || engine->count_in_wait
-                ? theme->foreground_rgb565
-                : status_color(engine, theme);
-    format_time(time, engine);
-
-    (void)gp100_display_fill_rect(
-        canvas, 0, 0, 160u, 128u, theme->background_rgb565);
-    static const char *const labels[] = {"Sync OFF", "Sync 1/4", "Sync 1/8", "Sync 1/16"};
-    if (!draw_text(canvas, theme->small_font, 2, 4, "PARA:",
-                   GP100_TEXT_ALIGN_LEFT,
-                   theme->foreground_rgb565, theme->background_rgb565) ||
-        !draw_text(canvas, theme->small_font, 36, 4,
-                   labels[engine->sync_grid],
-                   GP100_TEXT_ALIGN_LEFT,
-                   GP100_UI_MODE_LOOPER_COLOR, theme->background_rgb565) ||
-        !draw_text(canvas, theme->regular_font, 20, kStatusY, status,
-                   GP100_TEXT_ALIGN_LEFT, color,
-                   theme->background_rgb565) ||
-        !draw_text(canvas, theme->regular_font, 156, kStatusY, time,
-                   GP100_TEXT_ALIGN_RIGHT,
-                   theme->foreground_rgb565, theme->background_rgb565)) {
-        return false;
-    }
-    (void)gp100_display_fill_rect(canvas, 7, kStatusY + 2, 9u, 9u, color);
-
-    /* Two labelled bars: DRUM = where the drums are in their pattern (or the
-     * count-in beats), LOOP = where the loop is (recording: how full the memory is). */
-    {
-        const bool counting = engine->count_in_beat != 0u;
-        const bool drums = engine->drum_pattern_ticks != 0u || counting || engine->drum_waiting;
-        /* Drum bar Hide removes the row (a count-in still shows). While the drums are silent
-         * the row says what DRUM is set to: in the loop (and what starts them) or off. */
-        const bool hide_drum = !counting && snapshot->drum_bar == GP100_LOOPER_DRUM_BAR_HIDE;
-        const char *drum_note = drums ? NULL
-                                : !snapshot->drums_in ? "off"
-                                : engine->state == GP100_LOOPER_IDLE ? "plays with REC"
-                                : engine->state == GP100_LOOPER_STOPPED ? "start with PLAY" : NULL;
-        const uint16_t drum_color = drums || snapshot->drums_in ? GP100_UI_MODE_DRUM_COLOR
-                                                                : GP100_UI_MUTED;
-        const uint16_t loop_color = engine->recorded_samples != 0u ||
-                                    engine->state == GP100_LOOPER_RECORDING
-                                        ? color : GP100_UI_MUTED;
-
-        if ((!hide_drum &&
-             !draw_text(canvas, theme->small_font, kBarLabelX, kDrumRowY,
-                        engine->drum_waiting ? "WAIT" : "DRUM", GP100_TEXT_ALIGN_LEFT,
-                        drum_color, theme->background_rgb565)) ||
-            !draw_text(canvas, theme->small_font, kBarLabelX, kLoopRowY, "LOOP",
-                       GP100_TEXT_ALIGN_LEFT, loop_color, theme->background_rgb565)) {
-            return false;
-        }
-        if (counting) {
-            /* One block per beat of the bar, lit up to the current beat. */
-            const uint16_t beats = engine->count_in_beats >= 2u && engine->count_in_beats <= 9u
-                                       ? engine->count_in_beats : 4u;
-            const uint16_t step = (uint16_t)(kBarWidth / beats);
-            for (uint16_t beat = 0u; beat < beats; ++beat) {
-                (void)gp100_display_fill_rect(
-                    canvas, kBarX + (int32_t)beat * step, kDrumRowY + 2, (uint16_t)(step - 4u), 3u,
-                    beat < engine->count_in_beat ? GP100_UI_MODE_DRUM_COLOR : theme->track_rgb565);
-            }
-        } else if (!hide_drum && drum_note != NULL) {
-            (void)draw_text(canvas, theme->small_font, kBarX, kDrumRowY, drum_note,
-                            GP100_TEXT_ALIGN_LEFT, GP100_UI_MUTED, theme->background_rgb565);
-        } else if (!hide_drum) {
-            (void)gp100_display_fill_rect(canvas, kBarX, kDrumRowY + 2, kBarWidth, 3u,
-                                          theme->track_rgb565);
-            if (engine->drum_pattern_ticks != 0u) {
-                filled = (uint16_t)(((uint64_t)engine->drum_pattern_position * kBarWidth) /
-                                    engine->drum_pattern_ticks);
-                if (filled != 0u) {
-                    (void)gp100_display_fill_rect(canvas, kBarX, kDrumRowY + 2, filled, 3u,
-                                                  GP100_UI_MODE_DRUM_COLOR);
-                }
-            }
-        }
-        (void)gp100_display_fill_rect(canvas, kBarX, kLoopRowY + 1, kBarWidth, 5u,
-                                      theme->track_rgb565);
-        filled = engine->count_in_wait ? 0u : loop_bar_width(engine);
-        if (filled != 0u) {
-            (void)gp100_display_fill_rect(canvas, kBarX, kLoopRowY + 1, filled, 5u, color);
-        }
+    const gp100_kit_t k = gp100_kit_begin(canvas);
+    draw_loop(&k, snapshot, status);
+    gp100_kit_header(&k, code, snapshot->preset_name, false, "LOOPER", GP100_UI_MODE_LOOPER_COLOR);
+    if (snapshot->menu.open) {
+        return gp100_loop_drums_menu_draw(canvas, &snapshot->menu, GP100_UI_MODE_LOOPER_COLOR);
     }
 
-    (void)gp100_display_draw_line(
-        canvas, 3, 50, 156, 50, theme->control_rgb565);
-    (void)gp100_display_draw_line(
-        canvas, 3, 68, 156, 68, theme->control_rgb565);
+    /* PARA steps Sync. The tempo is the one of the drums, so that a wrong one shows before recording. */
+    (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 4, 50, sync[engine->sync_grid & 3u], 54, SMOOTH_LEFT,
+                            gp100_kit_ink(&k, GP100_UI_MODE_LOOPER_COLOR));
     if (snapshot->tempo_bpm != 0u) {
-        /* The tempo the drums use, so a wrong BPM shows before recording. */
-        char bpm[12];
-        size_t length = 0u;
-        const uint16_t tempo = snapshot->tempo_bpm;
         const bool global = snapshot->tempo_from_patch && snapshot->tempo_global;
+        text[0] = 'G';
+        text[1] = ' ';
+        const size_t length = gp100_kit_number(text + (global ? 2 : 0), snapshot->tempo_bpm);
+        if (!global) memcpy(text + length, " BPM", 5u);
+        (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 156, 50, text, 56, SMOOTH_RIGHT,
+                                gp100_kit_ink(&k, global ? GP100_UI_MODE_LOOPER_COLOR
+                                                  : snapshot->tempo_from_patch ? GP100_UI_ACCENT : GP100_UI_MODE_DRUM_COLOR));
+    }
+    const char *note = drum_note(snapshot);
+    if (note != NULL) (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 80, 50, note, 54, SMOOTH_CENTER, k.muted);
+    draw_cards(&k, snapshot);
 
-        if (global) append_text(bpm, sizeof(bpm), &length, "G ");
-        if (tempo >= 100u) bpm[length++] = (char)('0' + tempo / 100u % 10u);
-        if (tempo >= 10u) bpm[length++] = (char)('0' + tempo / 10u % 10u);
-        bpm[length++] = (char)('0' + tempo % 10u);
-        append_text(bpm, sizeof(bpm), &length, " BPM");
-        if (!draw_text(canvas, theme->regular_font, 5, 54, preset, GP100_TEXT_ALIGN_LEFT,
-                       theme->foreground_rgb565, theme->background_rgb565) ||
-            !draw_text(canvas, theme->regular_font, 155, 54, bpm, GP100_TEXT_ALIGN_RIGHT,
-                       global ? GP100_UI_MODE_LOOPER_COLOR
-                       : snapshot->tempo_from_patch ? theme->accent_rgb565 : GP100_UI_MODE_DRUM_COLOR,
-                       theme->background_rgb565)) {
-            return false;
-        }
-    } else if (!draw_text(canvas, theme->regular_font, 80, 54, preset,
-                   GP100_TEXT_ALIGN_CENTER,
-                   theme->foreground_rgb565, theme->background_rgb565)) {
-        return false;
-    }
-
-    (void)gp100_display_fill_rect(
-        canvas, 3, 72, 154u, 22u, theme->control_rgb565);
-    (void)gp100_display_draw_line(
-        canvas, 80, 74, 80, 92, theme->foreground_rgb565);
-    const bool undoes = gp100_looper_screen_plus_undoes(engine);
-    if (!draw_text(canvas, theme->small_font, 22, 79, "REC",
-                   GP100_TEXT_ALIGN_CENTER,
-                   theme->record_rgb565, theme->control_rgb565) ||
-        !draw_text(canvas, theme->small_font, 58, 79, "PLAY",
-                   GP100_TEXT_ALIGN_CENTER,
-                   theme->foreground_rgb565, theme->control_rgb565) ||
-        !draw_text(canvas, theme->small_font, 103, 79, undoes ? "UNDO" : "STOP",
-                   GP100_TEXT_ALIGN_CENTER,
-                   undoes ? theme->accent_rgb565 : theme->foreground_rgb565, theme->control_rgb565) ||
-        !draw_text(canvas, theme->small_font, 137, 79, "CLEAR",
-                   GP100_TEXT_ALIGN_CENTER,
-                   theme->record_rgb565, theme->control_rgb565) ||
-        !draw_bottom(canvas, snapshot->engine, theme)) {
-        return false;
-    }
-    if (!snapshot->menu.open) {
-        return true;
-    }
-    const gp100_loop_drums_menu_theme_t menu_theme = {
-        theme->regular_font, theme->small_font, theme->background_rgb565,
-        theme->foreground_rgb565, theme->panel_rgb565, theme->control_rgb565,
-        theme->accent_rgb565, GP100_UI_MODE_LOOPER_COLOR};
-    return gp100_loop_drums_menu_draw(canvas, &snapshot->menu, &menu_theme);
+    (void)gp100_kit_number(record, engine->record_level);
+    (void)gp100_kit_number(playback, engine->playback_level);
+    const gp100_kit_knob_t knobs[3] = {
+        {GP100_KIT_DIAL, "Rec", record, (float)engine->record_level / (float)kPanelMaxLevel, 0u},
+        {GP100_KIT_CHOICE, "Mode", engine->position == GP100_LOOPER_PRE_EFFECTS ? "PRE" : "POST", 0.0f, 0u},
+        {GP100_KIT_DIAL, "Play", playback, (float)engine->playback_level / (float)kPanelMaxLevel, 0u}
+    };
+    gp100_kit_knobs(&k, knobs, GP100_UI_MODE_LOOPER_COLOR, true);
+    return true;
 }

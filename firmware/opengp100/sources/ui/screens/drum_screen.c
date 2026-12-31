@@ -1,12 +1,12 @@
 #include "drum_screen.h"
 
+#include "ui/render/ui_kit.h"
 #include "ui/ui_palette.h"
 
 #include "play_screen.h"
 #include "rhythm/rhythm_player.h"
 #include "protocol/midi/sysex/vendor_sysex_performance.h"
 
-#include "ui/render/knob_ui.h"
 
 #include <stddef.h>
 
@@ -426,195 +426,72 @@ bool gp100_drum_screen_default_theme(
     return true;
 }
 
-static bool draw_text(gp100_display_canvas_t *canvas,
-                      const gp100_bitmap_font_t *font,
-                      int32_t x,
-                      int32_t y,
-                      const char *text,
-                      gp100_text_alignment_t alignment,
-                      uint16_t foreground,
-                      uint16_t background)
+/* A drum with two sticks, about 60 x 44 pixels. */
+static void draw_drum(const gp100_kit_t *k, float x, float y, uint16_t color, bool lit)
 {
-    gp100_text_style_t style = {
-        foreground, background, alignment, true
-    };
-
-    return gp100_display_draw_text(canvas, font, x, y, text, &style);
+    const uint16_t dark = gp100_mix(color, k->bg, 130u), skin = lit ? k->fg : gp100_mix(k->muted, k->bg, 60u);
+    gp100_round_box(k->c, x - 24.0f, y - 6.0f, 48.0f, 28.0f, 9.0f, 0.0f, color, 255u);
+    for (int i = -2; i <= 2; ++i)
+        gp100_thick_line(k->c, x + (float)i * 9.0f - 3.0f, y + 5.0f, x + (float)i * 9.0f + 3.0f, y + 17.0f, 1.5f, dark, 255u);
+    gp100_round_box(k->c, x - 25.0f, y + 15.0f, 50.0f, 5.0f, 2.5f, 0.0f, dark, 255u);
+    gp100_round_box(k->c, x - 26.0f, y - 11.0f, 52.0f, 13.0f, 6.5f, 0.0f, dark, 255u);
+    gp100_round_box(k->c, x - 23.5f, y - 10.0f, 47.0f, 9.0f, 4.5f, 0.0f, skin, 255u);
+    gp100_thick_line(k->c, x - 28.0f, y - 21.0f, x - 7.0f, y - 7.0f, 2.6f, k->muted, 255u);
+    gp100_thick_line(k->c, x + 28.0f, y - 21.0f, x + 7.0f, y - 7.0f, 2.6f, k->muted, 255u);
+    gp100_disc(k->c, x - 7.0f, y - 7.0f, 2.6f, k->fg, 255u);
+    gp100_disc(k->c, x + 7.0f, y - 7.0f, 2.6f, k->fg, 255u);
 }
 
-static void format_unsigned(char buffer[4], uint16_t value)
-{
-    size_t index = 0u;
-
-    if (value >= 100u) {
-        buffer[index++] = (char)('0' + value / 100u);
-        value %= 100u;
-        buffer[index++] = (char)('0' + value / 10u);
-    } else if (value >= 10u) {
-        buffer[index++] = (char)('0' + value / 10u);
-    }
-    buffer[index++] = (char)('0' + value % 10u);
-    buffer[index] = '\0';
-}
-
-/* GP100_UI_ASSET_REPLACEMENT: rhythm pictogram. */
-static void draw_drum_icon(gp100_display_canvas_t *canvas,
-                           uint16_t color, uint16_t panel)
-{
-    (void)gp100_display_fill_rect(canvas, 14, 30, 60u, 43u, panel);
-    (void)gp100_display_draw_line(canvas, 20, 64, 67, 64, color);
-    (void)gp100_display_fill_rect(canvas, 23, 41, 6u, 19u, color);
-    (void)gp100_display_fill_rect(canvas, 35, 49, 6u, 11u, color);
-    (void)gp100_display_fill_rect(canvas, 47, 44, 6u, 16u, color);
-    (void)gp100_display_fill_rect(canvas, 59, 49, 6u, 11u, color);
-}
-
-static bool draw_genres(gp100_display_canvas_t *canvas,
-                        const gp100_drum_screen_snapshot_t *snapshot,
-                        const gp100_drum_screen_theme_t *theme)
-{
-    uint16_t first;
-    uint16_t selected;
-    uint16_t row;
-
-    if (!gp100_drum_genre_window(snapshot->genre, &first, &selected)) {
-        return false;
-    }
-    (void)gp100_display_fill_rect(canvas, 87, 14, 69u, 78u,
-                                       theme->panel_rgb565);
-    (void)gp100_display_fill_rect(canvas, 89, 29, 65u, 1u,
-                                       theme->accent_rgb565);
-    if (!draw_text(canvas, theme->regular_font, 121, 17, "Genre",
-                   GP100_TEXT_ALIGN_CENTER, theme->foreground_rgb565,
-                   theme->panel_rgb565)) {
-        return false;
-    }
-    for (row = 0u; row < 4u; ++row) {
-        uint16_t genre = (uint16_t)(first + row);
-        uint16_t y = (uint16_t)(30u + row * 15u);
-        uint16_t foreground = theme->foreground_rgb565;
-        uint16_t background = theme->panel_rgb565;
-
-        if (row == selected) {
-            foreground = theme->background_rgb565;
-            background = theme->accent_rgb565;
-            (void)gp100_display_fill_rect(canvas, 90, y, 62u, 15u,
-                                               background);
-        }
-        if (!draw_text(canvas, theme->regular_font, 92, (int32_t)y + 2,
-                       gp100_drum_genre_name(genre),
-                       GP100_TEXT_ALIGN_LEFT, foreground, background)) {
-            return false;
-        }
-    }
-    return true;
-}
-
-static bool draw_bottom(gp100_display_canvas_t *canvas,
-                        const gp100_drum_screen_snapshot_t *snapshot,
-                        const gp100_drum_screen_theme_t *theme)
-{
-    char tempo[4];
-    char volume[4];
-    uint16_t tempo_width = (uint16_t)(
-        ((uint32_t)(snapshot->tempo_bpm - GP100_RHYTHM_MIN_TEMPO_BPM) *
-         42u) /
-        (GP100_RHYTHM_MAX_TEMPO_BPM -
-         GP100_RHYTHM_MIN_TEMPO_BPM));
-    uint16_t volume_width = (uint16_t)((snapshot->volume * 42u) / 99u);
-
-    const uint16_t shown_tempo = snapshot->bpm_from_patch && snapshot->shown_tempo != 0u
-                                     ? snapshot->shown_tempo : snapshot->tempo_bpm;
-    if (shown_tempo != snapshot->tempo_bpm && shown_tempo >= GP100_RHYTHM_MIN_TEMPO_BPM &&
-        shown_tempo <= GP100_RHYTHM_MAX_TEMPO_BPM) {
-        tempo_width = (uint16_t)(((uint32_t)(shown_tempo - GP100_RHYTHM_MIN_TEMPO_BPM) * 42u) /
-                                 (GP100_RHYTHM_MAX_TEMPO_BPM - GP100_RHYTHM_MIN_TEMPO_BPM));
-    }
-    format_unsigned(tempo, shown_tempo);
-    format_unsigned(volume, snapshot->volume);
-    (void)gp100_display_fill_rect(canvas, 0, 94, 160u, 34u,
-                                       theme->panel_rgb565);
-    (void)gp100_display_fill_rect(canvas, 2, 112, 54u, 14u,
-                                       theme->control_rgb565);
-    (void)gp100_display_fill_rect(canvas, 62, 110, 42u, 4u,
-                                       theme->track_rgb565);
-    (void)gp100_display_fill_rect(canvas, 62, 110, tempo_width, 4u,
-                                       theme->accent_rgb565);
-    (void)gp100_display_fill_rect(canvas, 114, 110, 42u, 4u,
-                                       theme->track_rgb565);
-    (void)gp100_display_fill_rect(canvas, 114, 110, volume_width, 4u,
-                                       theme->accent_rgb565);
-
-    return draw_text(canvas, theme->small_font, 29, 97, "Style",
-                     GP100_TEXT_ALIGN_CENTER, theme->foreground_rgb565,
-                     theme->panel_rgb565) &&
-           draw_text(canvas, theme->small_font, 81, 97,
-                     snapshot->bpm_from_patch ? (snapshot->tempo_global ? "G BPM" : "PATCH") : "BPM",
-                     GP100_TEXT_ALIGN_CENTER,
-                     snapshot->bpm_from_patch ? (snapshot->tempo_global ? GP100_UI_MODE_LOOPER_COLOR : GP100_UI_MODE_DRUM_COLOR) : theme->foreground_rgb565,
-                     theme->panel_rgb565) &&
-           draw_text(canvas, theme->small_font, 134, 97, "VOL",
-                     GP100_TEXT_ALIGN_CENTER, theme->foreground_rgb565,
-                     theme->panel_rgb565) &&
-           draw_text(canvas, theme->regular_font, 29, 115,
-                     gp100_drum_style_name(snapshot->absolute_style),
-                     GP100_TEXT_ALIGN_CENTER, theme->accent_rgb565,
-                     theme->control_rgb565) &&
-           draw_text(canvas, theme->regular_font, 81, 115, tempo,
-                     GP100_TEXT_ALIGN_CENTER,
-                     snapshot->bpm_from_patch && snapshot->tempo_global ? GP100_UI_MODE_LOOPER_COLOR
-                                                                        : theme->foreground_rgb565,
-                     theme->panel_rgb565) &&
-           draw_text(canvas, theme->regular_font, 134, 115, volume,
-                     GP100_TEXT_ALIGN_CENTER, theme->foreground_rgb565,
-                     theme->panel_rgb565);
-}
-
-static bool draw_loop_drums_menu(gp100_display_canvas_t *canvas,
-                                 const gp100_drum_screen_snapshot_t *snapshot,
-                                 const gp100_drum_screen_theme_t *theme)
-{
-    const gp100_loop_drums_menu_theme_t menu_theme = {
-        theme->regular_font, theme->small_font, theme->background_rgb565,
-        theme->foreground_rgb565, theme->panel_rgb565, theme->control_rgb565,
-        theme->accent_rgb565, GP100_UI_MODE_DRUM_COLOR};
-
-    return gp100_loop_drums_menu_draw(canvas, &snapshot->menu, &menu_theme);
-}
-
-/* GP100_UI_ASSET_REPLACEMENT: screen composition and widget geometry. */
 bool gp100_drum_screen_render(
     gp100_display_canvas_t *canvas,
     const gp100_drum_screen_snapshot_t *snapshot,
     const gp100_drum_screen_theme_t *theme)
 {
-    const char *enabled_text;
-    uint16_t enabled_color;
+    char tempo[8], volume[8];
+    uint16_t colors[GP100_DRUM_GENRE_COUNT];
 
     if (canvas == NULL || theme == NULL || !snapshot_is_valid(snapshot) ||
-        theme->regular_font == NULL || theme->small_font == NULL ||
         canvas->width < GP100_UI_LOGICAL_WIDTH ||
         canvas->height < GP100_UI_LOGICAL_HEIGHT) {
         return false;
     }
-    char counting[] = "COUNT 1";
-    counting[6] = (char)('0' + snapshot->count_in_beat % 10u);
-    enabled_text = snapshot->count_in_beat >= 1u && snapshot->count_in_beat <= GP100_RHYTHM_COUNT_IN_MAX_BEATS
-                       ? counting
-                   : snapshot->waiting ? "WAIT"
-                   : snapshot->enabled ? "ON" : "OFF";
-    enabled_color = snapshot->enabled ? theme->accent_rgb565
-                                      : theme->foreground_rgb565;
-    (void)gp100_display_fill_rect(canvas, 0, 0, 160u, 128u,
-                                       theme->background_rgb565);
-    draw_drum_icon(canvas, enabled_color, theme->panel_rgb565);
-    return draw_text(canvas, theme->regular_font, 4, 4, "DRUM",
-                     GP100_TEXT_ALIGN_LEFT, theme->foreground_rgb565,
-                     theme->background_rgb565) &&
-           draw_text(canvas, theme->regular_font, 44, 79, enabled_text,
-                     GP100_TEXT_ALIGN_CENTER, enabled_color,
-                     theme->background_rgb565) &&
-           draw_genres(canvas, snapshot, theme) &&
-           draw_bottom(canvas, snapshot, theme) &&
-           (!snapshot->menu.open || draw_loop_drums_menu(canvas, snapshot, theme));
+    const gp100_kit_t k = gp100_kit_begin(canvas);
+    const uint16_t pink = GP100_UI_MODE_DRUM_COLOR;
+    const bool counting = snapshot->count_in_beat >= 1u && snapshot->count_in_beat <= GP100_RHYTHM_COUNT_IN_MAX_BEATS;
+    const bool lit = snapshot->enabled || counting;
+    const char *state = counting ? "Count-in" : snapshot->waiting ? "Waiting" : snapshot->enabled ? "Playing" : "Off";
+
+    gp100_disc(canvas, 7.0f, 7.0f, 2.5f, lit ? gp100_kit_ink(&k, pink) : k.muted, 255u);
+    (void)gp100_kit_text(&k, GP100_KIT_TEXT, 13, 1, state, 70, SMOOTH_LEFT, lit ? k.fg : k.muted);
+    gp100_kit_header(&k, NULL, NULL, false, "DRUM", pink);
+    for (size_t i = 0u; i < GP100_DRUM_GENRE_COUNT; ++i) colors[i] = k.muted;
+    gp100_kit_ticks(&k, 15, colors, NULL, GP100_DRUM_GENRE_COUNT, snapshot->genre);
+    if (snapshot->genre > 0u)
+        (void)gp100_kit_text(&k, GP100_KIT_TEXT, 4, 42, gp100_drum_genre_name((uint16_t)(snapshot->genre - 1u)), 48, SMOOTH_LEFT, k.muted);
+    if (snapshot->genre + 1u < GP100_DRUM_GENRE_COUNT)
+        (void)gp100_kit_text(&k, GP100_KIT_TEXT, 156, 42, gp100_drum_genre_name((uint16_t)(snapshot->genre + 1u)), 48, SMOOTH_RIGHT, k.muted);
+    if (counting) {
+        const char beat[2] = {(char)('0' + snapshot->count_in_beat % 10u), '\0'};
+        (void)gp100_smooth_text(canvas, GP100_KIT_HUGE, 80, 28, beat, 40, SMOOTH_CENTER, gp100_kit_ink(&k, pink));
+    } else {
+        draw_drum(&k, 80.0f, 43.0f, lit ? gp100_kit_ink(&k, pink) : gp100_mix(k.muted, k.bg, 120u), lit);
+    }
+    if (snapshot->menu.open) {
+        return gp100_loop_drums_menu_draw(canvas, &snapshot->menu, pink);
+    }
+    gp100_kit_name(&k, gp100_drum_genre_name(snapshot->genre), k.fg);
+
+    const uint16_t bpm = snapshot->bpm_from_patch && snapshot->shown_tempo != 0u ? snapshot->shown_tempo : snapshot->tempo_bpm;
+    (void)gp100_kit_number(tempo, bpm);
+    (void)gp100_kit_number(volume, snapshot->volume);
+    const gp100_kit_knob_t knobs[3] = {
+        {GP100_KIT_CHOICE, "Style", gp100_drum_style_name(snapshot->absolute_style), 0.0f, 0u},
+        {GP100_KIT_DIAL, !snapshot->bpm_from_patch ? "BPM" : snapshot->tempo_global ? "G BPM" : "Patch BPM", tempo,
+         ((float)bpm - (float)GP100_RHYTHM_MIN_TEMPO_BPM) / (float)(GP100_RHYTHM_MAX_TEMPO_BPM - GP100_RHYTHM_MIN_TEMPO_BPM),
+         snapshot->bpm_from_patch && snapshot->tempo_global ? GP100_UI_MODE_LOOPER_COLOR : 0u},
+        {GP100_KIT_DIAL, "Volume", volume, (float)snapshot->volume / 99.0f, 0u}
+    };
+    gp100_kit_knobs(&k, knobs, pink, false);
+    gp100_kit_hint(&k, snapshot->enabled ? "[PARA] stop  [EDIT] menu" : "[PARA] play  [EDIT] menu");
+    return true;
 }

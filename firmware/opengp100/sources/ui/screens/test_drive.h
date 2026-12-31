@@ -16,7 +16,6 @@ void gp100_test_drive_close(void);
 void gp100_test_drive_press(void);
 /* One step of the animation; `position` is the pedal, 0 (heel) to 255 (toe). */
 void gp100_test_drive_tick(uint16_t position);
-bool gp100_test_drive_render(gp100_display_canvas_t *canvas, const gp100_bitmap_font_t *font,
-                             const gp100_bitmap_font_t *small_font);
+bool gp100_test_drive_render(gp100_display_canvas_t *canvas);
 
 #endif

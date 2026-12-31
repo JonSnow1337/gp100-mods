@@ -1,5 +1,6 @@
 #include "factory_reset_screen.h"
 
+#include "ui/render/setting_icons.h"
 #include "ui/ui_palette.h"
 
 #include <string.h>
@@ -108,145 +109,45 @@ bool gp100_factory_reset_default_theme(
     return true;
 }
 
-static bool draw_text(gp100_display_canvas_t *canvas,
-                      const gp100_bitmap_font_t *font,
-                      int32_t x,
-                      int32_t y,
-                      const char *text,
-                      gp100_text_alignment_t alignment,
-                      uint16_t foreground,
-                      uint16_t background)
-{
-    gp100_text_style_t style = {
-        foreground, background, alignment, true
-    };
-    return gp100_display_draw_text(canvas, font, x, y, text, &style);
-}
-
-static void format_percent(char output[5], unsigned percent)
-{
-    size_t position = 0u;
-
-    if (percent >= 100u) {
-        output[position++] = '1';
-        output[position++] = '0';
-        output[position++] = '0';
-    } else {
-        if (percent >= 10u) {
-            output[position++] = (char)('0' + percent / 10u);
-        }
-        output[position++] = (char)('0' + percent % 10u);
-    }
-    output[position++] = '%';
-    output[position] = '\0';
-}
-
-static bool render_confirmation(
-    gp100_display_canvas_t *canvas,
-    const gp100_factory_reset_state_t *state,
-    const gp100_factory_reset_theme_t *theme)
-{
-    uint16_t cancel_background = state->reset_selected
-                                     ? theme->panel_rgb565
-                                     : theme->selected_rgb565;
-    uint16_t reset_background = state->reset_selected
-                                    ? theme->selected_rgb565
-                                    : theme->panel_rgb565;
-
-    (void)gp100_display_fill_rect(
-        canvas, 2, 83, 156u, 43u, theme->panel_rgb565);
-    (void)gp100_display_fill_rect(
-        canvas, 8, 101, 65u, 19u, cancel_background);
-    (void)gp100_display_fill_rect(
-        canvas, 87, 101, 65u, 19u, reset_background);
-    return draw_text(canvas, theme->regular_font, 80, 30,
-                     "Delete all saved changes?",
-                     GP100_TEXT_ALIGN_CENTER,
-                     theme->foreground_rgb565, theme->background_rgb565) &&
-           draw_text(canvas, theme->small_font, 80, 52,
-                     "This cannot be undone",
-                     GP100_TEXT_ALIGN_CENTER,
-                     theme->foreground_rgb565, theme->background_rgb565) &&
-           draw_text(canvas, theme->regular_font, 40, 104, "Cancel",
-                     GP100_TEXT_ALIGN_CENTER,
-                     state->reset_selected ? theme->foreground_rgb565
-                                           : theme->background_rgb565,
-                     cancel_background) &&
-           draw_text(canvas, theme->regular_font, 120, 104, "OK",
-                     GP100_TEXT_ALIGN_CENTER,
-                     state->reset_selected ? theme->background_rgb565
-                                           : theme->foreground_rgb565,
-                     reset_background);
-}
-
-static bool render_progress(
-    gp100_display_canvas_t *canvas,
-    const gp100_factory_reset_state_t *state,
-    const gp100_factory_reset_theme_t *theme)
-{
-    unsigned percent = gp100_factory_reset_percent(state);
-    char percent_text[5];
-
-    format_percent(percent_text, percent);
-    (void)gp100_display_fill_rect(
-        canvas, 10, 72, 140u, 12u, theme->track_rgb565);
-    if (percent != 0u) {
-        (void)gp100_display_fill_rect(
-            canvas, 10, 72, (uint16_t)(140u * percent / 100u), 12u,
-            theme->selected_rgb565);
-    }
-    return draw_text(canvas, theme->regular_font, 80, 31,
-                     "Resetting...",
-                     GP100_TEXT_ALIGN_CENTER,
-                     theme->foreground_rgb565, theme->background_rgb565) &&
-           draw_text(canvas, theme->small_font, 80, 52,
-                     "Do not disconnect power",
-                     GP100_TEXT_ALIGN_CENTER,
-                     theme->foreground_rgb565, theme->background_rgb565) &&
-           draw_text(canvas, theme->regular_font, 80, 92, percent_text,
-                     GP100_TEXT_ALIGN_CENTER,
-                     theme->foreground_rgb565, theme->background_rgb565);
-}
-
-/* GP100_UI_ASSET_REPLACEMENT: screen composition and widget geometry. */
 bool gp100_factory_reset_render(
     gp100_display_canvas_t *canvas,
     const gp100_factory_reset_state_t *state,
     const gp100_factory_reset_theme_t *theme)
 {
     if (canvas == NULL || state == NULL || theme == NULL ||
-        theme->regular_font == NULL || theme->small_font == NULL ||
         canvas->width < GP100_UI_LOGICAL_WIDTH ||
         canvas->height < GP100_UI_LOGICAL_HEIGHT ||
         (unsigned)state->phase > GP100_FACTORY_RESET_CANCELLED) {
         return false;
     }
-    (void)gp100_display_fill_rect(
-        canvas, 0, 0, GP100_UI_LOGICAL_WIDTH,
-        GP100_UI_LOGICAL_HEIGHT, theme->background_rgb565);
-    if (!draw_text(canvas, theme->regular_font, 5, 5, "< Factory Reset",
-                   GP100_TEXT_ALIGN_LEFT, theme->foreground_rgb565,
-                   theme->background_rgb565)) {
-        return false;
-    }
+    const gp100_kit_t k = gp100_kit_begin(canvas);
+    const bool done = state->phase == GP100_FACTORY_RESET_COMPLETE;
+    const uint16_t plain = done ? GP100_UI_SUCCESS : GP100_UI_DANGER, color = gp100_kit_ink(&k, plain);
+    gp100_kit_header(&k, NULL, "Factory reset", false, "GLOBAL", GP100_UI_MODE_GLOBAL_COLOR);
     if (state->phase == GP100_FACTORY_RESET_CONFIRM) {
-        return render_confirmation(canvas, state, theme);
-    }
-    if (state->phase == GP100_FACTORY_RESET_REQUESTED ||
-        state->phase == GP100_FACTORY_RESET_PROGRESS) {
-        return render_progress(canvas, state, theme);
-    }
-    if (state->phase == GP100_FACTORY_RESET_COMPLETE) {
-        (void)gp100_display_fill_rect(
-            canvas, 2, 83, 156u, 43u, theme->panel_rgb565);
-        return draw_text(canvas, theme->regular_font, 80, 43,
-                         "Reset complete",
-                         GP100_TEXT_ALIGN_CENTER,
-                         theme->foreground_rgb565,
-                         theme->background_rgb565) &&
-               draw_text(canvas, theme->regular_font, 80, 98, "OK",
-                         GP100_TEXT_ALIGN_CENTER,
-                         theme->foreground_rgb565, theme->panel_rgb565);
+        gp100_setting_icon_draw(&k, GP100_ICON_RESET, 80.0f, 36.0f, 0.85f, color, k.fg, k.bg);
+        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 80, 62, "Delete all saved changes?", 154, SMOOTH_CENTER, k.fg);
+        (void)gp100_kit_text(&k, GP100_KIT_TEXT, 80, 78, "This cannot be undone", 150, SMOOTH_CENTER, k.muted);
+        gp100_kit_button(&k, 43, 92, 66, "Cancel", GP100_UI_ACCENT, !state->reset_selected);
+        gp100_kit_button(&k, 117, 92, 66, "Reset", GP100_UI_DANGER, state->reset_selected);
+        gp100_kit_hint(&k, "[PARA] turn and press");
+    } else if (state->phase == GP100_FACTORY_RESET_REQUESTED || state->phase == GP100_FACTORY_RESET_PROGRESS) {
+        const unsigned percent = gp100_factory_reset_percent(state);
+        char text[8];
+        const size_t length = gp100_kit_number(text, percent);
+        text[length] = '%';
+        text[length + 1u] = '\0';
+        gp100_gauge(canvas, 80.5f, 50.5f, 32.0f, 6.0f, 0.0f, 1.0f, k.faint);
+        if (percent != 0u) gp100_gauge(canvas, 80.5f, 50.5f, 32.0f, 6.0f, 0.0f, (float)percent / 100.0f, color);
+        (void)gp100_kit_text(&k, GP100_KIT_BIG, 80, 44, text, 60, SMOOTH_CENTER, k.fg);
+        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 80, 90, "Resetting...", 150, SMOOTH_CENTER, k.fg);
+        (void)gp100_kit_text(&k, GP100_KIT_TEXT, 80, 107, "Do not disconnect power", 150, SMOOTH_CENTER, k.muted);
+    } else if (done) {
+        gp100_disc(canvas, 80.0f, 42.0f, 20.0f, color, 255u);
+        gp100_thick_line(canvas, 70.0f, 43.0f, 77.5f, 50.5f, 4.0f, k.bg, 255u);
+        gp100_thick_line(canvas, 77.5f, 50.5f, 91.0f, 35.0f, 4.0f, k.bg, 255u);
+        (void)gp100_kit_text(&k, GP100_KIT_BIG, 80, 78, "Reset complete", 150, SMOOTH_CENTER, k.fg);
+        gp100_kit_hint(&k, "[PARA] OK");
     }
     return true;
 }

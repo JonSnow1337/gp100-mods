@@ -6,9 +6,10 @@
 #include "edit_screen.h"
 #include "gp100_version.h"
 #include "guide_screen.h"
-#include "ui/render/knob_ui.h"
+#include "ui/render/setting_icons.h"
 #include "ui/ui_palette.h"
 
+#include <math.h>
 #include <string.h>
 
 static const char *const menu_names[GP100_GLOBAL_MENU_ITEMS] = {
@@ -1183,7 +1184,7 @@ static bool fill_global_eq(gp100_global_screen_snapshot_t *snapshot,
         } else if (parameter <= GP100_GLOBAL_EQ_HIGH_CUT_FREQUENCY) {
             (void)copy_text(label, sizeof(label),
                             parameter == GP100_GLOBAL_EQ_LOW_CUT_FREQUENCY
-                                ? "L-CUT FREQ" : "H-CUT FREQ");
+                                ? "Low cut" : "High cut");
             format_equalizer_cut_frequency(
                 text, sizeof(text), parameter, value);
         } else {
@@ -1205,8 +1206,14 @@ static bool fill_global_eq(gp100_global_screen_snapshot_t *snapshot,
                                                         : value - 0.5f));
             }
         }
-        if (!set_control(&snapshot->controls[index], label, text, value,
-                         0.0f, 1.0f)) {
+        gp100_global_eq_parameter_rule_t rule;
+        if (!gp100_global_eq_parameter_rule((gp100_global_eq_parameter_t)parameter, &rule)) {
+            return false;
+        }
+        /* A dial for frequencies turns like the ear hears them. */
+        const bool frequency = rule.minimum > 0.0f && rule.maximum / rule.minimum > 20.0f;
+        if (!set_control(&snapshot->controls[index], label, text, frequency ? log2f(value > 0.0f ? value : rule.minimum) : value,
+                         frequency ? log2f(rule.minimum) : rule.minimum, frequency ? log2f(rule.maximum) : rule.maximum)) {
             return false;
         }
     }
@@ -1375,135 +1382,89 @@ bool gp100_global_screen_default_theme(
     return true;
 }
 
-static bool draw_text(gp100_display_canvas_t *canvas,
-                      const gp100_bitmap_font_t *font,
-                      int32_t x,
-                      int32_t y,
-                      const char *text,
-                      gp100_text_alignment_t alignment,
-                      uint16_t foreground,
-                      uint16_t background)
+/* ON/OFF is a switch, a value with a range a dial, anything else a choice of words. */
+static gp100_kit_knob_t knob_for(const gp100_global_control_t *control)
 {
-    gp100_text_style_t style = {
-        foreground, background, alignment, true
-    };
-    return gp100_display_draw_text(canvas, font, x, y, text, &style);
+    gp100_kit_knob_t knob = {.kind = GP100_KIT_NONE};
+    if (!control->present) return knob;
+    knob.label = control->label;
+    knob.value = control->value;
+    const float range = control->maximum - control->minimum;
+    if (range < 1.5f && (strcmp(control->value, "ON") == 0 || strcmp(control->value, "OFF") == 0)) {
+        knob.kind = GP100_KIT_SWITCH;
+        knob.ratio = strcmp(control->value, "ON") == 0 ? 1.0f : 0.0f;
+    } else if (range > 2.5f) {
+        knob.kind = GP100_KIT_DIAL;
+        knob.ratio = (control->raw_value - control->minimum) / range;
+    } else {
+        knob.kind = GP100_KIT_CHOICE;
+    }
+    return knob;
 }
 
-static void format_page(char output[8], size_t page, size_t total)
+/* One color per group of entries, so that a glance tells where in the menu you are. */
+static uint16_t item_color(size_t item)
 {
-    format_unsigned(output, 8u, (unsigned)(page + 1u));
-    append_character(output, 8u, '/');
-    {
-        char value[4];
-        format_unsigned(value, sizeof(value), (unsigned)total);
-        for (const char *cursor = value; *cursor != '\0'; ++cursor) {
-            append_character(output, 8u, *cursor);
-        }
+    switch ((gp100_global_menu_item_t)item) {
+    case GP100_GLOBAL_IO:
+    case GP100_GLOBAL_USB_AUDIO: return GP100_UI_MODE_EDIT_COLOR;
+    case GP100_GLOBAL_TAP_TEMPO_MODE:
+    case GP100_GLOBAL_TEMPO_SOURCE: return GP100_UI_MODE_LOOPER_COLOR;
+    case GP100_GLOBAL_EXPRESSION_SETTING:
+    case GP100_GLOBAL_FOOTSWITCH_MODE: return GP100_UI_MODE_CHAIN_COLOR;
+    case GP100_GLOBAL_EQ:
+    case GP100_GLOBAL_OUTPUT_LIMITER: return GP100_UI_MODE_PLAY_COLOR;
+    case GP100_GLOBAL_PRESETS:
+    case GP100_GLOBAL_EDITING: return GP100_UI_MODE_PICKER_COLOR;
+    case GP100_GLOBAL_FACTORY_RESET: return GP100_UI_DANGER;
+    default: return GP100_UI_MODE_GLOBAL_COLOR;
     }
 }
 
-/* GP100_UI_ASSET_REPLACEMENT: screen composition and widget geometry. */
 bool gp100_global_screen_render(
     gp100_display_canvas_t *canvas,
     const gp100_global_screen_snapshot_t *snapshot,
     const gp100_global_screen_theme_t *theme)
 {
-    size_t row;
-    char page[8];
+    uint16_t colors[GP100_GLOBAL_MENU_ITEMS];
+    gp100_kit_knob_t knobs[GP100_GLOBAL_CONTROL_SLOTS];
 
     if (canvas == NULL || snapshot == NULL || theme == NULL ||
         canvas->width < GP100_UI_LOGICAL_WIDTH ||
         canvas->height < GP100_UI_LOGICAL_HEIGHT ||
         (unsigned)snapshot->selected_item >= GP100_GLOBAL_MENU_ITEMS ||
         snapshot->page_count == 0u ||
-        snapshot->page_index >= snapshot->page_count ||
-        snapshot->first_visible_item >
-            GP100_GLOBAL_MENU_ITEMS - GP100_GLOBAL_VISIBLE_ITEMS ||
-        theme->large_font == NULL || theme->regular_font == NULL ||
-        theme->small_font == NULL) {
+        snapshot->page_index >= snapshot->page_count) {
         return false;
     }
-    (void)gp100_display_fill_rect(
-        canvas, 0, 0, GP100_UI_LOGICAL_WIDTH,
-        GP100_UI_LOGICAL_HEIGHT, theme->background_rgb565);
-    if (!draw_text(canvas, theme->large_font, 5, 4, "GLOBAL",
-                   GP100_TEXT_ALIGN_LEFT, theme->foreground_rgb565,
-                   theme->background_rgb565)) {
-        return false;
-    }
-    if (snapshot->page_count > 1u) {
-        format_page(page, snapshot->page_index, snapshot->page_count);
-        if (!draw_text(canvas, theme->small_font, 108, 5, page,
-                       GP100_TEXT_ALIGN_RIGHT,
-                       theme->foreground_rgb565, theme->background_rgb565)) {
-            return false;
+    const gp100_kit_t k = gp100_kit_begin(canvas);
+    const int at = (int)snapshot->selected_item;
+    const uint16_t plain = item_color((size_t)at), color = gp100_kit_ink(&k, plain);
+
+    /* The settings of the jacks and of the phones are separate: say whose these are. */
+    if (snapshot->output != NULL)
+        (void)gp100_kit_text(&k, GP100_KIT_TEXT, 4, 1, snapshot->output, 60, SMOOTH_LEFT, gp100_kit_ink(&k, GP100_UI_MODE_LOOPER_COLOR));
+    gp100_kit_header(&k, NULL, NULL, false, "GLOBAL", GP100_UI_MODE_GLOBAL_COLOR);
+    for (size_t i = 0u; i < GP100_GLOBAL_MENU_ITEMS; ++i) colors[i] = item_color(i);
+    gp100_kit_ticks(&k, 15, colors, NULL, GP100_GLOBAL_MENU_ITEMS, (size_t)at);
+    for (int far = 2; far >= 1; --far) {
+        for (int sign = -1; sign <= 1; sign += 2) {
+            const int item = at + sign * far;
+            if (item < 0 || item >= (int)GP100_GLOBAL_MENU_ITEMS) continue;
+            const unsigned dark = far == 1 ? 120u : 190u;
+            gp100_setting_icon_draw(&k, (gp100_setting_icon_t)item, 80.0f + (float)(sign * (far == 1 ? 45 : 71)), 46.0f, 0.5f,
+                                    gp100_kit_dim(&k, gp100_kit_ink(&k, item_color((size_t)item)), dark), gp100_kit_dim(&k, k.fg, dark), k.bg);
         }
     }
-    for (row = 0u; row < GP100_GLOBAL_VISIBLE_ITEMS; ++row) {
-        size_t item = snapshot->first_visible_item + row;
-        int32_t y = 22 + (int32_t)row * 18;
-        bool selected = item == (size_t)snapshot->selected_item;
-        if (selected) {
-            (void)gp100_display_fill_rect(
-                canvas, 2, y - 2, 154u, 17u, theme->selected_rgb565);
-        }
-        if (!draw_text(canvas, theme->regular_font, 7, y,
-                       menu_names[item], GP100_TEXT_ALIGN_LEFT,
-                       selected ? theme->background_rgb565
-                                : theme->foreground_rgb565,
-                       selected ? theme->selected_rgb565
-                                : theme->background_rgb565)) {
-            return false;
-        }
-    }
-    (void)gp100_display_fill_rect(
-        canvas, 156, 20, 3u, 56u, theme->track_rgb565);
-    {
-        uint16_t thumb = 18u;
-        uint16_t y = (uint16_t)(20u +
-            snapshot->first_visible_item * (56u - thumb) /
-            (GP100_GLOBAL_MENU_ITEMS - GP100_GLOBAL_VISIBLE_ITEMS));
-        (void)gp100_display_fill_rect(
-            canvas, 156, y, 3u, thumb, theme->foreground_rgb565);
-    }
-    (void)gp100_display_fill_rect(
-        canvas, 0, 81, GP100_UI_LOGICAL_WIDTH, 47u,
-        theme->panel_rgb565);
-    if (snapshot->page_count > 1u && !draw_text(canvas, theme->small_font, 157, 81,
-                              "PARA next",
-                              GP100_TEXT_ALIGN_RIGHT, theme->foreground_rgb565,
-                              theme->panel_rgb565)) {
-        return false;
-    }
-    if (snapshot->output != NULL &&
-        !draw_text(canvas, theme->small_font, 3, 81, snapshot->output, GP100_TEXT_ALIGN_LEFT,
-                   GP100_UI_MODE_LOOPER_COLOR, theme->panel_rgb565)) {
-        return false;
-    }
-    if (snapshot->detail[0] != '\0' &&
-        !draw_text(canvas, theme->regular_font, 80, 103, snapshot->detail,
-                   GP100_TEXT_ALIGN_CENTER,
-                   theme->foreground_rgb565, theme->panel_rgb565)) {
-        return false;
-    }
-    /* Knob columns: left = Quick 1, middle = Quick 2, right = Quick 3. */
-    unsigned columns = 0u;
-    for (row = 0u; row < GP100_GLOBAL_CONTROL_SLOTS; ++row) {
-        columns |= snapshot->controls[row].present ? 1u << row : 0u;
-    }
-    for (row = 0u; row < GP100_GLOBAL_CONTROL_SLOTS; ++row) {
-        const gp100_global_control_t *control = &snapshot->controls[row];
-        const gp100_knob_style_t style = {
-            theme->small_font, theme->value_rgb565, theme->foreground_rgb565,
-            theme->selected_rgb565, theme->selected_rgb565, theme->track_rgb565
-        };
-        if (!control->present) {
-            continue;
-        }
-        if (!gp100_knob_box_draw(canvas, &style, row, columns, control->label, control->value, -1.0f)) {
-            return false;
-        }
-    }
+    gp100_setting_icon_draw(&k, (gp100_setting_icon_t)at, 80.0f, 43.0f, 1.05f, color, k.fg, k.bg);
+    gp100_kit_name(&k, menu_names[at], k.fg);
+    gp100_kit_pages(&k, snapshot->page_index, snapshot->page_count, plain);
+    if (snapshot->detail[0] != '\0' && snapshot->selected_item == GP100_GLOBAL_ABOUT)
+        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 80, 93, snapshot->detail, 150, SMOOTH_CENTER, k.muted);
+    for (size_t i = 0u; i < GP100_GLOBAL_CONTROL_SLOTS; ++i) knobs[i] = knob_for(&snapshot->controls[i]);
+    gp100_kit_knobs(&k, knobs, plain, false);
+    gp100_kit_hint(&k, snapshot->page_count > 1u ? "[PARA] next page  [EXIT] play"
+                       : snapshot->detail[0] != '\0' && snapshot->selected_item != GP100_GLOBAL_ABOUT ? "[PARA] open  [EXIT] play"
+                       : "[EXIT] play");
     return true;
 }

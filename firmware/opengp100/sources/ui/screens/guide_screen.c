@@ -1,60 +1,37 @@
 #include "guide_screen.h"
 
-#include "ui/render/knob_ui.h"
+#include "ui/render/ui_kit.h"
 #include "ui/ui_geometry.h"
 #include "ui/ui_palette.h"
 
 typedef struct guide_page {
     const char *title;
-    const char *lines[GP100_GUIDE_MAX_LINES];
+    struct {
+        const char *key, *text;
+    } rows[GP100_GUIDE_MAX_LINES];
 } guide_page_t;
 
-/* At most 26 characters per line (small font, 160 px wide). {1} {2} {3} draw the knob circles:
- * the filled one is the knob (left, middle, right), the same marker the screens show above each knob. */
+/* One row per button: what to press, and what it does. "[PARA]" is drawn as a button; {1} {2} {3} as three circles, the filled one
+ * is the knob. A text is at most as wide as the screen leaves (test_guide_fits). */
 static const guide_page_t pages[GP100_GUIDE_PAGE_COUNT] = {
-    {"Basics",
-     {"PARA turn: select effect", "PARA press: next page",
-      "EDIT: change the effect", "Hold PARA: signal chain",
-      "EXIT: go back one step", "Hold GLOBAL: this guide",
-      "The 3 knobs, left to right:", "{1}Q1   {2}Q2   {3}Q3"}},
-    {"Change an effect",
-     {"In EDIT press EDIT.", "Turn PARA to browse: the",
-      "effect plays while you", "scroll.",
-      "{1}group  {2}effect", "{3}preview on / off",
-      "PARA keeps. EXIT cancels.", "SAVE keeps and opens Save"}},
-    {"Signal chain",
-     {"Hold PARA in EDIT.", "Turn PARA: select a slot",
-      "PARA on [+]: add effect", "{1}footswitch  {3}move",
-      "EDIT: insert, remove, EXP", "or clear the whole preset",
-      "Adding: EXIT twice drops", "the preview. PARA keeps."}},
-    {"Remove an effect",
-     {"Signal chain: EDIT, then", "Remove. Turn the middle",
-      "knob right away to undo.", "EXIT goes back.",
-      "In EDIT, holding EDIT",
-      "opens this menu at once.", NULL, NULL}},
-    {"Saving",
-     {"Press SAVE. Choose the", "slot with PARA.",
-      "{1}letter  {2}cursor", "Hold EDIT: delete letter",
-      "SAVE stores. Another used", "slot asks before writing.",
-      "SAVE confirms. EXIT backs", "out. * = unsaved changes"}},
-    {"Footswitches",
-     {"Global > Footswitch Mode:", "PATCH: -/+ change preset",
-      "STOMP: -/+ switch effects", "(set in the signal chain",
-      "with {1})", "Hold one: PATCH / STOMP",
-      "Tap both: tuner", "Hold both: looper"}},
-    {"Drums",
-     {"DRUM: drums on / off", "In the Looper DRUM puts",
-      "the drums in or out of", "the loop; they start and",
-      "stop with the loop.", "Hold DRUM: drum settings",
-      "EDIT: LOOP + DRUMS menu", "EXIT: back to playing"}},
-    {"Knob lock",
-     {"Hold PARA in Play to lock", "the knobs and buttons.",
-      "Hold PARA again to unlock.", "",
-      "Footswitches still work.", NULL, NULL, NULL}},
-    {"Play",
-     {"PARA turn: preset", "PARA press: edit", "Hold PARA: lock / unlock",
-      "{1}Master  {2}BPM", "{3}Preset volume", "SAVE: store preset",
-      "Hold EXIT: phones / jacks", "I/O: check Global > I/O"}}
+    {"Basics", {{"[PARA] turn", "select"}, {"[PARA] press", "next page"}, {"[EDIT]", "change effect"},
+                {"[EXIT]", "one step back"}, {"[GLOBAL] hold", "this guide"}, {"Knobs 1 2 3", "see screen"}}},
+    {"Change effect", {{"[EDIT]", "open the list"}, {"[PARA] turn", "pick and hear it"}, {"{1}", "group"},
+                       {"{2}", "effect"}, {"{3}", "preview on / off"}, {"[PARA] press", "keep it"}}},
+    {"Signal chain", {{"[PARA] hold", "open, in Edit"}, {"[PARA] on +", "add an effect"}, {"{1}", "footswitch"},
+                      {"{3}", "move the effect"}, {"[EDIT]", "menu: EXP, clear"}, {"[EXIT] twice", "drop new one"}}},
+    {"Remove effect", {{"[EDIT] hold", "menu, in Edit"}, {"[PARA] turn", "to Remove"}, {"[PARA] press", "remove it"},
+                       {"{2}", "undo at once"}, {"[EXIT]", "done"}}},
+    {"Saving", {{"[SAVE]", "open"}, {"[PARA] turn", "pick the slot"}, {"{1}", "letter"}, {"{2}", "cursor"},
+                {"[EDIT] hold", "delete letter"}, {"[SAVE]", "store it"}}},
+    {"Footswitches", {{"[-] [+]", "preset or effect"}, {"[-] hold", "Patch / Stomp"}, {"[- +] tap", "tuner"},
+                      {"[- +] hold", "looper"}, {"[GLOBAL]", "Momentary"}}},
+    {"Loop + drums", {{"[-]", "record, play, dub"}, {"[+]", "stop or undo"}, {"[+] hold", "clear the loop"},
+                      {"[DRUM]", "drums on / off"}, {"[DRUM] hold", "drum screen"}, {"[EDIT]", "count-in, sync"}}},
+    {"Knob lock", {{"[PARA] hold", "lock, in Play"}, {"[PARA] hold", "unlock again"}, {"[-] [+]", "still work"},
+                   {"EXP", "still works"}}},
+    {"Play", {{"[PARA] turn", "preset"}, {"[PARA] press", "edit"}, {"[PARA] hold", "lock the knobs"},
+              {"[SAVE]", "store preset"}, {"[EXIT] hold", "phones / jacks"}, {"I/O", "Global > I/O"}}}
 };
 
 size_t gp100_guide_page_for_mode(gp100_ui_mode_t mode, bool picker_open)
@@ -80,81 +57,85 @@ const char *gp100_guide_page_title(size_t page)
 
 const char *gp100_guide_page_line(size_t page, size_t index)
 {
-    return page < GP100_GUIDE_PAGE_COUNT && index < GP100_GUIDE_MAX_LINES
-               ? pages[page].lines[index] : NULL;
+    return page < GP100_GUIDE_PAGE_COUNT && index < GP100_GUIDE_MAX_LINES ? pages[page].rows[index].text : NULL;
 }
 
-static bool draw(gp100_display_canvas_t *canvas, const gp100_bitmap_font_t *font,
-                 int32_t x, int32_t y, const char *text, gp100_text_alignment_t alignment,
-                 uint16_t color)
+/* Draws the left side of a row, or with draw = false only measures it. */
+static int draw_key(const gp100_kit_t *k, int x, int y, const char *key, bool draw)
 {
-    const gp100_text_style_t style = {color, GP100_UI_BACKGROUND, alignment, true};
-    return gp100_display_draw_text(canvas, font, x, y, text, &style);
-}
-
-/* Draw one guide line; "{1}" "{2}" "{3}" are knob circles. */
-static bool draw_line(gp100_display_canvas_t *canvas, const gp100_bitmap_font_t *font,
-                      int32_t x, int32_t y, const char *text)
-{
-    while (*text != '\0') {
-        if (text[0] == '{' && text[1] >= '1' && text[1] <= '3' && text[2] == '}') {
-            if (!gp100_knob_glyph_draw(canvas, x + 11, y + 1, (size_t)(text[1] - '1'),
-                                       GP100_UI_ACCENT, GP100_UI_TRACK)) {
-                return false;
-            }
-            x += 25;
-            text += 3;
-        } else {
-            char piece[32];
-            size_t length = 0u;
-            uint16_t width;
-            uint16_t height;
-
-            while (text[length] != '\0' && text[length] != '{' && length + 1u < sizeof(piece)) {
-                piece[length] = text[length];
-                ++length;
-            }
-            piece[length] = '\0';
-            text += length;
-            if (!gp100_display_measure_text(font, piece, &width, &height) ||
-                !draw(canvas, font, x, y, piece, GP100_TEXT_ALIGN_LEFT, GP100_UI_FOREGROUND)) {
-                return false;
-            }
-            x += width;
+    while (*key != '\0') {
+        if (key[0] == '{') {
+            if (draw) gp100_kit_knob_mark(k, x, y + 2, (size_t)(key[1] - '1'), GP100_UI_ACCENT);
+            x += 19;
+            key += 3;
+            continue;
         }
+        char word[16];
+        size_t length = 0u;
+        const bool button = *key == '[';
+        if (button) ++key;
+        while (*key != '\0' && *key != (button ? ']' : '[') && *key != '{' && length + 1u < sizeof(word)) word[length++] = *key++;
+        if (button && *key == ']') ++key;
+        word[length] = '\0';
+        const int width = gp100_smooth_width(GP100_KIT_SMALL, word);
+        if (draw && button) gp100_round_box(k->c, (float)x, (float)y - 2.0f, (float)(width + 7), 13.0f, 3.0f, 0.0f, k->faint, 255u);
+        if (draw) (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, button ? x + 4 : x, y, word, 80, SMOOTH_LEFT,
+                                          button ? k->fg : gp100_kit_ink(k, GP100_UI_ACCENT));
+        x += width + (button ? 7 : 0);
     }
+    return x;
+}
+
+/* Where the right side of a page begins: behind its widest left side. */
+static int text_left(const gp100_kit_t *k, const guide_page_t *page)
+{
+    int left = 0;
+    for (size_t i = 0u; i < GP100_GUIDE_MAX_LINES && page->rows[i].key != NULL; ++i) {
+        const int end = draw_key(k, 5, 0, page->rows[i].key, false) + 7;
+        left = end > left ? end : left;
+    }
+    return left;
+}
+
+bool gp100_guide_page_fits(size_t page)
+{
+    const gp100_kit_t k = {0};
+    if (page >= GP100_GUIDE_PAGE_COUNT) return false;
+    const int room = (int)GP100_UI_LOGICAL_WIDTH - 2 - text_left(&k, &pages[page]);
+    for (size_t i = 0u; i < GP100_GUIDE_MAX_LINES && pages[page].rows[i].key != NULL; ++i)
+        if (gp100_smooth_width(GP100_KIT_SMALL, pages[page].rows[i].text) > room) return false;
     return true;
 }
 
-bool gp100_guide_screen_render(
-    gp100_display_canvas_t *canvas,
-    const gp100_bitmap_font_t *large_font,
-    const gp100_bitmap_font_t *regular_font,
-    const gp100_bitmap_font_t *small_font,
-    size_t page)
+bool gp100_guide_screen_render(gp100_display_canvas_t *canvas, size_t page)
 {
-    char counter[8] = {(char)('1' + page), '/', (char)('0' + GP100_GUIDE_PAGE_COUNT), '\0'};
+    char counter[] = "1/9";
 
-    if (canvas == NULL || large_font == NULL || regular_font == NULL || small_font == NULL ||
+    _Static_assert(GP100_GUIDE_PAGE_COUNT == 9u, "the counter has one digit");
+    if (canvas == NULL ||
         page >= GP100_GUIDE_PAGE_COUNT || canvas->width < GP100_UI_LOGICAL_WIDTH ||
         canvas->height < GP100_UI_LOGICAL_HEIGHT) {
         return false;
     }
-    (void)gp100_display_fill_rect(canvas, 0, 0, GP100_UI_LOGICAL_WIDTH, GP100_UI_LOGICAL_HEIGHT,
-                                  GP100_UI_BACKGROUND);
-    if (!draw(canvas, large_font, 5, 4, "GUIDE", GP100_TEXT_ALIGN_LEFT, GP100_UI_FOREGROUND) ||
-        !draw(canvas, small_font, 157, 22, counter, GP100_TEXT_ALIGN_RIGHT, GP100_UI_MUTED) ||
-        !draw(canvas, regular_font, 5, 23, pages[page].title, GP100_TEXT_ALIGN_LEFT,
-              GP100_UI_ACCENT)) {
-        return false;
+    counter[0] = (char)('1' + page);
+    const gp100_kit_t k = gp100_kit_begin(canvas);
+    const guide_page_t *shown = &pages[page];
+    size_t count = 0u;
+    while (count < GP100_GUIDE_MAX_LINES && shown->rows[count].key != NULL) ++count;
+    const int left = text_left(&k, shown), room = (int)GP100_UI_LOGICAL_WIDTH - 2 - left;
+    const int step = count > 5u ? 15 : 17;
+    /* One size for the whole page. */
+    const gp100_smooth_font_t *font = GP100_KIT_TEXT;
+    for (size_t i = 0u; i < count; ++i)
+        if (gp100_smooth_width(font, shown->rows[i].text) > room) font = GP100_KIT_SMALL;
+    (void)gp100_kit_text(&k, GP100_KIT_BIG, 5, 2, shown->title, 130, SMOOTH_LEFT, gp100_kit_ink(&k, GP100_UI_ACCENT));
+    gp100_kit_header(&k, NULL, NULL, false, counter, GP100_UI_MODE_GLOBAL_COLOR);
+    for (size_t i = 0u; i < count; ++i) {
+        const int y = 25 + (int)i * step;
+        if (i % 2u == 0u) gp100_round_box(canvas, 2.0f, (float)y - 3.0f, 156.0f, (float)step, 4.0f, 0.0f, gp100_mix(k.bg, k.panel, 150u), 255u);
+        (void)draw_key(&k, 5, y, shown->rows[i].key, true);
+        (void)gp100_smooth_text(canvas, font, left, y + 8 - font->cap_height, shown->rows[i].text, room, SMOOTH_LEFT, k.fg);
     }
-    (void)gp100_display_fill_rect(canvas, 0, 36, GP100_UI_LOGICAL_WIDTH, 1u, GP100_UI_TRACK);
-    for (size_t i = 0u; i < GP100_GUIDE_MAX_LINES; ++i) {
-        const char *line = pages[page].lines[i];
-        if (line != NULL && !draw_line(canvas, small_font, 5, 41 + (int32_t)i * 10, line)) {
-            return false;
-        }
-    }
-    return draw(canvas, small_font, 80, 121, "PARA page   EXIT back", GP100_TEXT_ALIGN_CENTER,
-                GP100_UI_MUTED);
+    gp100_kit_hint(&k, "[PARA] next page  [EXIT] back");
+    return true;
 }
