@@ -6,7 +6,8 @@ import traceback
 
 # Qt messages that come from the headless platform of the tests, not from the app
 NOISE = ("This plugin does not support propagateSizeHints()", "This plugin does not support raise()",
-         "This plugin does not support grabbing the keyboard", "QFont::setPointSizeF")
+         "This plugin does not support grabbing the keyboard", "QFont::setPointSizeF",
+         "QFontDatabase: Cannot find font directory")            # Windows, once: at the first widget that needs a font
 
 found: list[str] = []
 _installed = False
