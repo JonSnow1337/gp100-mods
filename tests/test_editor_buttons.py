@@ -3,12 +3,14 @@ import pytest
 
 pytest.importorskip("PySide6")
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
+from PySide6.QtWidgets import QPushButton  # noqa: E402
 
 from fake_og import make_record  # noqa: E402
 from gp100mods.app import editor_page  # noqa: E402
 from gp100mods.app.computer_sound import ComputerSound  # noqa: E402
 from gp100mods.app.editor_page import EditorPage  # noqa: E402
 from gp100mods.app.main import EDITOR_PAGE, MIN_SIZE  # noqa: E402
+from gp100mods.app.widgets import ElideButton, TwoPartRow  # noqa: E402
 from gp100mods.editor import model  # noqa: E402
 from test_editor_gui import page, page_with, qapp, wait_for  # noqa: E402,F401
 from test_sound_bar import w  # noqa: E402,F401
@@ -152,3 +154,65 @@ def test_the_switch_beside_the_name_follows_the_pedals_footswitch(new, qapp):   
     switch.click()                                                              # and the other way round
     assert wait_for(lambda: not new.fake.record[flag] & 1, qapp) and not tile.switch.isChecked() and not switch.isChecked()
     assert switch.focusPolicy() == Qt.TabFocus
+
+
+def lines(row):
+    """On how many lines the two groups of a TwoPartRow stand."""
+    first, second = (p.geometry() for p in row.parts)
+    return 2 if second.top() >= first.bottom() else 1
+
+
+def uncut(*widgets):
+    return all(x.isVisible() and x.width() >= x.sizeHint().width() and x.height() >= x.sizeHint().height() for x in widgets)
+
+
+def test_a_row_of_two_parts_wraps_and_comes_back(qapp):                         # noqa: F811
+    first, second, extra = ElideButton("Expression pedal"), QPushButton("Power"), QPushButton("Spectrum")
+    row = TwoPartRow((first,), (extra, second))
+    extra.hide()
+    row.show()
+    try:
+        settled = lambda n: wait_for(lambda: lines(row) == n and uncut(first, second), qapp)
+        needed = first.sizeHint().width() + second.sizeHint().width() + row.box.spacing()
+        for width, n in ((needed + 40, 1), (needed - 1, 2), (needed + 40, 1)):
+            row.resize(width, 80)
+            assert settled(n), (width, n)
+        first.setText("Expression pedal: Volume")                               # more than fits beside Power, less than the row
+        assert settled(2), (lines(row), row.width(), first.width(), first.sizeHint().width())
+        first.setText("Expression pedal")
+        assert settled(1)
+        extra.show()                                                            # a button comes and goes
+        assert settled(2) and uncut(extra)
+        extra.hide()
+        assert settled(1)
+    finally:
+        row.close()
+
+
+def test_expression_and_footswitches_are_never_cut_off(w):                      # noqa: F811
+    e = w.editor_page
+    assert w.until(lambda: e.connected_ok)
+    w.show_page(EDITOR_PAGE)
+    assert w.until(lambda: e.spectrum_btn.isVisible() and e.patch is not None)
+    e.protocol = editor_page.INPUT_PROTOCOL                                     # the window's fake pedal is older
+    e._show_extras()
+    e._show_foot_mode(0)
+    row = e.pedal_btn.parentWidget().parentWidget()
+    buttons = (e.pedal_btn, e.foot_btn, *under_chain(e))
+    assert isinstance(row, TwoPartRow)
+    for width, height, n in ((1040, 600, None), (1280, 820, None), (1700, 900, 1), (1040, 600, 2)):
+        w.resize(width, height)
+        assert w.until(lambda: w.width() == width and uncut(*buttons) and n in (None, lines(row))), \
+            (width, lines(row), [(b.text(), b.width(), b.sizeHint().width()) for b in buttons if hasattr(b, "text")])
+
+
+def test_the_line_of_a_full_chain_is_whole_in_a_narrow_window(qapp):            # noqa: F811
+    p = page_with(qapp, MUFF * 7, size=(800, 600))
+    try:
+        p._insert_block(7, 1, p.patch.blocks[0].effect.index)
+        assert wait_for(lambda: len(p.patch.blocks) == 8 and "Remove one" in p.chain_count.text(), qapp)
+        assert wait_for(lambda: uncut(p.chain_count, p.pedal_btn, p.power_line), qapp), \
+            [(b.width(), b.sizeHint().width()) for b in (p.chain_count, p.pedal_btn, p.power_line)]
+    finally:
+        p.shutdown()
+        p.close()
