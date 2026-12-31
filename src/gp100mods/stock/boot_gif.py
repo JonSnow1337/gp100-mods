@@ -183,17 +183,19 @@ def load_frames(path, mode, fps):
         if not files:
             raise SystemExit(f"no images in {p}")
         return [(fit(Image.open(f), mode), round(1000 / fps)) for f in files]
-    if p.suffix.lower() == ".gif":
+    if p.suffix.lower() in (".gif", ".apng"):
         im = Image.open(p)
         out = []
         for fr in ImageSequence.Iterator(im):
             rgba = fr.convert("RGBA")
             bg = Image.new("RGBA", rgba.size, (0, 0, 0, 255))
             bg.alpha_composite(rgba)
-            out.append((fit(bg, mode), max(20, fr.info.get("duration", 40))))
+            out.append((fit(bg, mode), max(20, round(fr.info.get("duration", 40)))))
         return out
     if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".bmp", ".webp"):
         return [(fit(Image.open(p), mode), 2000)]
+    from gp100mods import video_support
+    video_support.prepare()
     import imageio_ffmpeg  # video
     exe = imageio_ffmpeg.get_ffmpeg_exe()
     vf = f"fps={fps}"

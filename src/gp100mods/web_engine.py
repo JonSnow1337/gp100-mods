@@ -31,7 +31,7 @@ ROOM = 450 * 10 ** 6                                   # the download and what i
 DONE, TRYING = "tab-support.txt", "tab-support-trying.txt"        # in the app's folder: the version that is installed; it is being started
 NEW = "tab-support-download"
 TRIES, PAUSE_S = 4, 2.0                                # a broken connection
-_one = threading.Lock()                                # a cancelled download may still be cleaning up when the next one begins
+one_at_a_time = threading.Lock()                                # a cancelled download may still be cleaning up when the next one begins
 WANTED = re.compile(r"PySide6/("
                     r"QtWebEngine(Core|Widgets)(\.abi3\.so|\.pyd)"
                     r"|Qt/lib/libQt6WebEngine(Core|Widgets)\.so\.6"
@@ -124,7 +124,7 @@ def choose(files: list, system: str = sys.platform, machine: str = "") -> dict:
         name = f["filename"]
         if kind and name.endswith(".whl") and kind in name and names[system] in name and f["url"].startswith(FILES_HOST):
             return f
-    raise RuntimeError(tr("There is no tab support for this system."))
+    raise RuntimeError(tr("There is no download for this system."))
 
 
 def _download(url: str, size: int, sha256: str, path: Path, progress):
@@ -174,7 +174,7 @@ def kept() -> Path:
     return user_data_dir() / "tab-support" / version()
 
 
-def _new_folder(path: Path) -> Path:
+def new_folder(path: Path) -> Path:
     shutil.rmtree(path, ignore_errors=True)            # left over from something that was interrupted
     path.mkdir(parents=True)
     return path
@@ -184,7 +184,7 @@ def _place(target: Path):
     """Put the kept files next to the app's own: as links, which take no space, or as copies if the app is on another disk."""
     source, new = kept(), target / NEW
     try:
-        _new_folder(new)
+        new_folder(new)
     except OSError as e:
         raise RuntimeError(tr("The app may not write to its own folder ({folder}). Move the app's folder somewhere else, for example to your "
                               "documents, and try again.", folder=target)) from e
@@ -205,20 +205,25 @@ def _place(target: Path):
         shutil.rmtree(new, ignore_errors=True)
 
 
+def fetch_package(package: str, version: str, path: Path, room: int, progress):
+    """Download a package from PyPI, the file for this computer. Also for video_support.py."""
+    if shutil.disk_usage(path.parent).free < room:
+        raise RuntimeError(tr("There is not enough space on the disk: {size} MB are needed.", size=room // 10 ** 6))
+    progress(tr("Connecting…"), 0.0)
+    try:
+        with _open(f"https://pypi.org/pypi/{package}/{version}/json") as r:
+            file = choose(json.load(r)["urls"])
+        _download(file["url"], file["size"], file["digests"]["sha256"], path, progress)
+    except (urllib.error.URLError, TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException) as e:
+        raise RuntimeError(tr("The download did not work. Check the internet connection and try again. ({error})", error=getattr(e, "reason", e))) from e
+
+
 def _fetch(progress):
     """Download it into the user's data folder."""
     place = kept()
-    new = _new_folder(place.parent / NEW)
+    new = new_folder(place.parent / NEW)
     try:
-        if shutil.disk_usage(new).free < ROOM:
-            raise RuntimeError(tr("There is not enough space on the disk: {size} MB are needed.", size=ROOM // 10 ** 6))
-        progress(tr("Connecting…"), 0.0)
-        try:
-            with _open(f"https://pypi.org/pypi/{PACKAGE}/{version()}/json") as r:
-                file = choose(json.load(r)["urls"])
-            _download(file["url"], file["size"], file["digests"]["sha256"], new / "package.zip", progress)
-        except (urllib.error.URLError, TimeoutError, ConnectionError, ssl.SSLError, http.client.HTTPException) as e:
-            raise RuntimeError(tr("The download did not work. Check the internet connection and try again. ({error})", error=getattr(e, "reason", e))) from e
+        fetch_package(PACKAGE, version(), new / "package.zip", ROOM, progress)
         progress(tr("Unpacking…"), .96)
         _unpack(new / "package.zip", new / "files")
         for old in place.parent.iterdir():             # for the Qt of an older app
@@ -233,7 +238,7 @@ def restore():
     """At the start: a new version of the app gets the engine that was downloaded with an earlier one."""
     if packaged() and not installed() and kept().is_dir():
         try:
-            with _one:
+            with one_at_a_time:
                 _place(folder())
         except (OSError, RuntimeError):                # the button tries it again and tells why
             pass
@@ -241,10 +246,10 @@ def restore():
 
 def install(progress=lambda text, part: None, target: Path | None = None):
     """Download and unpack it, unless it is kept from before. RuntimeError tells the user what to do. The app must start again afterwards."""
-    with _one:
+    with one_at_a_time:
         target = target or folder()
         try:                                           # before the long download
-            _new_folder(target / NEW).rmdir()
+            new_folder(target / NEW).rmdir()
         except OSError:
             _place(target)                             # says why not
         if not kept().is_dir():

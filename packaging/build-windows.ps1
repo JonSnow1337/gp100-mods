@@ -48,7 +48,7 @@ $qt = & $py -c "import PySide6; print(PySide6.__version__)"
 & $py -m pip install -q --no-deps --target build\addons "PySide6-Addons==$qt"
 $addons = "QtWebChannel.pyd", "Qt6WebChannel.dll", "Qt6Positioning.dll" | ForEach-Object { "--add-data"; "build\addons\PySide6\$_;PySide6" }
 & $py -m PyInstaller --noconfirm --windowed --name GP100FirmwareBuilder --icon packaging\gp100.ico @addons `
-    --collect-all imageio_ffmpeg --add-data "$icu;PySide6\resources" --collect-all sounddevice --collect-all _sounddevice_data --add-data "src\gp100mods\fxbuilder\blocks.json;gp100mods\fxbuilder" --add-data "src\gp100mods\fxbuilder\native\gp100fxb.dll;gp100mods\fxbuilder\native" --add-data "src\gp100mods\data;gp100mods\data" --paths src `
+    --additional-hooks-dir packaging\hooks --add-data "$icu;PySide6\resources" --collect-all sounddevice --collect-all _sounddevice_data --add-data "src\gp100mods\fxbuilder\blocks.json;gp100mods\fxbuilder" --add-data "src\gp100mods\fxbuilder\native\gp100fxb.dll;gp100mods\fxbuilder\native" --add-data "src\gp100mods\data;gp100mods\data" --paths src `
     --paths firmware\opengp100\sources\tools --hidden-import stock_usb_update --exclude-module tkinter `
     --add-data "firmware\opengp100\sources\tools\*.py;opengp100\tools" `
     --add-data "firmware\opengp100\sources\storage\flash_layout.h;opengp100\storage" packaging\entry.py

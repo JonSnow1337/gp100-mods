@@ -10,7 +10,7 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QCheckBox, QColorDialog, QFileDialog, QHBoxLayout, QLineEdit, QMessageBox, QProgressBar, QPushButton,
                                QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget)
 
-from gp100mods import drums, features, frmw, presets as presets_mod, update_file, valeton
+from gp100mods import drums, features, frmw, presets as presets_mod, update_file, valeton, video_support
 from gp100mods.bundle import latest
 from gp100mods.update_check import newer_than
 from gp100mods.defaults import DOGBOOT_GIF, dogboot_bytes
@@ -160,6 +160,7 @@ class MediaCard(Card):
         cv.addLayout(row)
         self.media_label = label(tr("No file chosen yet. You can also drop one onto the window."), muted=True)
         cv.addWidget(self.media_label)
+        cv.addWidget(self._video_part())
 
         self.look = QWidget()
         lv = QVBoxLayout(self.look)
@@ -214,6 +215,52 @@ class MediaCard(Card):
         start.timeout.connect(self.start_default)
         start.timeout.connect(self.start_encode)                  # the file of last time, if there is one
         start.start()
+
+    # ---- ffmpeg, which the packaged app downloads for the first video
+    def _video_part(self):
+        self.video_job = None
+        self.need = QWidget()
+        v = QVBoxLayout(self.need)
+        v.setContentsMargins(0, 4, 0, 4)
+        v.setSpacing(8)
+        v.addWidget(label(tr("Videos need one more part, about {size} MB to download. You need it only once.", size=video_support.DOWNLOAD_MB)))
+        row = QHBoxLayout()
+        self.video_btn = QPushButton(tr("Download video support"))
+        self.video_btn.setProperty("primary", True)
+        self.video_btn.clicked.connect(self._get_video_part)
+        self.video_cancel = QPushButton(tr("Cancel"))
+        self.video_cancel.clicked.connect(lambda: self._cancel_video_part(tr("Cancelled.")))
+        self.video_cancel.hide()
+        self.video_text = label("", role="small")
+        row.addWidget(self.video_btn)
+        row.addWidget(self.video_cancel)
+        row.addWidget(self.video_text, 1)
+        v.addLayout(row)
+        self.need.hide()
+        return self.need
+
+    def needs_video_part(self) -> bool:
+        path = Path(self.media)
+        video = path.suffix.lower() in E.VIDEO_EXT if self.kind == "gpba" else path.suffix.lower() not in E.IMAGE_EXT
+        return video and not path.is_dir() and not video_support.available()
+
+    def _get_video_part(self):
+        self.video_btn.hide()
+        self.video_cancel.show()
+        self.video_text.setText(tr("Connecting…"))
+        self.video_job = Job(0, video_support.install, self)
+        self.video_job.signals.progress.connect(lambda _i, text, _part: self.video_text.setText(text) if self.video_job else None)
+        self.video_job.signals.done.connect(lambda *_: (self._cancel_video_part(), self.start_encode()))
+        self.video_job.signals.failed.connect(lambda _i, text: self._cancel_video_part(tr("It did not work: {reason}", reason=text)))
+        self.video_job.start()
+
+    def _cancel_video_part(self, text=""):
+        if self.video_job:
+            self.video_job.cancel()
+        self.video_job = None
+        self.video_cancel.hide()
+        self.video_btn.show()
+        self.video_text.setText(text)
 
     # ---- remembered from one start to the next (the OpenGP100 page)
     def _saved_controls(self):
@@ -428,7 +475,7 @@ class MediaCard(Card):
     def cancel(self):
         """Nobody waits for the conversions that are still running."""
         self.debounce.stop()
-        for job in (self._job, self._default_job):
+        for job in (self._job, self._default_job, self.video_job):
             if job:
                 job.cancel()
 
@@ -439,6 +486,12 @@ class MediaCard(Card):
             self._job.cancel()                      # it converts with settings that are out of date
         self.job_id += 1
         self.result = None
+        missing = self.needs_video_part()
+        self.need.setVisible(missing)
+        if missing:
+            self.encoding = self.broken = False
+            self.publish()
+            return
         self.encoding, self.broken = True, False
         self._job = self._start(self._work_for(self.media, True), self.job_id, self._done)
         self.progressChanged.emit(5)
@@ -551,6 +604,8 @@ class BasePage(QWidget):
             return tr("Choose an animation file.")
         if self.media.mode == "custom" and self.media.broken:
             return tr("This file could not be converted. Choose another one, or set Boot animation to the default.")
+        if self.media.mode == "custom" and self.media.needs_video_part():
+            return tr("Download video support first, under Boot animation.")
         return tr("Waiting for the animation…")
 
     def refresh(self):

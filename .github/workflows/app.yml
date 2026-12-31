@@ -44,7 +44,7 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then exe=dist/GP100FirmwareBuilder/GP100FirmwareBuilder.exe
           else exe=dist/GP100FirmwareBuilder/GP100FirmwareBuilder; fi
           GP100_REQUIRE_AUDITION=1 QT_QPA_PLATFORM=offscreen "$exe" --selftest
-      - name: Smoke test tab support (the real download, in a copy of the app)
+      - name: Smoke test tab and video support (the real downloads, in a copy of the app)
         shell: bash
         run: |
           if [ "$RUNNER_OS" = "Windows" ]; then exe=GP100FirmwareBuilder.exe; else exe=GP100FirmwareBuilder; fi
@@ -56,8 +56,9 @@ jobs:
         run: |
           cd dist
           if [ "$RUNNER_OS" = "Windows" ]; then 7z a ../GP100FirmwareBuilder-${{ matrix.name }}.zip GP100FirmwareBuilder
-          else cp ../packaging/gp100.png ../packaging/install-linux-launcher.sh GP100FirmwareBuilder/
-               zip -r ../GP100FirmwareBuilder-${{ matrix.name }}.zip GP100FirmwareBuilder; fi
+          else # -y: links stay links, else 160 MB of libraries are in it twice
+               cp ../packaging/gp100.png ../packaging/install-linux-launcher.sh GP100FirmwareBuilder/
+               zip -r -y ../GP100FirmwareBuilder-${{ matrix.name }}.zip GP100FirmwareBuilder; fi
       - uses: actions/upload-artifact@v4
         with:
           name: zip-${{ matrix.name }}

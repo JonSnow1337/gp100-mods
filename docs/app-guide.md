@@ -59,6 +59,8 @@ The app is also a practice room; the pedal is its sound card. Everything follows
 * **Fretboard:** scales, chords and intervals on the neck, positions, CAGED, grips, and what you are playing right now.
 * **My progress:** how often, how well, and what to work on.
 
+A video as boot animation needs one more part too (39 MB on Windows, 68 MB on Linux): the app offers it when you choose one. GIFs and pictures work without it.
+
 Listening works on Linux and Windows. Tabs need one more part, about 130 MB: click **Download tab support** on the Tabs page, then start the app again. The app hears
 best with **Pedal > Sound and USB > Dry on the left, effects on the right**.
 

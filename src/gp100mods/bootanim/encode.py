@@ -1,5 +1,5 @@
 """Turn a GIF / APNG / WebP / video / still image / folder of images into a GPBA animation. Pure Python (Pillow; video
-needs the bundled ffmpeg from imageio-ffmpeg) - no compiler or external tools."""
+needs ffmpeg from imageio-ffmpeg: video_support.py) - no compiler or external tools."""
 from __future__ import annotations
 
 import io
@@ -56,6 +56,8 @@ def read_media(path, opt: Options):
                 frame = _composite(im, opt.background)
             yield frame, 1000.0 / opt.fps
     elif p.suffix.lower() in VIDEO_EXT:
+        from .. import video_support
+        video_support.prepare()
         import imageio_ffmpeg
         gen = imageio_ffmpeg.read_frames(str(p), pix_fmt="rgb24", output_params=["-vf", f"fps={opt.fps}"])
         try:

@@ -24,7 +24,7 @@ for file in "${addons[@]}"; do system+=(--add-data "build/addons/$file$sep$(dirn
 
 pyinstaller --noconfirm --windowed --name GP100FirmwareBuilder --icon packaging/gp100.ico \
   --paths src --paths firmware/opengp100/sources/tools --hidden-import stock_usb_update --exclude-module tkinter \
-  --collect-all imageio_ffmpeg --collect-all sounddevice \
+  --additional-hooks-dir packaging/hooks --collect-all sounddevice \
   --add-data "src/gp100mods/data${sep}gp100mods/data" \
   --add-data "src/gp100mods/fxbuilder/blocks.json${sep}gp100mods/fxbuilder" \
   --add-data "src/gp100mods/fxbuilder/native/*gp100fxb.*${sep}gp100mods/fxbuilder/native" \

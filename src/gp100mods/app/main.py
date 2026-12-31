@@ -14,7 +14,7 @@ from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QKeySequenc
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QHBoxLayout, QMainWindow, QMessageBox, QPushButton, QSizePolicy,
                                QSpacerItem, QSplashScreen, QStackedWidget, QVBoxLayout, QWidget)
 
-from gp100mods import __version__, pedal, update_check, update_file, valeton, web_engine
+from gp100mods import __version__, pedal, update_check, update_file, valeton, video_support, web_engine
 from gp100mods.bootanim.encode import IMAGE_EXT, VIDEO_EXT
 from gp100mods.bundle import load_manifest
 from gp100mods.i18n import language, tr
@@ -824,6 +824,7 @@ def run(argv=None):
     tabs_check = selftest and bool(os.environ.get("GP100_SELFTEST_TABS"))
     if tabs_check and web_engine.packaged():           # the real download, as the button on the Tabs page does it (in a copy of the app)
         web_engine.install()
+        video_support.install()
     tab_view.prepare()
     scaled = not selftest and scale.before()
     app = QApplication(_ARGV)
@@ -858,7 +859,9 @@ def run(argv=None):
         QTimer.singleShot(500, w, w.show_whats_new)
     if selftest:                                       # used by the packaging CI: window builds, encoder imports, exit 0
         import imageio_ffmpeg
-        imageio_ffmpeg.get_ffmpeg_exe()
+        if video_support.available():                  # the packages come without it; the check with the downloads has it
+            video_support.prepare()
+            print(f"video support ok: ffmpeg {imageio_ffmpeg.get_ffmpeg_version()}")
         pedal.updater()                                # the USB updater (and its MIDI library) must be packaged
         if sys.platform == "darwin":
             import rtmidi                              # noqa: F401
