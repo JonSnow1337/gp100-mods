@@ -261,8 +261,11 @@ class ProgressPage(QWidget):
         out.setContentsMargins(0, 0, 0, 0)
         out.addWidget(scrolled(inner))
         studio.historyChanged.connect(self.refresh)
-        changed.signal.connect(self.update)
+        changed.signal.connect(self._recolor)
         self.refresh()
+
+    def _recolor(self):                                # not connect(self.update): with the tests' watchers Qt would keep a closed widget
+        self.update()
 
     def refresh(self):
         history, today = self.studio.history, date.today()

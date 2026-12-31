@@ -14,6 +14,7 @@ from PySide6.QtCore import QDate, QLocale, QRectF, QSettings, QTimer, Qt, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar,
                                QPushButton, QVBoxLayout, QWidget)
+from shiboken6 import isValid
 
 from gp100mods import pedal, update_file
 from gp100mods.i18n import language, tr
@@ -321,7 +322,11 @@ class UpdatePage(QWidget):
             except Exception as e:                            # noqa: BLE001 - e.g. the MIDI library is missing
                 result, version = (pedal.OTHER, tr("USB updating is not available: {error}", error=e)), None
             result = *result, version
-            self._polled.emit(result)
+            try:
+                self._polled.emit(result)
+            except RuntimeError:                              # the window was closed meanwhile
+                if isValid(self):
+                    raise
         threading.Thread(target=ask, daemon=True).start()
 
     def _show_poll(self, result):

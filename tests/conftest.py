@@ -259,6 +259,10 @@ def _windows_end_with_their_test():
         nobody = QWidget()
         QTest.mouseRelease(nobody, Qt.LeftButton)
         nobody.deleteLater()
+    if QApplication.keyboardModifiers() != Qt.NoModifier:    # Ctrl+Up leaves Ctrl held down: a list selects differently then
+        nobody = QWidget()
+        QTest.keyRelease(nobody, Qt.Key_Control, Qt.NoModifier)
+        nobody.deleteLater()
     from gp100mods.app.editor_page import EditorPage
     for widget in QApplication.allWidgets():
         if isinstance(widget, EditorPage):

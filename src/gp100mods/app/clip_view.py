@@ -58,8 +58,11 @@ class ClipView(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumHeight(GRIP[1] + 4 + 150 + RULER)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-        theme.changed.signal.connect(self.update)
+        theme.changed.signal.connect(self._recolor)
         self._name()
+
+    def _recolor(self):                                # not connect(self.update): with the tests' watchers Qt would keep a closed widget
+        self.update()
 
     def _hues(self) -> dict:
         out, before = {}, None
