@@ -426,21 +426,23 @@ bool gp100_drum_screen_default_theme(
     return true;
 }
 
-/* A drum with two sticks, about 60 x 44 pixels. */
+#define S(pixels) (0.85f * (pixels))
+/* A drum with two sticks, about 50 x 37 pixels. */
 static void draw_drum(const gp100_kit_t *k, float x, float y, uint16_t color, bool lit)
 {
     const uint16_t dark = gp100_mix(color, k->bg, 130u), skin = lit ? k->fg : gp100_mix(k->muted, k->bg, 60u);
-    gp100_round_box(k->c, x - 24.0f, y - 6.0f, 48.0f, 28.0f, 9.0f, 0.0f, color, 255u);
+    gp100_round_box(k->c, x - S(24.0f), y - S(6.0f), S(48.0f), S(28.0f), S(9.0f), 0.0f, color, 255u);
     for (int i = -2; i <= 2; ++i)
-        gp100_thick_line(k->c, x + (float)i * 9.0f - 3.0f, y + 5.0f, x + (float)i * 9.0f + 3.0f, y + 17.0f, 1.5f, dark, 255u);
-    gp100_round_box(k->c, x - 25.0f, y + 15.0f, 50.0f, 5.0f, 2.5f, 0.0f, dark, 255u);
-    gp100_round_box(k->c, x - 26.0f, y - 11.0f, 52.0f, 13.0f, 6.5f, 0.0f, dark, 255u);
-    gp100_round_box(k->c, x - 23.5f, y - 10.0f, 47.0f, 9.0f, 4.5f, 0.0f, skin, 255u);
-    gp100_thick_line(k->c, x - 28.0f, y - 21.0f, x - 7.0f, y - 7.0f, 2.6f, k->muted, 255u);
-    gp100_thick_line(k->c, x + 28.0f, y - 21.0f, x + 7.0f, y - 7.0f, 2.6f, k->muted, 255u);
-    gp100_disc(k->c, x - 7.0f, y - 7.0f, 2.6f, k->fg, 255u);
-    gp100_disc(k->c, x + 7.0f, y - 7.0f, 2.6f, k->fg, 255u);
+        gp100_thick_line(k->c, x + (float)i * S(9.0f) - S(3.0f), y + S(5.0f), x + (float)i * S(9.0f) + S(3.0f), y + S(17.0f), 1.5f, dark, 255u);
+    gp100_round_box(k->c, x - S(25.0f), y + S(15.0f), S(50.0f), S(5.0f), S(2.5f), 0.0f, dark, 255u);
+    gp100_round_box(k->c, x - S(26.0f), y - S(11.0f), S(52.0f), S(13.0f), S(6.5f), 0.0f, dark, 255u);
+    gp100_round_box(k->c, x - S(23.5f), y - S(10.0f), S(47.0f), S(9.0f), S(4.5f), 0.0f, skin, 255u);
+    gp100_thick_line(k->c, x - S(28.0f), y - S(21.0f), x - S(7.0f), y - S(7.0f), 2.6f, k->muted, 255u);
+    gp100_thick_line(k->c, x + S(28.0f), y - S(21.0f), x + S(7.0f), y - S(7.0f), 2.6f, k->muted, 255u);
+    gp100_disc(k->c, x - S(7.0f), y - S(7.0f), 2.6f, k->fg, 255u);
+    gp100_disc(k->c, x + S(7.0f), y - S(7.0f), 2.6f, k->fg, 255u);
 }
+#undef S
 
 bool gp100_drum_screen_render(
     gp100_display_canvas_t *canvas,
@@ -461,20 +463,18 @@ bool gp100_drum_screen_render(
     const bool lit = snapshot->enabled || counting;
     const char *state = counting ? "Count-in" : snapshot->waiting ? "Waiting" : snapshot->enabled ? "Playing" : "Off";
 
-    gp100_disc(canvas, 7.0f, 7.0f, 2.5f, lit ? gp100_kit_ink(&k, pink) : k.muted, 255u);
-    (void)gp100_kit_text(&k, GP100_KIT_TEXT, 13, 1, state, 70, SMOOTH_LEFT, lit ? k.fg : k.muted);
-    gp100_kit_header(&k, NULL, NULL, false, "DRUM", pink);
+    (void)gp100_kit_text(&k, GP100_KIT_SMALL, 3, 10, state, 50, SMOOTH_LEFT, lit ? gp100_kit_ink(&k, pink) : k.muted);
     for (size_t i = 0u; i < GP100_DRUM_GENRE_COUNT; ++i) colors[i] = k.muted;
-    gp100_kit_ticks(&k, 15, colors, NULL, GP100_DRUM_GENRE_COUNT, snapshot->genre);
+    gp100_kit_ticks(&k, 3, colors, NULL, GP100_DRUM_GENRE_COUNT, snapshot->genre);
     if (snapshot->genre > 0u)
-        (void)gp100_kit_text(&k, GP100_KIT_TEXT, 4, 42, gp100_drum_genre_name((uint16_t)(snapshot->genre - 1u)), 48, SMOOTH_LEFT, k.muted);
+        (void)gp100_kit_text(&k, GP100_KIT_SMALL, 3, 26, gp100_drum_genre_name((uint16_t)(snapshot->genre - 1u)), 52, SMOOTH_LEFT, k.muted);
     if (snapshot->genre + 1u < GP100_DRUM_GENRE_COUNT)
-        (void)gp100_kit_text(&k, GP100_KIT_TEXT, 156, 42, gp100_drum_genre_name((uint16_t)(snapshot->genre + 1u)), 48, SMOOTH_RIGHT, k.muted);
+        (void)gp100_kit_text(&k, GP100_KIT_SMALL, 157, 26, gp100_drum_genre_name((uint16_t)(snapshot->genre + 1u)), 52, SMOOTH_RIGHT, k.muted);
     if (counting) {
         const char beat[2] = {(char)('0' + snapshot->count_in_beat % 10u), '\0'};
-        (void)gp100_smooth_text(canvas, GP100_KIT_HUGE, 80, 28, beat, 40, SMOOTH_CENTER, gp100_kit_ink(&k, pink));
+        (void)gp100_smooth_text(canvas, GP100_KIT_HUGE, 80, 16, beat, 40, SMOOTH_CENTER, gp100_kit_ink(&k, pink));
     } else {
-        draw_drum(&k, 80.0f, 43.0f, lit ? gp100_kit_ink(&k, pink) : gp100_mix(k.muted, k.bg, 120u), lit);
+        draw_drum(&k, 80.0f, 28.0f, lit ? gp100_kit_ink(&k, pink) : gp100_mix(k.muted, k.bg, 120u), lit);
     }
     if (snapshot->menu.open) {
         return gp100_loop_drums_menu_draw(canvas, &snapshot->menu, pink);
@@ -491,7 +491,7 @@ bool gp100_drum_screen_render(
          snapshot->bpm_from_patch && snapshot->tempo_global ? GP100_UI_MODE_LOOPER_COLOR : 0u},
         {GP100_KIT_DIAL, "Volume", volume, (float)snapshot->volume / 99.0f, 0u}
     };
-    gp100_kit_knobs(&k, knobs, pink, false);
+    gp100_kit_knobs(&k, knobs, pink, GP100_KIT_KNOBS);
     gp100_kit_hint(&k, snapshot->enabled ? "[PARA] stop  [EDIT] menu" : "[PARA] play  [EDIT] menu");
     return true;
 }

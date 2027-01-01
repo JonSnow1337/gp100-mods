@@ -240,7 +240,7 @@ bool gp100_test_drive_render(gp100_display_canvas_t *canvas)
                              : i < 17 ? RGB(255, 206, 50) : RGB(255, 60, 60);
         gp100_round_box(canvas, 34.0f + (float)i * 6.0f, 115.0f, 5.0f, 9.0f, 1.5f, 0.0f, color, 255u);
     }
-    (void)gp100_smooth_text(canvas, &gp100_smooth_medium, 80, 3, title(), 152, SMOOTH_CENTER, RGB(255, 222, 90));
+    (void)gp100_smooth_text(canvas, &gp100_smooth_value, 80, 4, title(), 152, SMOOTH_CENTER, RGB(255, 222, 90));
     (void)gp100_smooth_text(canvas, &gp100_smooth_small, 6, 116, "RPM", 30, SMOOTH_LEFT, RGB(240, 234, 244));
     return true;
 }

@@ -58,6 +58,20 @@ static bool is_list(gp100_effect_family_t family, size_t a, size_t p, const gp10
     return strcmp(text, number) != 0;
 }
 
+/* "ms" or "Hz" when the pedal shows the knob as a time or a frequency. */
+static const char *measure(gp100_effect_family_t family, size_t a, size_t p, const gp100_parameter_rule_t *rule)
+{
+    const float at[2] = {rule->minimum, rule->default_value};
+    for (int i = 0; i < 2; ++i) {
+        char text[32];
+        if (gp100_effect_format_parameter_value(family, a, p, at[i], NULL, text, sizeof(text)) < 0) exit(1);
+        const size_t n = strlen(text);
+        if (n > 2u && strcmp(text + n - 2u, "Hz") == 0) return "Hz";
+        if (n > 1u && text[n - 1u] == 's' && (text[n - 2u] == 'm' || (text[n - 2u] >= '0' && text[n - 2u] <= '9'))) return "ms";
+    }
+    return NULL;
+}
+
 static void tempo_sync(gp100_effect_family_t family, size_t a, size_t p, const gp100_parameter_rule_t *base)
 {
     const uint16_t slots = gp100_effect_tempo_sync_selector_slots(family, a);
@@ -140,6 +154,8 @@ int main(void)
                 } else if (family == GP100_EFFECT_CABINET && (p == GP100_CABINET_LOW_CUT || p == GP100_CABINET_HIGH_CUT)) {
                     putchar(',');
                     choices("texts", family, a, p, &rule, NULL);
+                } else if (measure(family, a, p, &rule) != NULL) {
+                    printf(",\"unit\":\"%s\"", measure(family, a, p, &rule));
                 }
                 tempo_sync(family, a, p, &rule);
                 putchar('}');

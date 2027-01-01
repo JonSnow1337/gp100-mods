@@ -202,7 +202,7 @@ bool gp100_loop_drums_menu_draw(gp100_display_canvas_t *canvas,
     };
     /* The menu has its own title in the header of the screen it was opened from. */
     gp100_blend_rect(canvas, 0, 0, 160, 14, k.bg, 255u);
-    gp100_kit_header(&k, NULL, NULL, false, "LOOP + DRUMS", accent);
+    gp100_kit_header(&k, NULL, "Loop + drums", false, NULL, 0u);
     gp100_kit_list(&k, &list);
     gp100_kit_hint(&k, selected == GP100_LOOP_DRUMS_ROW_EDIT_TONE ? "[PARA] open  [EXIT] back" : "[PARA] change  [EXIT] back");
     return true;

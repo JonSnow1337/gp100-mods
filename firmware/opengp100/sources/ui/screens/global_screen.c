@@ -2,6 +2,7 @@
 #include "ui/screens/test_drive.h"
 
 #include "audio/effects/dynamics/output_limiter.h"
+#include "audio/effects/effect_catalog.h"
 #include "audio/engine/audio_output.h"
 #include "edit_screen.h"
 #include "gp100_version.h"
@@ -942,9 +943,7 @@ static void format_frequency(char *output, size_t capacity, float value)
         (void)copy_text(output, capacity, "OFF");
         return;
     }
-    format_unsigned(output, capacity, (unsigned)(value + 0.5f));
-    append_character(output, capacity, 'H');
-    append_character(output, capacity, 'z');
+    gp100_format_measure(output, capacity, (long)(value + 0.5f), true);
 }
 
 static void format_equalizer_cut_frequency(
@@ -1442,29 +1441,32 @@ bool gp100_global_screen_render(
     const uint16_t plain = item_color((size_t)at), color = gp100_kit_ink(&k, plain);
 
     /* The settings of the jacks and of the phones are separate: say whose these are. */
-    if (snapshot->output != NULL)
-        (void)gp100_kit_text(&k, GP100_KIT_TEXT, 4, 1, snapshot->output, 60, SMOOTH_LEFT, gp100_kit_ink(&k, GP100_UI_MODE_LOOPER_COLOR));
-    gp100_kit_header(&k, NULL, NULL, false, "GLOBAL", GP100_UI_MODE_GLOBAL_COLOR);
+    int title_x = 80;
+    if (snapshot->output != NULL) {
+        const int room = 157 - gp100_smooth_width(GP100_KIT_SMALL, snapshot->output) - 7;
+        const int half = (gp100_smooth_width(GP100_KIT_MEDIUM, menu_names[at]) + 1) / 2;
+        if (title_x + half > room) title_x = room - half;
+        (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 157, 52, snapshot->output, 50, SMOOTH_RIGHT, gp100_kit_ink(&k, GP100_UI_MODE_LOOPER_COLOR));
+    }
     for (size_t i = 0u; i < GP100_GLOBAL_MENU_ITEMS; ++i) colors[i] = item_color(i);
-    gp100_kit_ticks(&k, 15, colors, NULL, GP100_GLOBAL_MENU_ITEMS, (size_t)at);
+    gp100_kit_ticks(&k, 3, colors, NULL, GP100_GLOBAL_MENU_ITEMS, (size_t)at);
     for (int far = 2; far >= 1; --far) {
         for (int sign = -1; sign <= 1; sign += 2) {
             const int item = at + sign * far;
             if (item < 0 || item >= (int)GP100_GLOBAL_MENU_ITEMS) continue;
             const unsigned dark = far == 1 ? 120u : 190u;
-            gp100_setting_icon_draw(&k, (gp100_setting_icon_t)item, 80.0f + (float)(sign * (far == 1 ? 45 : 71)), 46.0f, 0.5f,
+            gp100_setting_icon_draw(&k, (gp100_setting_icon_t)item, 80.0f + (float)(sign * (far == 1 ? 45 : 71)), 29.0f, 0.5f,
                                     gp100_kit_dim(&k, gp100_kit_ink(&k, item_color((size_t)item)), dark), gp100_kit_dim(&k, k.fg, dark), k.bg);
         }
     }
-    gp100_setting_icon_draw(&k, (gp100_setting_icon_t)at, 80.0f, 43.0f, 1.05f, color, k.fg, k.bg);
-    gp100_kit_name(&k, menu_names[at], k.fg);
-    gp100_kit_pages(&k, snapshot->page_index, snapshot->page_count, plain);
+    gp100_setting_icon_draw(&k, (gp100_setting_icon_t)at, 80.0f, 27.0f, 0.85f, color, k.fg, k.bg);
+    (void)gp100_smooth_text(canvas, GP100_KIT_MEDIUM, title_x, 49, menu_names[at], 156, SMOOTH_CENTER, k.fg);
     if (snapshot->detail[0] != '\0' && snapshot->selected_item == GP100_GLOBAL_ABOUT)
-        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 80, 93, snapshot->detail, 150, SMOOTH_CENTER, k.muted);
+        (void)gp100_smooth_text(canvas, GP100_KIT_VALUE, 80, 78, snapshot->detail, 150, SMOOTH_CENTER, k.muted);
     for (size_t i = 0u; i < GP100_GLOBAL_CONTROL_SLOTS; ++i) knobs[i] = knob_for(&snapshot->controls[i]);
-    gp100_kit_knobs(&k, knobs, plain, false);
-    gp100_kit_hint(&k, snapshot->page_count > 1u ? "[PARA] next page  [EXIT] play"
-                       : snapshot->detail[0] != '\0' && snapshot->selected_item != GP100_GLOBAL_ABOUT ? "[PARA] open  [EXIT] play"
-                       : "[EXIT] play");
+    gp100_kit_knobs(&k, knobs, plain, GP100_KIT_KNOBS);
+    gp100_kit_hint_pages(&k, snapshot->page_count > 1u ? "[PARA] page  [EXIT] play"
+                       : snapshot->detail[0] != '\0' && snapshot->selected_item != GP100_GLOBAL_ABOUT ? "[PARA] open  [EXIT] play" : "[EXIT] play",
+                   snapshot->page_index, snapshot->page_count, plain);
     return true;
 }

@@ -780,7 +780,7 @@ gp100_edit_event_result_t gp100_patch_editor_handle(
 const char *gp100_patch_editor_mode_label(const gp100_patch_editor_t *editor, gp100_ui_mode_t mode)
 {
     switch (editor->picker) {
-    case GP100_PATCH_PICK_EFFECT: return editor->replacing ? "CHANGE" : "ADD";
+    case GP100_PATCH_PICK_EFFECT: return editor->replacing ? "SWAP" : "ADD";
     case GP100_PATCH_PICK_ACTION: return "MENU";
     case GP100_PATCH_PICK_CLEAR_CONFIRM: return "CLEAR";
     case GP100_PATCH_PICK_EXPRESSION: return "EXP";

@@ -307,10 +307,10 @@ bool gp100_save_screen_render(
     }
     const gp100_kit_t k = gp100_kit_begin(canvas);
     const uint16_t red = GP100_UI_MODE_SAVE_COLOR, accent = gp100_kit_ink(&k, GP100_UI_ACCENT);
-    gp100_kit_header(&k, NULL, "Save to", false, "SAVE", red);
-    (void)gp100_smooth_text(canvas, GP100_KIT_HUGE, 80, 17, code, 100, SMOOTH_CENTER, gp100_kit_ink(&k, red));
-    (void)gp100_kit_text(&k, GP100_KIT_TEXT, 80, 52, state->destination == state->source ? "this preset" : destination_name,
-                            120, SMOOTH_CENTER, k.muted);
+    gp100_kit_header(&k, NULL, "Save to", false, NULL, 0u);
+    (void)gp100_smooth_text(canvas, GP100_KIT_HUGE, 80, 18, code, 100, SMOOTH_CENTER, gp100_kit_ink(&k, red));
+    (void)gp100_smooth_text(canvas, GP100_KIT_TEXT, 80, 51, state->destination == state->source ? "this preset" : destination_name,
+                            152, SMOOTH_CENTER, k.muted);
     if (state->confirming) {
         gp100_blend_rect(canvas, 0, 14, 160, 114, k.bg, 170u);
         gp100_round_box(canvas, 8.0f, 24.0f, 144.0f, 84.0f, 6.0f, 0.0f, k.panel, 255u);
@@ -320,19 +320,19 @@ bool gp100_save_screen_render(
         for (const char *from = code; *from != '\0'; ++from) question[length++] = *from;
         question[length++] = '?';
         question[length] = '\0';
-        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 80, 31, question, 130, SMOOTH_CENTER, gp100_kit_ink(&k, red));
-        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 80, 50, destination_name, 130, SMOOTH_CENTER, k.muted);
+        (void)gp100_kit_text(&k, GP100_KIT_VALUE, 80, 32, question, 130, SMOOTH_CENTER, gp100_kit_ink(&k, red));
+        (void)gp100_smooth_text(canvas, GP100_KIT_VALUE, 80, 50, destination_name, 138, SMOOTH_CENTER, k.muted);
         gp100_thick_line(canvas, 80.0f, 66.0f, 80.0f, 76.0f, 1.6f, k.muted, 255u);
         gp100_thick_line(canvas, 76.0f, 72.5f, 80.0f, 76.5f, 1.6f, k.muted, 255u);
         gp100_thick_line(canvas, 84.0f, 72.5f, 80.0f, 76.5f, 1.6f, k.muted, 255u);
-        (void)gp100_kit_text(&k, GP100_KIT_BIG, 80, 84, state->name, 130, SMOOTH_CENTER, k.fg);
+        (void)gp100_smooth_text(canvas, GP100_KIT_VALUE, 80, 86, state->name, 138, SMOOTH_CENTER, k.fg);
         gp100_kit_hint(&k, "[SAVE] overwrite  [EXIT] back");
         return true;
     }
     if (gp100_play_screen_patch_code(wrapped_index((uint8_t)state->destination, -1, GP100_USER_PRESETS), other))
-        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 22, 29, other, 40, SMOOTH_CENTER, k.muted);
+        (void)gp100_kit_text(&k, GP100_KIT_TEXT, 18, 31, other, 40, SMOOTH_CENTER, k.muted);
     if (gp100_play_screen_patch_code(wrapped_index((uint8_t)state->destination, 1, GP100_USER_PRESETS), other))
-        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 138, 29, other, 40, SMOOTH_CENTER, k.muted);
+        (void)gp100_kit_text(&k, GP100_KIT_TEXT, 142, 31, other, 40, SMOOTH_CENTER, k.muted);
 
     /* The name, one box per letter. */
     const int length = (int)strlen(state->name);
@@ -342,7 +342,7 @@ bool gp100_save_screen_render(
         const char letter[2] = {i < length ? state->name[i] : ' ', '\0'};
         const int x = left + i * kCell;
         gp100_round_box(canvas, (float)x, 65.0f, (float)kCell - 1.0f, 17.0f, 3.0f, 0.0f, here ? accent : k.panel, 255u);
-        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, x + kCell / 2, 69, letter, 16, SMOOTH_CENTER, here ? k.bg : k.fg);
+        (void)gp100_kit_text(&k, GP100_KIT_VALUE, x + kCell / 2, 69, letter, 16, SMOOTH_CENTER, here ? k.bg : k.fg);
     }
     const char current[2] = {state->cursor < length ? state->name[state->cursor] : ' ', '\0'};
     char place[8];
@@ -352,9 +352,9 @@ bool gp100_save_screen_render(
         {GP100_KIT_CHOICE, "Cursor", place, 0.0f, 0u},
         {GP100_KIT_NONE, NULL, NULL, 0.0f, 0u}
     };
-    gp100_kit_knobs(&k, knobs, GP100_UI_ACCENT, false);
-    (void)gp100_kit_text(&k, GP100_KIT_TEXT, 133, 91, "Hold EDIT", 50, SMOOTH_CENTER, k.fg);
-    (void)gp100_kit_text(&k, GP100_KIT_TEXT, 133, 104, "Delete", 50, SMOOTH_CENTER, k.muted);
+    gp100_kit_knobs(&k, knobs, GP100_UI_ACCENT, 91, 13, 102);
+    (void)gp100_kit_text(&k, GP100_KIT_SMALL, 133, 88, "Hold EDIT", 54, SMOOTH_CENTER, k.fg);
+    (void)gp100_kit_text(&k, GP100_KIT_TEXT, 133, 102, "Delete", 50, SMOOTH_CENTER, k.muted);
     gp100_kit_hint(&k, "[SAVE] store  [EXIT] cancel");
     return true;
 }

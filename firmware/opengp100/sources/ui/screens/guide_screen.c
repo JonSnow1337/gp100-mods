@@ -17,7 +17,7 @@ static const guide_page_t pages[GP100_GUIDE_PAGE_COUNT] = {
     {"Basics", {{"[PARA] turn", "select"}, {"[PARA] press", "next page"}, {"[EDIT]", "change effect"},
                 {"[EXIT]", "one step back"}, {"[GLOBAL] hold", "this guide"}, {"Knobs 1 2 3", "see screen"}}},
     {"Change effect", {{"[EDIT]", "open the list"}, {"[PARA] turn", "pick and hear it"}, {"{1}", "group"},
-                       {"{2}", "effect"}, {"{3}", "preview on / off"}, {"[PARA] press", "keep it"}}},
+                       {"{2}", "effect"}, {"{3}", "preview on/off"}, {"[PARA] press", "keep it"}}},
     {"Signal chain", {{"[PARA] hold", "open, in Edit"}, {"[PARA] on +", "add an effect"}, {"{1}", "footswitch"},
                       {"{3}", "move the effect"}, {"[EDIT]", "menu: EXP, clear"}, {"[EXIT] twice", "drop new one"}}},
     {"Remove effect", {{"[EDIT] hold", "menu, in Edit"}, {"[PARA] turn", "to Remove"}, {"[PARA] press", "remove it"},
@@ -91,7 +91,7 @@ static int text_left(const gp100_kit_t *k, const guide_page_t *page)
 {
     int left = 0;
     for (size_t i = 0u; i < GP100_GUIDE_MAX_LINES && page->rows[i].key != NULL; ++i) {
-        const int end = draw_key(k, 5, 0, page->rows[i].key, false) + 7;
+        const int end = draw_key(k, 4, 0, page->rows[i].key, false) + 5;
         left = end > left ? end : left;
     }
     return left;
@@ -128,12 +128,12 @@ bool gp100_guide_screen_render(gp100_display_canvas_t *canvas, size_t page)
     const gp100_smooth_font_t *font = GP100_KIT_TEXT;
     for (size_t i = 0u; i < count; ++i)
         if (gp100_smooth_width(font, shown->rows[i].text) > room) font = GP100_KIT_SMALL;
-    (void)gp100_kit_text(&k, GP100_KIT_BIG, 5, 2, shown->title, 130, SMOOTH_LEFT, gp100_kit_ink(&k, GP100_UI_ACCENT));
+    (void)gp100_smooth_text(canvas, GP100_KIT_MEDIUM, 4, 5, shown->title, 130, SMOOTH_LEFT, gp100_kit_ink(&k, GP100_UI_ACCENT));
     gp100_kit_header(&k, NULL, NULL, false, counter, GP100_UI_MODE_GLOBAL_COLOR);
     for (size_t i = 0u; i < count; ++i) {
         const int y = 25 + (int)i * step;
         if (i % 2u == 0u) gp100_round_box(canvas, 2.0f, (float)y - 3.0f, 156.0f, (float)step, 4.0f, 0.0f, gp100_mix(k.bg, k.panel, 150u), 255u);
-        (void)draw_key(&k, 5, y, shown->rows[i].key, true);
+        (void)draw_key(&k, 4, y, shown->rows[i].key, true);
         (void)gp100_smooth_text(canvas, font, left, y + 8 - font->cap_height, shown->rows[i].text, room, SMOOTH_LEFT, k.fg);
     }
     gp100_kit_hint(&k, "[PARA] next page  [EXIT] back");

@@ -26,7 +26,7 @@ bool gp100_preset_reorder_render(gp100_display_canvas_t *canvas,
     if (first > GP100_USER_PRESETS - visible_rows) {
         first = GP100_USER_PRESETS - visible_rows;
     }
-    gp100_kit_header(&k, NULL, state->moving ? "Moving" : "Reorder presets", false, "GLOBAL", GP100_UI_MODE_GLOBAL_COLOR);
+    gp100_kit_header(&k, NULL, state->moving ? "Moving" : "Reorder presets", false, NULL, 0u);
     for (uint16_t row = 0u; row < visible_rows; ++row) {
         const uint16_t position = first + row;
         const uint16_t source = state->moving
@@ -49,8 +49,8 @@ bool gp100_preset_reorder_render(gp100_display_canvas_t *canvas,
             gp100_round_box(canvas, 5.0f + (float)shift, (float)y, 150.0f - (float)shift, (float)row_height, 5.0f, 0.0f, picked ? accent : k.panel, 255u);
             if (!picked) gp100_round_box(canvas, 5.0f, (float)y, 150.0f, (float)row_height, 5.0f, 1.3f, accent, 255u);
         }
-        (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 13 + shift, y + 6, code, 30, SMOOTH_LEFT, color);
-        (void)gp100_smooth_text(canvas, GP100_KIT_MEDIUM, 42 + shift, y + 4, name, 100, SMOOTH_LEFT, color);
+        (void)gp100_smooth_text(canvas, GP100_KIT_TEXT, 12 + shift, y + 6, code, 34, SMOOTH_LEFT, color);
+        (void)gp100_smooth_text(canvas, GP100_KIT_TEXT, 46 + shift, y + 6, name, 102, SMOOTH_LEFT, color);
     }
     if (state->save_failed) gp100_kit_warning(&k, "Save failed");
     else gp100_kit_hint(&k, state->moving ? "[PARA] drop  [EXIT] cancel" : "[PARA] pick up  [EXIT] back");

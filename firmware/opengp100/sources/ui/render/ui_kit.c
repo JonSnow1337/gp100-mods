@@ -51,11 +51,12 @@ size_t gp100_kit_number(char *out, unsigned value)
     return length;
 }
 
-/* The larger font when the whole header fits in it. */
+/* The larger font when the whole header fits in it. With a preset (lead) always the small one, so that it is the same for every name. */
 static const gp100_smooth_font_t *header_font(const char *lead, const char *text, const char *mode)
 {
     const gp100_smooth_font_t *font = GP100_KIT_TEXT;
-    const int width = (lead != NULL ? gp100_smooth_width(font, lead) + 3 : 0) + (text != NULL ? gp100_smooth_width(font, text) + 10 : 0) +
+    if (lead != NULL) return GP100_KIT_SMALL;
+    const int width = (text != NULL ? gp100_smooth_width(font, text) + 10 : 0) +
                       (mode != NULL ? gp100_smooth_width(font, mode) + 4 : 0);
     return width <= kWidth - 8 ? font : GP100_KIT_SMALL;
 }
@@ -63,13 +64,13 @@ static const gp100_smooth_font_t *header_font(const char *lead, const char *text
 void gp100_kit_header(const gp100_kit_t *k, const char *lead, const char *text, bool modified, const char *mode, uint16_t color)
 {
     const gp100_smooth_font_t *font = header_font(lead, text, mode);
-    const int y = 10 - font->cap_height;
+    const int y = 9 - font->cap_height;
     int x = 4;
     int right = kWidth - 4;
     if (mode != NULL) right -= gp100_smooth_text(k->c, font, right, y, mode, 100, SMOOTH_RIGHT, gp100_kit_ink(k, color));
     if (lead != NULL) x += gp100_smooth_text(k->c, font, x, y, lead, 40, SMOOTH_LEFT, k->muted) + 3;
     if (text != NULL) x += gp100_smooth_text(k->c, font, x, y, text, right - x - 8, SMOOTH_LEFT, k->fg) + 4;
-    if (modified) gp100_disc(k->c, (float)x + 1.0f, 7.0f, 2.0f, gp100_kit_ink(k, GP100_UI_ACCENT), 255u);
+    if (modified) gp100_disc(k->c, (float)x + 1.0f, 6.0f, 2.0f, gp100_kit_ink(k, GP100_UI_ACCENT), 255u);
 }
 
 static int tag(const gp100_kit_t *k, int right, const char *text, uint16_t color)
@@ -82,7 +83,7 @@ static int tag(const gp100_kit_t *k, int right, const char *text, uint16_t color
 
 void gp100_kit_tags(const gp100_kit_t *k, const char *mode, bool io, unsigned usb_shed)
 {
-    int right = kWidth - 8 - gp100_smooth_width(GP100_KIT_TEXT, mode != NULL ? mode : "");
+    int right = mode != NULL ? kWidth - 8 - gp100_smooth_width(GP100_KIT_SMALL, mode) : kWidth - 2;
     if (usb_shed != 0u) {
         char text[] = "USB -0";
         text[5] = (char)('0' + (usb_shed > 9u ? 9u : usb_shed));
@@ -131,7 +132,8 @@ int gp100_kit_text(const gp100_kit_t *k, const gp100_smooth_font_t *font, int x,
                    gp100_smooth_align_t align, uint16_t color)
 {
     if (font != GP100_KIT_SMALL && gp100_smooth_width(font, text) > width) {
-        const gp100_smooth_font_t *less = font == GP100_KIT_BIG ? GP100_KIT_MEDIUM : font == GP100_KIT_MEDIUM ? GP100_KIT_TEXT : GP100_KIT_SMALL;
+        const gp100_smooth_font_t *less = font == GP100_KIT_BIG ? GP100_KIT_MEDIUM : font == GP100_KIT_MEDIUM ? GP100_KIT_VALUE
+            : font == GP100_KIT_VALUE ? GP100_KIT_TEXT : GP100_KIT_SMALL;
         return gp100_kit_text(k, less, x, y + (font->cap_height - less->cap_height + 1) / 2, text, width, align, color);
     }
     return gp100_smooth_text(k->c, font, x, y, text, width, align, color);
@@ -139,14 +141,14 @@ int gp100_kit_text(const gp100_kit_t *k, const gp100_smooth_font_t *font, int x,
 
 void gp100_kit_name(const gp100_kit_t *k, const char *text, uint16_t color)
 {
-    (void)gp100_kit_text(k, GP100_KIT_MEDIUM, 80, 70, text, 152, SMOOTH_CENTER, color);
+    (void)gp100_kit_text(k, GP100_KIT_MEDIUM, 80, 49, text, 156, SMOOTH_CENTER, color);
 }
 
-void gp100_kit_pages(const gp100_kit_t *k, size_t page, size_t count, uint16_t color)
+void gp100_kit_pages(const gp100_kit_t *k, int y, size_t page, size_t count, uint16_t color)
 {
     int right = 156;
     for (size_t i = count; count > 1u && i-- > 0u; right -= 7)
-        gp100_disc(k->c, (float)right - 2.5f, 67.0f, i == page ? 2.5f : 1.5f, i == page ? gp100_kit_ink(k, color) : k->muted, 255u);
+        gp100_disc(k->c, (float)right - 2.5f, (float)y, i == page ? 2.5f : 1.5f, i == page ? gp100_kit_ink(k, color) : k->muted, 255u);
 }
 
 static void chevrons(const gp100_kit_t *k, int cx, int y, int half, uint16_t color)
@@ -158,91 +160,154 @@ static void chevrons(const gp100_kit_t *k, int cx, int y, int half, uint16_t col
     gp100_thick_line(k->c, right, at, right - 3.0f, at + 3.0f, 1.4f, color, 255u);
 }
 
-void gp100_kit_knobs(const gp100_kit_t *k, const gp100_kit_knob_t knobs[3], uint16_t accent, bool low)
+/* A number inside the ring and its unit below; false = too long for that. */
+static bool ring_value(const gp100_kit_t *k, int cx, int cy, int radius, const char *value, bool draw)
 {
-    const int cy = low ? 98 : 94, label_y = low ? 114 : 103;
-    const float radius = low ? 14.0f : 12.0f, line = 3.0f;
-    /* One size for the three labels: the larger one when all of them fit. */
-    const gp100_smooth_font_t *label_font = GP100_KIT_TEXT;
+    char number[8];
+    size_t n = 0u;
+    while (n < sizeof(number) - 1u && value[n] != '\0' && strchr("+-.0123456789", value[n]) != NULL) {
+        number[n] = value[n];
+        ++n;
+    }
+    number[n] = '\0';
+    const int room = 2 * radius - 5;
+    const gp100_smooth_font_t *font = GP100_KIT_VALUE;
+    if (gp100_smooth_width(font, number) > room - 3) font = GP100_KIT_SMALL;
+    if (n == 0u || gp100_smooth_width(font, number) > room + 1 || gp100_smooth_width(GP100_KIT_SMALL, value + n) > 17) return false;
+    if (!draw) return true;
+    const bool unit = value[n] != '\0';
+    (void)gp100_smooth_text(k->c, font, cx, cy + (unit ? 3 : 4) - font->cap_height, number, 24, SMOOTH_CENTER, k->fg);
+    if (unit) (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, cx, cy + radius + 1 - GP100_KIT_SMALL->cap_height, value + n, 20, SMOOTH_CENTER, k->muted);
+    return true;
+}
+
+void gp100_kit_knobs(const gp100_kit_t *k, const gp100_kit_knob_t knobs[3], uint16_t accent, int y, int radius, int label_y)
+{
+    /* One size for the three labels. */
+    const gp100_smooth_font_t *label = GP100_KIT_TEXT;
     for (int i = 0; i < 3; ++i)
-        while (knobs[i].kind != GP100_KIT_NONE && label_font != GP100_KIT_SMALL && gp100_smooth_width(label_font, knobs[i].label) > 51)
-            label_font = GP100_KIT_SMALL;
+        if (knobs[i].kind != GP100_KIT_NONE && gp100_smooth_width(GP100_KIT_TEXT, knobs[i].label) > 53) label = GP100_KIT_SMALL;
     for (int i = 0; i < 3; ++i) {
         const gp100_kit_knob_t *knob = &knobs[i];
-        const int cx = column_x[i];
         const uint16_t color = gp100_kit_ink(k, knob->color != 0u ? knob->color : accent);
+        const int cx = column_x[i];
         if (knob->kind == GP100_KIT_NONE) continue;
-        /* A long word may use the room of a knob that does nothing. */
         const bool alone = (i == 0 || knobs[i - 1].kind == GP100_KIT_NONE) && (i == 2 || knobs[i + 1].kind == GP100_KIT_NONE);
-        const int width = gp100_smooth_width(GP100_KIT_SMALL, knob->value);
+        const gp100_smooth_font_t *font = gp100_smooth_width(GP100_KIT_TEXT, knob->value) <= 51 || alone ? GP100_KIT_TEXT : GP100_KIT_SMALL;
+        /* Smaller when that leaves room for the arrows. */
+        if (knob->kind == GP100_KIT_CHOICE && !alone && gp100_smooth_width(font, knob->value) > 39 &&
+            gp100_smooth_width(GP100_KIT_SMALL, knob->value) <= 39) font = GP100_KIT_SMALL;
+        const int width = gp100_smooth_width(font, knob->value);
         if (knob->kind == GP100_KIT_DIAL) {
             const float ratio = knob->ratio < 0.0f ? 0.0f : knob->ratio > 1.0f ? 1.0f : knob->ratio;
-            /* A value too long for the inside of the dial goes under a half dial. */
-            const int room = low ? 21 : 18;
-            const gp100_smooth_font_t *font = low ? GP100_KIT_MEDIUM : GP100_KIT_TEXT;
-            while (font != GP100_KIT_SMALL && gp100_smooth_width(font, knob->value) > room)
-                font = font == GP100_KIT_MEDIUM ? GP100_KIT_TEXT : GP100_KIT_SMALL;
-            const bool inside = gp100_smooth_width(font, knob->value) <= room;
+            const bool inside = ring_value(k, cx, y, radius, knob->value, false);
             const float from = inside ? 0.0f : 1.0f / 6.0f, span = inside ? 1.0f : 2.0f / 3.0f;
-            const float y = (float)cy + (inside ? 0.5f : low ? -1.0f : -3.0f), r = inside || low ? radius : 10.0f;
-            gp100_gauge(k->c, (float)cx, y, r, line, from, from + span, k->faint);
-            if (ratio > 0.004f) gp100_gauge(k->c, (float)cx, y, r, line, from, from + span * ratio, color);
-            (void)gp100_smooth_text(k->c, font, cx, inside ? cy - font->cap_height / 2 : cy + (low ? 2 : 0),
-                                    knob->value, 51, SMOOTH_CENTER, k->fg);
+            gp100_gauge(k->c, (float)cx, (float)y, (float)radius, 3.0f, from, from + span, k->faint);
+            if (ratio > 0.004f) gp100_gauge(k->c, (float)cx, (float)y, (float)radius, 3.0f, from, from + span * ratio, color);
+            if (inside) (void)ring_value(k, cx, y, radius, knob->value, true);
+            else (void)gp100_smooth_text(k->c, font, cx, y + 5, knob->value, 52, SMOOTH_CENTER, k->fg);
         } else if (knob->kind == GP100_KIT_SWITCH) {
             const bool on = knob->ratio > 0.0f;
-            gp100_round_box(k->c, (float)cx - 12.0f, (float)cy - 7.0f, 24.0f, 13.0f, 6.5f, 0.0f, on ? color : k->faint, 255u);
-            gp100_disc(k->c, on ? (float)cx + 5.5f : (float)cx - 5.5f, (float)cy - 0.5f, 4.5f, on ? k->bg : k->muted, 255u);
+            gp100_round_box(k->c, (float)cx - 13.0f, (float)y - 7.0f, 26.0f, 14.0f, 7.0f, 0.0f, on ? color : k->faint, 255u);
+            gp100_disc(k->c, on ? (float)cx + 6.0f : (float)cx - 6.0f, (float)y, 5.0f, on ? k->bg : k->muted, 255u);
         } else {
-            const int room = alone ? 90 : 46;
-            const int half = (width > room ? room : width) / 2 + 7;
-            int text_x = cx;
+            int text_x = cx, half = width / 2 + 7;
             if (alone && text_x - half < 2) text_x = 2 + half;
             if (alone && text_x + half > kWidth - 2) text_x = kWidth - 2 - half;
-            (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, text_x, cy - 4, knob->value, room, SMOOTH_CENTER, k->fg);
-            chevrons(k, text_x, cy, half > 26 && !alone ? 26 : half < 18 ? 18 : half, color);
+            (void)gp100_smooth_text(k->c, font, text_x, y - 4, knob->value, alone ? 130 : 52, SMOOTH_CENTER, k->fg);
+            if (half < 18) half = 18;
+            if (alone || half <= 26) chevrons(k, text_x, y, half, color);
         }
-        (void)gp100_smooth_text(k->c, label_font, cx, label_y, knob->label, alone ? 100 : 53, SMOOTH_CENTER, k->muted);
+        (void)gp100_smooth_text(k->c, label, cx, label_y, knob->label, alone ? 100 : 53,
+                                SMOOTH_CENTER, gp100_mix(k->muted, k->fg, 110u));
     }
 }
 
-/* Draws the hint, or with draw = false only measures it. */
-static int hint(const gp100_kit_t *k, const gp100_smooth_font_t *font, const char *p, bool draw)
+typedef struct hint_part {
+    char key[12], word[28];
+} hint_part_t;
+
+/* "[KEY] word [KEY] word": the last part takes the rest. */
+static int split_hint(const char *p, hint_part_t parts[3])
 {
-    const int y = 125 - font->cap_height;
-    int x = 3;
-    while (*p != '\0') {
-        char word[40];
-        size_t n = 0u;
+    int count = 0;
+    while (*p != '\0' && count < 3) {
+        hint_part_t *part = &parts[count];
+        size_t key = 0u, word = 0u;
         while (*p == ' ') ++p;
-        const bool key = *p == '[';
-        if (key) ++p;
-        while (*p != '\0' && *p != (key ? ']' : '[') && n < sizeof(word) - 1u) word[n++] = *p++;
-        if (key && *p == ']') ++p;
-        while (n != 0u && word[n - 1u] == ' ') --n;
-        word[n] = '\0';
-        if (n == 0u) break;
-        const int width = gp100_smooth_width(font, word);
-        if (draw && (!key || x + width + 7 <= kWidth)) {
-            if (key) gp100_round_box(k->c, (float)x, (float)y - 2.0f, (float)(width + 7), (float)font->cap_height + 4.0f, 3.0f, 0.0f, k->faint, 255u);
-            (void)gp100_smooth_text(k->c, font, key ? x + 4 : x, y, word, key ? width : kWidth - 1 - x, SMOOTH_LEFT, key ? k->fg : k->muted);
+        if (*p == '\0') break;
+        if (*p == '[') {
+            for (++p; *p != '\0' && *p != ']'; ++p)
+                if (key + 1u < sizeof(part->key)) part->key[key++] = *p;
+            if (*p == ']') ++p;
+            while (*p == ' ') ++p;
         }
-        x += width + (key ? 10 : 7);
+        for (; *p != '\0' && *p != '['; ++p)
+            if (word + 1u < sizeof(part->word)) part->word[word++] = *p;
+        while (word != 0u && part->word[word - 1u] == ' ') --word;
+        part->key[key] = '\0';
+        part->word[word] = '\0';
+        ++count;
     }
-    return x - 7;
+    return count;
+}
+
+static int part_width(const hint_part_t *part, const gp100_smooth_font_t *font)
+{
+    return (part->key[0] != '\0' ? gp100_smooth_width(GP100_KIT_SMALL, part->key) + 7 : 0) +
+           (part->key[0] != '\0' && part->word[0] != '\0' ? 4 : 0) + gp100_smooth_width(font, part->word) - (part->word[0] != '\0');
+}
+
+static void draw_part(const gp100_kit_t *k, int x, const hint_part_t *part, const gp100_smooth_font_t *font)
+{
+    if (part->key[0] != '\0') {
+        const int cap = gp100_smooth_width(GP100_KIT_SMALL, part->key) + 7;
+        gp100_round_box(k->c, (float)x, 115.0f, (float)cap, 12.0f, 3.0f, 0.0f, k->faint, 255u);
+        (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, x + 4, 124 - GP100_KIT_SMALL->cap_height, part->key, cap, SMOOTH_LEFT, k->fg);
+        x += cap + 4;
+    }
+    (void)gp100_smooth_text(k->c, font, x, 124 - font->cap_height, part->word, kWidth + 1 - x, SMOOTH_LEFT, k->muted);
+}
+
+void gp100_kit_hint_pages(const gp100_kit_t *k, const char *markup, size_t page, size_t count, uint16_t color)
+{
+    enum { kLeft = 3, kRight = 157 };
+    hint_part_t parts[3];
+    if (markup == NULL) return;
+    const int shown = split_hint(markup, parts);
+    if (shown == 0) return;
+    /* One size for the words of the line. */
+    const gp100_smooth_font_t *font = GP100_KIT_TEXT;
+    int total = 0;
+    for (int i = 0; i < shown; ++i) total += part_width(&parts[i], font) + 6;
+    if (total - 6 + (count > 1u ? (int)count * 5 + 2 : 0) > kRight - kLeft) font = GP100_KIT_SMALL;
+    if (shown == 1 && strcmp(parts[0].key, "EXIT") == 0) {          /* EXIT always stands right */
+        draw_part(k, kRight - part_width(&parts[0], font), &parts[0], font);
+        return;
+    }
+    draw_part(k, kLeft, &parts[0], font);
+    int from = kLeft + part_width(&parts[0], font), to = kRight;
+    if (shown > 1) {
+        to = kRight - part_width(&parts[shown - 1], font);
+        draw_part(k, to, &parts[shown - 1], font);
+    }
+    if (shown > 2) draw_part(k, (from + to - part_width(&parts[1], font)) / 2, &parts[1], font);
+    if (count < 2u) return;
+    const int fits = (to - from) / (int)(count + 1u), pitch = fits > 8 ? 8 : fits;
+    for (size_t i = 0u; i < count; ++i)
+        gp100_disc(k->c, (float)(from + to) / 2.0f + ((float)i - (float)(count - 1u) / 2.0f) * (float)pitch, 121.0f,
+                   i == page ? 2.5f : 1.5f, i == page ? gp100_kit_ink(k, color) : k->muted, 255u);
 }
 
 void gp100_kit_hint(const gp100_kit_t *k, const char *markup)
 {
-    if (markup == NULL) return;
-    const gp100_smooth_font_t *font = hint(k, GP100_KIT_TEXT, markup, false) <= kWidth - 1 ? GP100_KIT_TEXT : GP100_KIT_SMALL;
-    (void)hint(k, font, markup, true);
+    gp100_kit_hint_pages(k, markup, 0u, 0u, 0u);
 }
 
 void gp100_kit_warning(const gp100_kit_t *k, const char *text)
 {
     gp100_round_box(k->c, 2.0f, 115.0f, 156.0f, 13.0f, 3.0f, 0.0f, gp100_kit_ink(k, GP100_UI_SELECTION), 255u);
-    (void)gp100_kit_text(k, GP100_KIT_TEXT, 80, 117, text, 152, SMOOTH_CENTER, k->bg);
+    (void)gp100_kit_text(k, GP100_KIT_TEXT, 80, 118, text, 152, SMOOTH_CENTER, k->bg);
 }
 
 /* Darken what is around a sheet; under it nothing is seen anyway. */
@@ -305,7 +370,7 @@ void gp100_kit_button(const gp100_kit_t *k, int cx, int y, int width, const char
 {
     gp100_round_box(k->c, (float)cx - (float)width / 2.0f, (float)y, (float)width, 18.0f, 5.0f, 0.0f,
                     selected ? gp100_kit_ink(k, color) : k->panel, 255u);
-    (void)gp100_kit_text(k, GP100_KIT_MEDIUM, cx, y + 4, text, width - 6, SMOOTH_CENTER, selected ? k->bg : k->fg);
+    (void)gp100_kit_text(k, GP100_KIT_VALUE, cx, y + 5, text, width - 6, SMOOTH_CENTER, selected ? k->bg : k->fg);
 }
 
 void gp100_kit_minus(const gp100_kit_t *k, int cx, int cy, int arm, uint16_t color)

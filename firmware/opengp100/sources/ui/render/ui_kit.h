@@ -4,9 +4,9 @@
  * The parts every screen is made of: a header line, one lit thing in the middle (the "hero") with its neighbours dimmed
  * beside it, a dial or switch above each Quick knob, and a line of button hints. The colors come from the theme.
  *
- *   y   2..12   header                      y  84..115  what the three Quick knobs do
- *   y  14..69   hero                        y 116..127  button hints
- *   y  70..81   its name
+ *   y   3..9    header or ticks             y  67..105  what the three Quick knobs do
+ *   y  10..45   hero                        y 115..126  button hints
+ *   y  49..60   its name
  */
 #include "smooth_text.h"
 
@@ -14,9 +14,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* SMALL and TEXT have hard edges, the larger ones smooth edges: on small letters those look frayed on the panel. */
+/* One family, hard edges at every size. VALUE is the one for the names of effects: the longest still fits. */
 #define GP100_KIT_SMALL (&gp100_smooth_small)
 #define GP100_KIT_TEXT (&gp100_smooth_text_font)
+#define GP100_KIT_VALUE (&gp100_smooth_value)
 #define GP100_KIT_MEDIUM (&gp100_smooth_medium)
 #define GP100_KIT_BIG (&gp100_smooth_big)
 #define GP100_KIT_HUGE (&gp100_smooth_huge)
@@ -68,15 +69,20 @@ void gp100_kit_tags(const gp100_kit_t *k, const char *mode, bool io, unsigned us
 void gp100_kit_glow(const gp100_kit_t *k, int cx, int cy, int radius_x, int radius_y, uint16_t color, unsigned strength);
 /* One tick per place, the current one high and bright (at = count: none). alpha per place, NULL = all full. */
 void gp100_kit_ticks(const gp100_kit_t *k, int y, const uint16_t *colors, const uint8_t *alpha, size_t count, size_t at);
-/* In `font` when it fits, else the next smaller one that does, else cut. Returns the width. */
+/* In `font` when it fits, else the next smaller one that does, else cut. Returns the width.
+ * Only for fixed words: names you scroll through (presets, effects) use gp100_smooth_text, or the font changes from one to the next. */
 int gp100_kit_text(const gp100_kit_t *k, const gp100_smooth_font_t *font, int x, int y, const char *text, int width,
                    gp100_smooth_align_t align, uint16_t color);
-void gp100_kit_name(const gp100_kit_t *k, const char *text, uint16_t color);        /* the hero's name, at y 70 */
-void gp100_kit_pages(const gp100_kit_t *k, size_t page, size_t count, uint16_t color);
-/* The three Quick knobs. low = 4 pixels lower and larger, for screens without hints. */
-void gp100_kit_knobs(const gp100_kit_t *k, const gp100_kit_knob_t knobs[3], uint16_t accent, bool low);
-/* "[PARA] keep  [EXIT] cancel": words in brackets are buttons. */
+void gp100_kit_name(const gp100_kit_t *k, const char *text, uint16_t color);        /* the hero's name, at y 49 */
+void gp100_kit_pages(const gp100_kit_t *k, int y, size_t page, size_t count, uint16_t color);       /* dots at the right edge */
+/* The three Quick knobs: the number in a ring and its unit in the gap of the ring. `y` is the middle, the labels begin at `label_y`. */
+void gp100_kit_knobs(const gp100_kit_t *k, const gp100_kit_knob_t knobs[3], uint16_t accent, int y, int radius, int label_y);
+#define GP100_KIT_KNOBS 81, 14, 99          /* with a button line below */
+#define GP100_KIT_KNOBS_LOW 99, 15, 116     /* without one */
+/* "[PARA] keep  [EXIT] cancel": words in brackets are buttons. The first stands left, the last right. */
 void gp100_kit_hint(const gp100_kit_t *k, const char *markup);
+/* The same with a dot per page between them. */
+void gp100_kit_hint_pages(const gp100_kit_t *k, const char *markup, size_t page, size_t count, uint16_t color);
 void gp100_kit_warning(const gp100_kit_t *k, const char *text);                     /* instead of the hint */
 /* A menu on a sheet over the darkened screen. With values: "name ... value". */
 void gp100_kit_list(const gp100_kit_t *k, const gp100_kit_list_t *list);

@@ -663,8 +663,8 @@ static void draw_card(const gp100_kit_t *k, bool plus, const char *action, bool 
     if (color != 0u) gp100_round_box(k->c, (float)left, 60.0f, 76.0f, 22.0f, 6.0f, 1.5f, ink, 255u);
     gp100_kit_footswitch(k, left + 11, 71, plus, color != 0u ? ink : k->muted);
     if (action == NULL) return;
-    if (hold) (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, left + 48, 67, action, 54, SMOOTH_CENTER, k->fg);
-    else (void)gp100_kit_text(k, GP100_KIT_MEDIUM, left + 47, 66, action, 52, SMOOTH_CENTER, k->fg);
+    if (hold) (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, left + 48, 68, action, 54, SMOOTH_CENTER, k->fg);
+    else (void)gp100_kit_text(k, GP100_KIT_VALUE, left + 47, 67, action, 52, SMOOTH_CENTER, k->fg);
 }
 
 static void draw_cards(const gp100_kit_t *k, const gp100_looper_screen_snapshot_t *snapshot)
@@ -685,8 +685,8 @@ static void draw_cards(const gp100_kit_t *k, const gp100_looper_screen_snapshot_
     }
     if (gp100_looper_screen_hold_undoes(engine)) {   /* tap / hold, in two small lines */
         draw_card(k, true, NULL, false, GP100_UI_ACCENT);
-        (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, 127, 62, "STOP", 54, SMOOTH_CENTER, k->fg);
-        (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, 127, 71,
+        (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, 127, 63, "STOP", 54, SMOOTH_CENTER, k->fg);
+        (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, 127, 73,
                                 engine->undo_done != engine->undo_requested ? "Hold: redo" : "Hold: undo",
                                 54, SMOOTH_CENTER, k->fg);
     }
@@ -708,7 +708,7 @@ static void draw_loop(const gp100_kit_t *k, const gp100_looper_screen_snapshot_t
     if (!engine->count_in_wait && engine->state == GP100_LOOPER_RECORDING) status = "Rec";
     else if (engine->state == GP100_LOOPER_OVERDUBBING) status = "Dub";
     if (runs) gp100_disc(k->c, 10.0f, 22.5f, 4.5f, color, 255u);
-    const int width = gp100_kit_text(k, GP100_KIT_BIG, runs ? 19 : 4, 14, status, 90, SMOOTH_LEFT, runs ? color : k->fg);
+    const int width = gp100_kit_text(k, GP100_KIT_BIG, runs ? 19 : 4, 15, status, 90, SMOOTH_LEFT, runs ? color : k->fg);
     format_time(time, engine);
     (void)gp100_kit_text(k, GP100_KIT_MEDIUM, 156, 18, time, 156 - (runs ? 19 : 4) - width - 6, SMOOTH_RIGHT, k->fg);
 
@@ -728,7 +728,7 @@ static void draw_loop(const gp100_kit_t *k, const gp100_looper_screen_snapshot_t
 static const char *drum_note(const gp100_looper_screen_snapshot_t *snapshot)
 {
     const gp100_looper_engine_t *engine = snapshot->engine;
-    if (engine->drum_waiting) return "Drums wait";
+    if (engine->drum_waiting) return "Waiting";
     if (snapshot->drum_bar == GP100_LOOPER_DRUM_BAR_HIDE || engine->drum_pattern_ticks != 0u || engine->count_in_beat != 0u) return NULL;
     return !snapshot->drums_in ? "Drums off"
          : engine->state == GP100_LOOPER_IDLE || engine->state == GP100_LOOPER_STOPPED ? "Drums on" : NULL;
@@ -757,13 +757,14 @@ bool gp100_looper_screen_render(
     }
     const gp100_kit_t k = gp100_kit_begin(canvas);
     draw_loop(&k, snapshot, status);
-    gp100_kit_header(&k, code, snapshot->preset_name, false, "LOOPER", GP100_UI_MODE_LOOPER_COLOR);
+    gp100_kit_header(&k, code, snapshot->preset_name, false, NULL, 0u);
     if (snapshot->menu.open) {
         return gp100_loop_drums_menu_draw(canvas, &snapshot->menu, GP100_UI_MODE_LOOPER_COLOR);
     }
 
     /* PARA steps Sync. The tempo is the one of the drums, so that a wrong one shows before recording. */
-    (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 4, 50, sync[engine->sync_grid & 3u], 54, SMOOTH_LEFT,
+    int tempo_width = 0;
+    const int sync_width = gp100_smooth_text(canvas, GP100_KIT_SMALL, 4, 50, sync[engine->sync_grid & 3u], 54, SMOOTH_LEFT,
                             gp100_kit_ink(&k, GP100_UI_MODE_LOOPER_COLOR));
     if (snapshot->tempo_bpm != 0u) {
         const bool global = snapshot->tempo_from_patch && snapshot->tempo_global;
@@ -771,12 +772,13 @@ bool gp100_looper_screen_render(
         text[1] = ' ';
         const size_t length = gp100_kit_number(text + (global ? 2 : 0), snapshot->tempo_bpm);
         if (!global) memcpy(text + length, " BPM", 5u);
-        (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 156, 50, text, 56, SMOOTH_RIGHT,
+        tempo_width = gp100_smooth_text(canvas, GP100_KIT_SMALL, 156, 50, text, 56, SMOOTH_RIGHT,
                                 gp100_kit_ink(&k, global ? GP100_UI_MODE_LOOPER_COLOR
                                                   : snapshot->tempo_from_patch ? GP100_UI_ACCENT : GP100_UI_MODE_DRUM_COLOR));
     }
     const char *note = drum_note(snapshot);
-    if (note != NULL) (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 80, 50, note, 54, SMOOTH_CENTER, k.muted);
+    const int left = 4 + sync_width, right = 156 - tempo_width;
+    if (note != NULL) (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, (left + right) / 2, 50, note, right - left - 2, SMOOTH_CENTER, k.muted);
     draw_cards(&k, snapshot);
 
     (void)gp100_kit_number(record, engine->record_level);
@@ -786,6 +788,6 @@ bool gp100_looper_screen_render(
         {GP100_KIT_CHOICE, "Mode", engine->position == GP100_LOOPER_PRE_EFFECTS ? "PRE" : "POST", 0.0f, 0u},
         {GP100_KIT_DIAL, "Play", playback, (float)engine->playback_level / (float)kPanelMaxLevel, 0u}
     };
-    gp100_kit_knobs(&k, knobs, GP100_UI_MODE_LOOPER_COLOR, true);
+    gp100_kit_knobs(&k, knobs, GP100_UI_MODE_LOOPER_COLOR, GP100_KIT_KNOBS_LOW);
     return true;
 }

@@ -13,6 +13,7 @@ from shiboken6 import isValid
 
 from gp100mods.i18n import tr
 
+from ..editor.model import measured
 from .theme import C
 from .widgets import Menu, NoWheelComboBox
 
@@ -57,6 +58,7 @@ class Control(QWidget):
     def __init__(self, name: str, minimum: float, maximum: float, step: float, decimals: int, default: float):
         super().__init__()
         self.name, self.min, self.max, self.step, self.decimals, self.default = name, minimum, maximum, step, decimals, default
+        self.unit = ""                    # "ms" or "Hz": shown with the number, from 1000 on as s or kHz
         self._value = minimum
         self.live = None                  # where the expression pedal holds it now; value() stays what the preset has
         self.exp_state = None             # None = menu entry hidden, False = not linked, True = linked
@@ -84,7 +86,8 @@ class Control(QWidget):
             self.update()
 
     def text(self, value: float | None = None) -> str:
-        return f"{self._value if value is None else value:.{self.decimals}f}"
+        v = self._value if value is None else value
+        return measured(v, self.unit, self.decimals) if self.unit else f"{v:.{self.decimals}f}"
 
     def busy(self) -> bool:
         """True while the user is moving this control (or just did): values coming back from the pedal then are old echoes and
@@ -212,7 +215,7 @@ class Knob(Control):
     def start_typing(self):
         if self._edit:
             return
-        edit = self._edit = QLineEdit(f"{self._hertz()[self._at()]:g}" if self.texts else Control.text(self), self)      # the number, also where the knob shows words
+        edit = self._edit = QLineEdit(f"{self._hertz()[self._at()]:g}" if self.texts else f"{self._value:.{self.decimals}f}", self)      # the number, also where the knob shows words
         v = QDoubleValidator(*((0, 20000, 1) if self.texts else (self.min, self.max, self.decimals)), edit)
         v.setNotation(QDoubleValidator.StandardNotation)
         edit.setValidator(v)
@@ -445,7 +448,7 @@ def make_control(param, name: str | None = None, default: float | None = None) -
     default = param.default if default is None else default
     if not param.choices:
         knob = Knob(name, param.min, param.max, param.step, param.decimals, default)
-        knob.texts = param.texts
+        knob.texts, knob.unit = param.texts, param.unit
         return knob
     kind = SwitchControl if param.choices == ("Off", "On") else ButtonsControl if len(param.choices) == 2 else ListControl
     control = kind(name, param.choices, param.min, default)

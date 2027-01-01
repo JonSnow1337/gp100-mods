@@ -31,7 +31,7 @@ ADVICE = {
 
 
 def hertz(f: float) -> str:
-    return tr("{n} kHz", n=f"{f / 1000:.1f}") if f >= 1000 else tr("{n} Hz", n=int(round(f, -1)) if f >= 100 else round(f))
+    return tr("{n} kHz", n=f"{f / 1000:.1f}".removesuffix(".0")) if f >= 1000 else tr("{n} Hz", n=int(round(f, -1)) if f >= 100 else round(f))
 
 
 class Curves(QWidget):

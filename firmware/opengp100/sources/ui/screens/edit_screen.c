@@ -825,13 +825,6 @@ static bool card_lit(const gp100_edit_chain_card_t *card)
     return card->enabled && gp100_effect_available(card->family, card->algorithm);
 }
 
-static void draw_card(const gp100_kit_t *k, const gp100_edit_chain_card_t *card, int x, int y, int scale,
-                      const gp100_edit_screen_theme_t *theme)
-{
-    gp100_effect_art_draw(k->c, x, y, (uint16_t)(scale * (int)GP100_EFFECT_ART_WIDTH), (uint16_t)(scale * (int)GP100_EFFECT_ART_HEIGHT),
-                          card->family, card->algorithm, theme->effect_rgb565[card->family], k->bg, card_lit(card));
-}
-
 /* A pedal further away: only its own pixels get darker, not the light and the cable around it. */
 static void draw_far_card(const gp100_kit_t *k, const gp100_edit_chain_card_t *card, int x, int y, unsigned dark,
                           const gp100_edit_screen_theme_t *theme)
@@ -840,7 +833,7 @@ static void draw_far_card(const gp100_kit_t *k, const gp100_edit_chain_card_t *c
     uint16_t before[height][width];
     for (int j = 0; j < height; ++j)
         for (int i = 0; i < width; ++i) before[j][i] = gp100_get_pixel(k->c, x + i, y + j);
-    draw_card(k, card, x, y, 1, theme);
+    gp100_effect_art_draw(k->c, x, y, width, height, card->family, card->algorithm, theme->effect_rgb565[card->family], k->bg, card_lit(card));
     for (int j = 0; j < height; ++j)
         for (int i = 0; i < width; ++i)
             if (gp100_get_pixel(k->c, x + i, y + j) != before[j][i]) gp100_blend_pixel(k->c, x + i, y + j, k->bg, dark);
@@ -849,14 +842,14 @@ static void draw_far_card(const gp100_kit_t *k, const gp100_edit_chain_card_t *c
 static void draw_chain(const gp100_kit_t *k, const gp100_edit_screen_snapshot_t *snapshot, size_t stops,
                        const gp100_edit_chain_card_t *card, uint16_t accent, const gp100_edit_screen_theme_t *theme)
 {
-    static const struct { int x; unsigned dark; } side[2] = {{12, 110u}, {-19, 180u}};
-    enum { kSideY = 40, kCableY = 53 };
+    static const struct { int x; unsigned dark; } side[2] = {{18, 110u}, {-13, 180u}};
+    enum { kSideY = 20, kCableY = 33 };
     const int at = (int)snapshot->selected_position;
     const bool lit = card != NULL && card_lit(card);
     uint16_t colors[GP100_EDIT_NATIVE_SIZE + 1u];
     uint8_t alpha[GP100_EDIT_NATIVE_SIZE + 1u];
 
-    gp100_kit_glow(k, 80, 46, 80, 38, accent, lit ? (k->light ? 130u : 95u) : 28u);
+    gp100_kit_glow(k, 80, 34, 80, 34, accent, lit ? (k->light ? 130u : 95u) : 28u);
     gp100_blend_rect(k->c, 0, kCableY, (int)GP100_UI_LOGICAL_WIDTH, 2, k->faint, 255u);
     for (int far = 1; far >= 0; --far) {
         for (int sign = -1; sign <= 1; sign += 2) {
@@ -873,20 +866,16 @@ static void draw_chain(const gp100_kit_t *k, const gp100_edit_screen_snapshot_t 
         }
     }
     if (card != NULL) {
-        draw_card(k, card, 53, 18, 2, theme);
-        int y = 19;
-        if (card->expression_assigned) {
-            (void)gp100_kit_text(k, GP100_KIT_TEXT, 112, y, "EXP", 40, SMOOTH_LEFT, k->fg);
-            y += 11;
-        }
+        gp100_effect_art_draw(k->c, 60, 15, 40u, 38u, card->family, card->algorithm, theme->effect_rgb565[card->family], k->bg, lit);
+        if (card->expression_assigned) (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, 57, 47, "EXP", 40, SMOOTH_RIGHT, k->fg);
         if (card->footswitches != 0u) {
             static const char *const label[4] = {"", "FS -", "FS +", "FS - +"};
-            (void)gp100_kit_text(k, GP100_KIT_TEXT, 112, y, label[card->footswitches & 3u], 40, SMOOTH_LEFT, k->fg);
+            (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, 103, 47, label[card->footswitches & 3u], 40, SMOOTH_LEFT, k->fg);
         }
     } else {
-        gp100_round_box(k->c, 56.0f, 19.0f, 48.0f, 48.0f, 8.0f, 0.0f, k->bg, 255u);
-        gp100_round_box(k->c, 56.0f, 19.0f, 48.0f, 48.0f, 8.0f, 2.0f, k->fg, 255u);
-        gp100_kit_plus(k, 80, 43, 10, k->fg);
+        gp100_round_box(k->c, 61.0f, 15.0f, 38.0f, 38.0f, 7.0f, 0.0f, k->bg, 255u);
+        gp100_round_box(k->c, 61.0f, 15.0f, 38.0f, 38.0f, 7.0f, 2.0f, k->fg, 255u);
+        gp100_kit_plus(k, 80, 34, 8, k->fg);
     }
     for (size_t i = 0u; i < stops; ++i) {
         const gp100_edit_chain_card_t *stop = &snapshot->cards[i < GP100_EDIT_NATIVE_SIZE ? i : 0u];
@@ -894,7 +883,7 @@ static void draw_chain(const gp100_kit_t *k, const gp100_edit_screen_snapshot_t 
         colors[i] = present ? card_color(stop, theme) : k->muted;
         alpha[i] = present && card_lit(stop) ? 230u : 90u;
     }
-    gp100_kit_ticks(k, 15, colors, alpha, stops, snapshot->selected_position);
+    gp100_kit_ticks(k, 12, colors, alpha, stops, snapshot->selected_position);
 }
 
 static void draw_slots(const gp100_kit_t *k, const gp100_edit_screen_snapshot_t *snapshot, uint16_t accent)
@@ -912,7 +901,7 @@ static void draw_slots(const gp100_kit_t *k, const gp100_edit_screen_snapshot_t 
             knobs[i].ratio = (slot->raw_value - slot->minimum) / (slot->maximum - slot->minimum);
         }
     }
-    gp100_kit_knobs(k, knobs, accent, false);
+    gp100_kit_knobs(k, knobs, accent, GP100_KIT_KNOBS);
 }
 
 bool gp100_edit_screen_render(
@@ -956,14 +945,15 @@ bool gp100_edit_screen_render(
         };
         gp100_kit_list(&k, &menu);
     } else if (snapshot->panel_title != NULL && card == NULL) {
-        gp100_kit_name(&k, snapshot->panel_title, k.fg);
-        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 80, 92, snapshot->panel_value, 150, SMOOTH_CENTER, k.muted);
+        (void)gp100_smooth_text(canvas, GP100_KIT_VALUE, 80, 60, snapshot->panel_title, 158, SMOOTH_CENTER, k.fg);
+        (void)gp100_kit_text(&k, GP100_KIT_TEXT, 80, 82, snapshot->panel_value, 150, SMOOTH_CENTER, k.muted);
     } else {
-        gp100_kit_name(&k, name, card != NULL && card_lit(card) ? k.fg : k.muted);
-        gp100_kit_pages(&k, snapshot->page_index, snapshot->page_count, accent);
+        /* Not gp100_kit_name: the longest effect names only fit in this font, and all of them should look the same. */
+        (void)gp100_smooth_text(canvas, GP100_KIT_VALUE, 80, 56, name, 158, SMOOTH_CENTER, card != NULL && card_lit(card) ? k.fg : k.muted);
+        gp100_kit_pages(&k, 50, snapshot->page_index, snapshot->page_count, accent);
         if (snapshot->panel_title != NULL) {
             const char *const lines[] = {snapshot->panel_value};
-            gp100_kit_message(&k, 72, 40, accent, snapshot->panel_title, lines, 1u);
+            gp100_kit_message(&k, 68, 42, accent, snapshot->panel_title, lines, 1u);
         } else {
             draw_slots(&k, snapshot, accent);
         }

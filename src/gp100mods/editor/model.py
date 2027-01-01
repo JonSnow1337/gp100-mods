@@ -95,12 +95,13 @@ class Param:
     sync_default: float = 0.0
     fixed_step: float = 0.0          # user effect knobs: knob_step()
     texts: tuple = ()                # a knob whose number says little: what the pedal shows for min, min+1, ... max
+    unit: str = ""                   # "ms" or "Hz": see measured()
     linkable: bool = True            # the expression pedal may move it
 
     def synced(self) -> "Param":
         """This parameter while its Sync switch is on: a list of note values."""
         return replace(self, min=0.0, max=float(len(self.sync_choices) - 1), default=self.sync_default,
-                       choices=self.sync_choices)
+                       choices=self.sync_choices, unit="")
 
     @property
     def step(self) -> float:
@@ -148,12 +149,20 @@ def knob_step(recipe: dict, index: int) -> float:
     return 0.01 if span <= 2 else 0.1 if span <= 20 and not whole else 1.0
 
 
+def measured(value: float, unit: str, decimals: int = 0, gap: str = "") -> str:
+    """A time or a frequency like the pedal writes it: 350ms, 1.5s, 750Hz, 1.25kHz (gp100_format_measure in the firmware). `unit`: "ms" or "Hz"."""
+    if abs(round(value, decimals)) < 1000:
+        return f"{value:.{decimals}f}{gap}{unit}"
+    number = f"{value / 1000:.{3 if unit == 'ms' else 2}f}".rstrip("0").rstrip(".")
+    return f"{number}{gap}{'s' if unit == 'ms' else 'kHz'}"
+
+
 def _param(p: dict) -> Param:
     sync = p.get("sync")
     extra = {} if sync is None else {"sync_slot": sync["slot"], "sync_choices": tuple(sync["choices"]),
                                      "sync_default": sync["default"]}
     return Param(p["index"], p["slot"], p["name"] or f"Param {p['index']}", p["min"], p["max"], p["default"],
-                 tuple(p.get("choices", ())), texts=tuple(p.get("texts", ())), **extra)
+                 tuple(p.get("choices", ())), texts=tuple(p.get("texts", ())), unit=p.get("unit", ""), **extra)
 
 
 # Knob -> hertz, from 1 to 99 (cabinet_shape.c: gp100_cabinet_low_cut_hz, gp100_cabinet_high_cut_hz)
@@ -240,7 +249,8 @@ class Catalog:
                 params, name = (Param(0, 0, "-", 0, 99, 0),), rec.get("name") or "(bad FX)"
             else:
                 params = tuple(Param(k, k, c["name"], 0.0, float(len(c["options"]) - 1), c["default"], choices=tuple(c["options"]), fixed_step=1.0)
-                               if c.get("options") else Param(k, k, c["name"], c["min"], c["max"], c["default"], fixed_step=knob_step(rec, k))
+                               if c.get("options") else Param(k, k, c["name"], c["min"], c["max"], c["default"], fixed_step=knob_step(rec, k),
+                                     unit=c.get("unit") if c.get("unit") in ("ms", "Hz") else "")
                                for k, c in enumerate(rec["controls"]))
                 name = rec["name"]
             cost = old.cost

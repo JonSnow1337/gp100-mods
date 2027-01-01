@@ -20,6 +20,7 @@ from gp100mods.fxbuilder.compile import reachable, shown
 from gp100mods.fxbuilder.graph import IN, OUT, TITLE, Graph, GraphError
 from gp100mods.i18n import tr
 
+from ..editor.model import measured
 from . import fx_texts, theme, tips
 from .fx_curve import has_curve, paint_curve, points_of
 from .widgets import Menu
@@ -122,7 +123,10 @@ def param_to_knob(m: dict, c: dict, v: float) -> float:
     return max(c["min"], min(c["max"], k))
 
 
-def fmt(v: float) -> str:
+def fmt(v: float, unit: str = "") -> str:
+    """From 1000 on a time is in seconds and a frequency in kilohertz."""
+    if unit in ("ms", "Hz") and abs(v) >= 1000:
+        return measured(v, unit)
     return f"{v:.0f}" if abs(v - round(v)) < 1e-6 or abs(v) >= 100 else f"{v:.2f}".rstrip("0").rstrip(".")
 
 
@@ -373,11 +377,11 @@ class NodeItem(QGraphicsObject):
         if knob is not None:
             v = knob_to_param(m, self.g.controls[m["control"]], self.sc.knob_position(m["control"]))     # where the knob sits now
             named = next((tr(n) for val, n in ch or () if val == int(round(v))), None) if m["curve"] == "steps" else None
-            text = f"{knob} {named or fmt(v)}"
+            text = f"{knob} {named or fmt(v, prm['unit'])}"
         elif ch is not None:
             text = next((tr(n) for val, n in ch if val == int(round(v))), fmt(v)) + " ▾"
         else:
-            text = fmt(v)
+            text = fmt(v, prm["unit"])
         return {"name": tr(prm["name"]), "value": v, "text": text, "knob": knob, "choice": ch is not None}
 
     def _paint_row(self, p, k, prm, node):

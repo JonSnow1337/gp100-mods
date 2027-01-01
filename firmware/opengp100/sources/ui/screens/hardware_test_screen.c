@@ -74,7 +74,7 @@ static void draw_pill(const gp100_kit_t *k, int x, int y, int width, const char 
 static void draw_row(const gp100_kit_t *k, int x, int y, const char *label, const char *value)
 {
     (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, x, y, label, 60, SMOOTH_LEFT, k->muted);
-    (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, x + 42, y, value, 60, SMOOTH_LEFT, k->fg);
+    (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, x + 46, y, value, 60, SMOOTH_LEFT, k->fg);
 }
 
 bool gp100_hardware_test_render(
@@ -109,7 +109,6 @@ bool gp100_hardware_test_render(
         !format_fixed(encoder, sizeof(encoder), snapshot->encoder_id, 1u)) {
         return false;
     }
-    gp100_kit_header(&k, NULL, NULL, false, "HARDWARE TEST", GP100_UI_ACCENT);
     draw_row(&k, 5, 6, "Pedal", pedal);
     draw_row(&k, 5, 19, "Tuner", tuner);
     draw_row(&k, 5, 32, "Encoder", encoder);
@@ -120,7 +119,7 @@ bool gp100_hardware_test_render(
     (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 5, 50, "Key", 40, SMOOTH_LEFT, k.muted);
     draw_pill(&k, 47, 46, 108, gp100_hardware_test_key_label(snapshot->test), snapshot->test->key_pressed);
     draw_pill(&k, 5, 66, 46, snapshot->test->effect_enabled ? "EFFECT" : "BYPASS", false);
-    draw_pill(&k, 55, 66, 100, snapshot->test->effect_enabled ? "Hold L+R for BYPASS" : "Hold L+R for EFFECT", false);
+    draw_pill(&k, 55, 66, 100, snapshot->test->effect_enabled ? "Hold L+R: BYPASS" : "Hold L+R: EFFECT", false);
     (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 5, 90, version_line, 150, SMOOTH_LEFT, k.muted);
     (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, 5, 102, hardware_line, 150, SMOOTH_LEFT, k.muted);
     if (snapshot->hardware_variant != NULL)

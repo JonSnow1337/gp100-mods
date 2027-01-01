@@ -496,11 +496,11 @@ static void draw_note(const gp100_kit_t *k, uint8_t note_index, bool show_octave
     const char letter[2] = {name[0], '\0'};
     const int width = gp100_smooth_width(GP100_KIT_HUGE, letter);
     const int x = 80 - width / 2 - (name[1] == '#' ? 3 : 0);
-    (void)gp100_smooth_text(k->c, GP100_KIT_HUGE, x, 39, letter, 60, SMOOTH_LEFT, color);
-    if (name[1] == '#') (void)gp100_kit_text(k, GP100_KIT_BIG, x + width, 38, "#", 20, SMOOTH_LEFT, color);
+    (void)gp100_smooth_text(k->c, GP100_KIT_HUGE, x, 41, letter, 60, SMOOTH_LEFT, color);
+    if (name[1] == '#') (void)gp100_kit_text(k, GP100_KIT_BIG, x + width, 36, "#", 20, SMOOTH_LEFT, color);
     if (show_octave) {
         const char octave[2] = {(char)('0' + (note_index + 4u) / 12u), '\0'};
-        (void)gp100_kit_text(k, GP100_KIT_TEXT, x + width + 1, 62, octave, 20, SMOOTH_LEFT, k->muted);
+        (void)gp100_kit_text(k, GP100_KIT_TEXT, x + width + 1, 59, octave, 20, SMOOTH_LEFT, k->muted);
     }
 }
 
@@ -517,11 +517,11 @@ static void draw_strings(const gp100_kit_t *k, const gp100_tuner_model_t *model,
         const bool tuned = (model->tuned_mask >> string) & 1u;
         char name[3];
         gp100_tuner_note_name(gp100_tuner_string_note(model, (uint8_t)string), name);
-        gp100_round_box(k->c, (float)x, 98.0f, (float)width, 15.0f, 4.0f, 0.0f,
+        gp100_round_box(k->c, (float)x, 96.0f, (float)width, 15.0f, 4.0f, 0.0f,
                         target ? gp100_kit_ink(k, GP100_UI_MODE_TUNER_COLOR) : k->panel, 255u);
-        (void)gp100_kit_text(k, GP100_KIT_TEXT, x + width / 2, 101, name, width, SMOOTH_CENTER,
+        (void)gp100_kit_text(k, GP100_KIT_TEXT, x + width / 2, 100, name, width, SMOOTH_CENTER,
                                 target ? k->bg : tuned ? tuned_color : k->fg);
-        if (tuned) gp100_blend_rect(k->c, x + 4, 110, width - 8, 2, target ? gp100_mix(tuned_color, 0u, 110u) : tuned_color, 255u);
+        if (tuned) gp100_blend_rect(k->c, x + 4, 108, width - 8, 2, target ? gp100_mix(tuned_color, 0u, 110u) : tuned_color, 255u);
     }
 }
 
@@ -537,7 +537,7 @@ static void draw_strum(const gp100_kit_t *k, const gp100_tuner_model_t *model)
         for (int string = 0; string < count; ++string)
             gp100_blend_rect(k->c, left + string * pitch + pitch / 2 - 1, 22, 2, 70, k->faint, 150u);
         gp100_round_box(k->c, 20.0f, 47.0f, 120.0f, 22.0f, 8.0f, 0.0f, k->panel, 255u);
-        (void)gp100_kit_text(k, GP100_KIT_MEDIUM, 80, 53, "Strum all strings", 116, SMOOTH_CENTER, k->fg);
+        (void)gp100_kit_text(k, GP100_KIT_VALUE, 80, 54, "Strum all strings", 116, SMOOTH_CENTER, k->fg);
         return;
     }
     gp100_round_box(k->c, 3.0f, kMiddle - 3.0f, 154.0f, 6.0f, 3.0f, 0.0f, GP100_UI_IN_TUNE_ZONE, 255u);
@@ -551,13 +551,13 @@ static void draw_strum(const gp100_kit_t *k, const gp100_tuner_model_t *model)
 
         gp100_blend_rect(k->c, x - 1, kMiddle - 28, 2, 56, k->faint, 255u);
         if (((sounding >> string) & 1u) == 0u) {
-            (void)gp100_kit_text(k, GP100_KIT_TEXT, x, 21, "-", 20, SMOOTH_CENTER, k->muted);
+            (void)gp100_smooth_text(k->c, pitch < 25 ? GP100_KIT_SMALL : GP100_KIT_TEXT, x, 21, "-", 20, SMOOTH_CENTER, k->muted);
             continue;
         }
         gp100_thick_line(k->c, (float)x, (float)kMiddle, (float)x, y, 5.0f, color, 255u);
         gp100_round_box(k->c, (float)x - 8.0f, y - 2.5f, 16.0f, 5.0f, 2.5f, 0.0f, color, 255u);
         (void)snprintf(number, sizeof(number), rounded(cents) == 0 ? "0" : "%+d", rounded(cents));
-        (void)gp100_kit_text(k, GP100_KIT_TEXT, x, 21, number, 26, SMOOTH_CENTER, color);
+        (void)gp100_smooth_text(k->c, pitch < 25 ? GP100_KIT_SMALL : GP100_KIT_TEXT, x, 21, number, 26, SMOOTH_CENTER, color);
     }
 }
 
@@ -617,7 +617,7 @@ static bool draw_menu(const gp100_kit_t *k, const gp100_tuner_model_t *model)
         .names = names, .values = values, .count = GP100_TUNER_MENU_ROWS, .selected = selected, .help = help,
         .accent = GP100_UI_MODE_TUNER_COLOR, .idle = chromatic ? 6u : 0u
     };
-    gp100_kit_header(k, NULL, NULL, false, "TUNER MENU", GP100_UI_MODE_TUNER_COLOR);
+    gp100_kit_header(k, NULL, "Tuner", false, NULL, 0u);
     gp100_kit_list(k, &list);
     gp100_kit_hint(k, "Knobs change it  [EXIT] back");
     return true;
@@ -652,9 +652,8 @@ bool gp100_tuner_screen_render(
         return draw_menu(&k, model);
     }
     int x = 4;
-    if (strings) x += gp100_kit_text(&k, GP100_KIT_TEXT, x, 1, tuning->name, 80, SMOOTH_LEFT, k.fg) + 5;
-    if (strings && model->string_manual) (void)gp100_kit_text(&k, GP100_KIT_TEXT, x, 1, "manual", 40, SMOOTH_LEFT, k.muted);
-    gp100_kit_header(&k, NULL, NULL, false, "TUNER", GP100_UI_MODE_TUNER_COLOR);
+    if (strings) x += gp100_kit_text(&k, GP100_KIT_TEXT, x, 3, tuning->name, 80, SMOOTH_LEFT, k.fg) + 5;
+    if (strings && model->string_manual) (void)gp100_kit_text(&k, GP100_KIT_TEXT, x, 3, "manual", 50, SMOOTH_LEFT, k.muted);
 
     if (gp100_tuner_wants_strum(model)) {
         draw_strum(&k, model);
@@ -664,7 +663,7 @@ bool gp100_tuner_screen_render(
         if (!reading->valid) {
             if (strings) draw_note(&k, reading->target_note_index, false, k.faint);
             else gp100_round_box(canvas, 67.0f, 52.0f, 26.0f, 5.0f, 2.5f, 0.0f, k.faint, 255u);
-            (void)gp100_kit_text(&k, GP100_KIT_TEXT, 80, 87, "Play a string", 100, SMOOTH_CENTER, k.muted);
+            (void)gp100_kit_text(&k, GP100_KIT_TEXT, 80, 86, "Play a string", 100, SMOOTH_CENTER, k.muted);
         } else {
             const bool far = magnitude(cents) > 50.0f;
             draw_note(&k, reading->target_note_index, !strings, in_tune ? cents_colour(&k, cents) : k.fg);
@@ -675,7 +674,7 @@ bool gp100_tuner_screen_render(
             } else {
                 format_cents(line, sizeof(line), cents, strobe);
             }
-            (void)gp100_kit_text(&k, GP100_KIT_TEXT, 80, 87, line, 110, SMOOTH_CENTER, cents_colour(&k, cents));
+            (void)gp100_kit_text(&k, GP100_KIT_TEXT, 80, 86, line, 156, SMOOTH_CENTER, cents_colour(&k, cents));
             /* Which way to turn: the left word lights when flat, the right one when sharp. */
             if (!in_tune) {
                 (void)gp100_kit_text(&k, GP100_KIT_TEXT, 19, 50, "flat", 30, SMOOTH_CENTER, cents < 0.0f ? cents_colour(&k, cents) : k.faint);
@@ -685,16 +684,16 @@ bool gp100_tuner_screen_render(
     }
     if (strings && model->capo != 0u) {
         (void)snprintf(line, sizeof(line), "Capo %u", (unsigned)model->capo);
-        (void)gp100_kit_text(&k, GP100_KIT_TEXT, 156, gp100_tuner_wants_strum(model) ? 90 : 18, line, 40, SMOOTH_RIGHT, yellow);
+        (void)gp100_kit_text(&k, GP100_KIT_TEXT, 156, 3, line, 60, SMOOTH_RIGHT, yellow);
     }
     if (strings) {
         draw_strings(&k, model, tuning);
-        gp100_kit_hint(&k, model->tuning >= GP100_TUNER_OWN_FIRST ? "[- +] string  Knob 2 note" : "[- +] string  [EDIT] menu");
+        gp100_kit_hint(&k, model->tuning >= GP100_TUNER_OWN_FIRST ? "[- +] string  [Knob 2] note" : "[- +] string  [EDIT] menu");
         return true;
     }
-    (void)gp100_kit_text(&k, GP100_KIT_TEXT, 27, 103, output_mode_name(model->output_mode), 50, SMOOTH_CENTER, k.fg);
+    (void)gp100_kit_text(&k, GP100_KIT_TEXT, 30, 101, output_mode_name(model->output_mode), 50, SMOOTH_CENTER, k.fg);
     (void)snprintf(line, sizeof(line), "A = %u Hz", (unsigned)model->reference_hz);
-    (void)gp100_kit_text(&k, GP100_KIT_TEXT, 131, 103, line, 56, SMOOTH_CENTER, k.fg);
+    (void)gp100_kit_text(&k, GP100_KIT_TEXT, 125, 101, line, 64, SMOOTH_CENTER, k.fg);
     gp100_kit_hint(&k, "[EDIT] menu  [EXIT] play");
     return true;
 }

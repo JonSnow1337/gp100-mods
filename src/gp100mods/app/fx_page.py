@@ -22,6 +22,7 @@ from gp100mods.fxbuilder.graph import Graph, GraphError, block_said
 from gp100mods.i18n import tr
 from gp100mods.music import audio
 
+from ..editor.model import measured
 from . import fx_texts, theme
 from .fx_curve import CurveDialog
 from .fx_graph_view import KNOB_COLORS, GraphScene, GraphView, choices, is_int
@@ -584,6 +585,8 @@ class KnobRow(_ControlRow):
         return int(round(1000 * (v - self.lo) / (self.hi - self.lo))) if self.hi > self.lo else 0
 
     def _fmt(self, v):
+        if self.unit_text in ("ms", "Hz") and abs(v) >= 1000:
+            return measured(v, self.unit_text, gap=" ")
         return f"{v:.2f}".rstrip("0").rstrip(".") + (f" {tr(self.unit_text)}" if self.unit_text else "")
 
     def current(self):

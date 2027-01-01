@@ -1780,7 +1780,7 @@ static void test_mode_names(void)
     assert(runtime->ui.patch_editor.picker == GP100_PATCH_PICK_EFFECT);
     assert(gp100_firmware_renderer_render(&renderer, &canvas, runtime, NULL));
     assert(ui_count(pixels, 110, 2, 48, 11, GP100_UI_MODE_PICKER_COLOR) > 0);
-    assert(strcmp(gp100_patch_editor_mode_label(&runtime->ui.patch_editor, runtime->ui.mode), "CHANGE") == 0);
+    assert(strcmp(gp100_patch_editor_mode_label(&runtime->ui.patch_editor, runtime->ui.mode), "SWAP") == 0);
 }
 
 static void test_picker_knobs(void)

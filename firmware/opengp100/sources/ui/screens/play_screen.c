@@ -729,13 +729,14 @@ static void draw_patch_mode(const gp100_kit_t *k, const gp100_play_screen_snapsh
 {
     char other[GP100_PRESET_CODE_SIZE];
     for (int side = 0; side < 2; ++side) {
-        const int x = side == 0 ? 22 : 138;
+        const int x = side == 0 ? 18 : 142;
         if (gp100_play_screen_patch_code(adjacent_preset(snapshot->logical_preset, side == 1), other))
-            (void)gp100_kit_text(k, GP100_KIT_MEDIUM, x, 36, other, 40, SMOOTH_CENTER, k->muted);
-        gp100_kit_footswitch(k, x, 57, side == 1, k->muted);
+            (void)gp100_kit_text(k, GP100_KIT_TEXT, x, 35, other, 40, SMOOTH_CENTER, k->muted);
+        gp100_kit_footswitch(k, x, 53, side == 1, k->muted);
     }
-    (void)gp100_smooth_text(k->c, GP100_KIT_HUGE, 80, 20, code, 100, SMOOTH_CENTER, gp100_kit_ink(k, GP100_UI_ACCENT));
-    (void)gp100_kit_text(k, GP100_KIT_BIG, 80, 58, snapshot->preset_name, 102, SMOOTH_CENTER, k->fg);
+    (void)gp100_smooth_text(k->c, GP100_KIT_HUGE, 80, 24, code, 100, SMOOTH_CENTER, gp100_kit_ink(k, GP100_UI_ACCENT));
+    /* Below the footswitches: the whole width, so that every name fits in this font. */
+    (void)gp100_smooth_text(k->c, GP100_KIT_MEDIUM, 80, 62, snapshot->preset_name, 156, SMOOTH_CENTER, k->fg);
 }
 
 /* A small knob in the corner of the picture: turned down, or up and lit at the second value. */
@@ -746,7 +747,7 @@ static void draw_stomp_knob(const gp100_kit_t *k, float x, float y, bool second)
     gp100_thick_line(k->c, x, y, second ? x + 2.5f : x - 2.5f, second ? y - 2.5f : y + 2.5f, 1.3f, k->bg, 255u);
 }
 
-/* What one footswitch switches: up to eight pictures; a longer list shows seven and how many more there are. */
+/* What one footswitch switches: up to eight pictures; a longer list shows six or seven and how many more there are. */
 static void draw_stomp_side(const gp100_kit_t *k, const gp100_play_screen_snapshot_t *snapshot, size_t sw, int left,
                             const gp100_play_screen_theme_t *theme)
 {
@@ -771,7 +772,7 @@ static void draw_stomp_side(const gp100_kit_t *k, const gp100_play_screen_snapsh
     const int rows = count > kColumns ? 2 : 1;
     const int width = columns < 2 ? 27 : columns == 2 ? 24 : columns == 3 ? 17 : 13;
     const int height = (width * 25 + 13) / 27;
-    const int shown = count > 2 * kColumns ? 2 * kColumns - 1 : count;
+    const int shown = count <= 2 * kColumns ? count : count < 2 * kColumns + 9 ? 2 * kColumns - 1 : 2 * kColumns - 2;
     const int inner = left + 21, room = kWidth - 24;
     const bool named = count == 1 && first != NULL;
     const int y = kTop + (kHeight - rows * height - (rows - 1) * 3 - (named ? 9 : 0)) / 2;
@@ -788,12 +789,12 @@ static void draw_stomp_side(const gp100_kit_t *k, const gp100_play_screen_snapsh
     if (shown < count) {
         char more[8] = "+";
         (void)gp100_kit_number(more + 1, (unsigned)(count - shown));
-        (void)gp100_kit_text(k, GP100_KIT_TEXT, inner + (room + 3 * width + 6) / 2 + 1, y + height + 5, more, 20, SMOOTH_CENTER, k->fg);
+        (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, (inner + (shown - kColumns) * (width + 1) + left + kWidth) / 2 - 1, y + height + 6, more, 26, SMOOTH_CENTER, k->fg);
     }
     if (named) {
         const char *name = gp100_effect_algorithm_short_name(first->family, first->algorithm);
         if (name == NULL) name = family_labels[first->family];
-        (void)gp100_kit_text(k, GP100_KIT_TEXT, left + kWidth / 2, y + height + 2, name, kWidth - 8, SMOOTH_CENTER, lit ? k->fg : k->muted);
+        (void)gp100_kit_text(k, GP100_KIT_TEXT, left + kWidth / 2, y + height + 2, name, kWidth - 2, SMOOTH_CENTER, lit ? k->fg : k->muted);
     }
 }
 
@@ -814,7 +815,7 @@ static void draw_stock_side(const gp100_kit_t *k, const gp100_play_screen_snapsh
     for (size_t i = 0u; i < GP100_PLAY_STOMP_ASSIGNMENTS_PER_SWITCH; ++i) {
         const uint16_t family = snapshot->stomp_family[sw][i];
         if (family == GP100_PLAY_UNASSIGNED_FAMILY) continue;
-        (void)gp100_kit_text(k, GP100_KIT_TEXT, left + 14 + (int)i * 24, 65, family_labels[family], 24, SMOOTH_CENTER,
+        (void)gp100_kit_text(k, GP100_KIT_SMALL, left + 15 + (int)i * 23, 66, family_labels[family], 24, SMOOTH_CENTER,
                                 snapshot->effect_enabled[family] ? gp100_kit_ink(k, theme->effect_rgb565[family]) : k->muted);
     }
 }
@@ -822,12 +823,16 @@ static void draw_stock_side(const gp100_kit_t *k, const gp100_play_screen_snapsh
 static void draw_stomp_mode(const gp100_kit_t *k, const gp100_play_screen_snapshot_t *snapshot, const char *code,
                             const gp100_play_screen_theme_t *theme)
 {
-    const int code_width = gp100_smooth_width(GP100_KIT_MEDIUM, code) + 5;
-    int name_width = gp100_smooth_width(GP100_KIT_MEDIUM, snapshot->preset_name);
-    if (name_width > 108 - code_width) name_width = 108 - code_width;
-    const int x = 80 - (code_width + name_width) / 2;
-    (void)gp100_kit_text(k, GP100_KIT_MEDIUM, x, 17, code, 40, SMOOTH_LEFT, gp100_kit_ink(k, GP100_UI_ACCENT));
-    (void)gp100_kit_text(k, GP100_KIT_MEDIUM, x + code_width, 17, snapshot->preset_name, name_width, SMOOTH_LEFT, k->fg);
+    /* One font for every name. In the middle, or beside the EXP pedal (left) and the drum bars (right) when it is long. */
+    const int from = snapshot->expression_active ? 26 : 3, to = snapshot->drum_enabled ? 137 : 157;
+    const int code_width = gp100_smooth_width(GP100_KIT_TEXT, code) + 4;
+    int name_width = gp100_smooth_width(GP100_KIT_TEXT, snapshot->preset_name);
+    if (name_width > to - from - code_width) name_width = to - from - code_width;
+    int x = 80 - (code_width + name_width) / 2;
+    if (x + code_width + name_width > to) x = to - code_width - name_width;
+    if (x < from) x = from;
+    (void)gp100_smooth_text(k->c, GP100_KIT_TEXT, x, 18, code, 40, SMOOTH_LEFT, gp100_kit_ink(k, GP100_UI_ACCENT));
+    (void)gp100_smooth_text(k->c, GP100_KIT_TEXT, x + code_width, 18, snapshot->preset_name, name_width, SMOOTH_LEFT, k->fg);
     for (size_t sw = 0u; sw < GP100_PLAY_STOMP_SWITCH_COUNT; ++sw) {
         const int left = sw == 0u ? 3 : 81;
         if (snapshot->native) draw_stomp_side(k, snapshot, sw, left, theme);
@@ -869,7 +874,7 @@ static void draw_controls(const gp100_kit_t *k, const gp100_play_screen_snapshot
          tempo, ((float)snapshot->tempo_bpm - 40.0f) / 210.0f, beat},
         {GP100_KIT_DIAL, "P-Vol", volume, (float)snapshot->preset_volume / 100.0f, 0u}
     };
-    gp100_kit_knobs(k, knobs, GP100_UI_ACCENT, true);
+    gp100_kit_knobs(k, knobs, GP100_UI_ACCENT, GP100_KIT_KNOBS_LOW);
 }
 
 /* A short message over the footswitch area; the knobs stay in sight. */
@@ -882,8 +887,8 @@ static void draw_notice(const gp100_kit_t *k, uint16_t color, const char *title,
 /* Shown after PARA was turned with unsaved edits: tall, so that it can also say where the warning is turned off. */
 bool gp100_play_screen_draw_unsaved_warning(gp100_display_canvas_t *canvas)
 {
-    static const char *const lines[] = {"Turn PARA again to go on", "Edits are lost unless saved", "To stop this warning:",
-                                        "Global > Editing > Unsaved"};
+    static const char *const lines[] = {"Turn PARA again to go on", "Unsaved edits get lost", "To stop this warning:",
+                                        "Global > Editing"};
     if (canvas == NULL) return false;
     const gp100_kit_t k = gp100_kit_over(canvas);
     gp100_kit_message(&k, 26, 74, GP100_UI_DANGER, "Unsaved changes", lines, 4u);
@@ -934,25 +939,24 @@ bool gp100_play_screen_render(
     int x = 4;
     if (snapshot->locked) {
         gp100_kit_padlock(&k, 8, 7, 1, accent, false);
-        x = 15 + gp100_kit_text(&k, GP100_KIT_TEXT, 15, 1, "Locked", 40, SMOOTH_LEFT, accent) + 4;
+        x = 15 + gp100_kit_text(&k, GP100_KIT_TEXT, 15, 3, "Locked", 60, SMOOTH_LEFT, accent) + 4;
     }
     if (snapshot->preset_modified) {
         gp100_disc(canvas, (float)x + 2.0f, 7.0f, 2.0f, accent, 255u);
-        if (!snapshot->locked) (void)gp100_kit_text(&k, GP100_KIT_TEXT, x + 7, 1, "Unsaved", 50, SMOOTH_LEFT, k.muted);
+        if (!snapshot->locked) (void)gp100_kit_text(&k, GP100_KIT_TEXT, x + 7, 3, "Unsaved", 60, SMOOTH_LEFT, k.muted);
     }
-    gp100_kit_header(&k, NULL, NULL, false, "PLAY", GP100_UI_MODE_PLAY_COLOR);
-    gp100_kit_tags(&k, "PLAY", snapshot->io_warning != NULL, snapshot->usb_shed);
+    gp100_kit_tags(&k, NULL, snapshot->io_warning != NULL, snapshot->usb_shed);
     if (patch) {
         draw_patch_mode(&k, snapshot, code);
     } else {
         draw_stomp_mode(&k, snapshot, code, theme);
     }
-    draw_chain_lights(&k, snapshot, patch ? 78 : 32, theme);
-    if (snapshot->expression_active) draw_pedal(&k, 5, 15, 19, &snapshot->expression_pedal, k.bg, theme);
+    draw_chain_lights(&k, snapshot, patch ? 77 : 32, theme);
+    if (snapshot->expression_active) draw_pedal(&k, 5, 12, 19, &snapshot->expression_pedal, k.bg, theme);
     if (snapshot->drum_enabled) {
         static const uint8_t bars[4] = {6u, 13u, 9u, 11u};
         for (int i = 0; i < 4; ++i)
-            gp100_blend_rect(canvas, 139 + i * 4, 31 - bars[i], 3, bars[i], gp100_kit_ink(&k, GP100_UI_MODE_DRUM_COLOR), 255u);
+            gp100_blend_rect(canvas, 139 + i * 4, 29 - bars[i], 3, bars[i], gp100_kit_ink(&k, GP100_UI_MODE_DRUM_COLOR), 255u);
     }
     draw_controls(&k, snapshot);
 
@@ -978,10 +982,10 @@ bool gp100_play_screen_render(
             count[0] = (char)('0' + (snapshot->usb_shed > 9u ? 9u : snapshot->usb_shed));
             memcpy(&count[1], " effects are off", sizeof(" effects are off"));
         }
-        draw_notice(&k, GP100_UI_DANGER, "USB audio", count, "Back when the audio stops");
+        draw_notice(&k, GP100_UI_DANGER, "USB audio", count, "Back when audio stops");
     }
     if (snapshot->output_notice) {
-        draw_notice(&k, GP100_UI_ACCENT, snapshot->phones ? "Phones" : "Jacks", "Own volume, EQ, balance", "Hold EXIT to switch");
+        draw_notice(&k, GP100_UI_ACCENT, snapshot->phones ? "Phones" : "Jacks", "Own volume and EQ", "Hold EXIT to switch");
     }
     return snapshot->usb_notice || snapshot->tap_mode || !snapshot->unsaved_warning ||
            gp100_play_screen_draw_unsaved_warning(canvas);

@@ -48,7 +48,7 @@ def test_every_cabinet_has_them_and_they_start_at_nothing(cabs):
     assert [p.name for p in params] == ["VOL", "Low Cut", "Hi Cut", "Mic", "Distance", "Cab 2", "Blend", "Spread", "Room"]
     assert [p.slot for p in params] == list(range(1, 10)) and all(p.default == 0 for p in params[1:])     # older presets have 0 there
     low, high, second = params[1], params[2], params[model.SECOND_CABINET]
-    assert low.texts[0] == high.texts[0] == "Off" and (low.texts[99], high.texts[99]) == ("500Hz", "1.0kHz") and len(low.texts) == 100
+    assert low.texts[0] == high.texts[0] == "Off" and (low.texts[99], high.texts[99]) == ("500Hz", "1kHz") and len(low.texts) == 100
     assert second.choices[0] == "Off" and second.choices[1] == cabs[0].name and second.choices[41] == "User 01" and len(second.choices) == 61
     assert not second.linkable and all(p.linkable for p in params if p is not second)
 

@@ -1,10 +1,9 @@
 """Makes ui/render/smooth_fonts.c, the fonts of the pedal's screen, 4 bits per pixel.
 
-Small text is the hand-drawn Helvetica Bold of the X Window System (assets/ui/fonts/*.bdf): every pixel is fully on or off. Smoothed
-edges look frayed at that size on the small panel. Large text (names, titles, digits) is smoothed, from Fira Sans Condensed SemiBold
-(https://github.com/google/fonts/tree/main/ofl/firasanscondensed). Needs Pillow.
+One family for everything: DejaVu Sans Bold, made for screens. Every pixel is fully on or off (the hints of the font, no grey edges):
+smoothed edges look frayed on the small panel, and two kinds of letters on one screen look like a mistake. Needs Pillow.
 
-    python tools/gen_smooth_fonts.py FiraSansCondensed-SemiBold.ttf
+    python tools/gen_smooth_fonts.py DejaVuSans-Bold.ttf
 """
 import sys
 from pathlib import Path
@@ -12,58 +11,31 @@ from pathlib import Path
 from PIL import Image, ImageDraw, ImageFont
 
 SOURCES = Path(__file__).resolve().parents[1]
-ELLIPSIS = "\u2026"                                                 # character 127 in the fonts
-ALL = "".join(chr(code) for code in range(32, 127)) + ELLIPSIS
-BITMAPS = (("small", "helvB10"), ("text_font", "helvB12"))
-SMOOTH = (("medium", 16, ALL), ("big", 21, ALL))
+ALL = "".join(chr(code) for code in range(32, 127)) + "\u2026"        # the ellipsis is character 127 in the fonts
 HUGE = "#-0123456789ABCDEFGP"
+FONTS = (("small", 9, ALL), ("text_font", 10, ALL), ("value", 11, ALL), ("medium", 13, ALL), ("big", 18, ALL), ("huge", 30, HUGE))
 
 
-def read_bdf(path):
-    """{character: (advance, width, height, x, y of the lowest row over the baseline, rows of 0 and 15)}"""
-    glyphs, code, advance, box, rows = {}, None, 0, (), None
-    for line in path.read_text("latin-1").splitlines():
-        word, *rest = line.split() or [""]
-        if word == "ENCODING":
-            code = int(rest[0])
-        elif word == "DWIDTH":
-            advance = int(rest[0])
-        elif word == "BBX":
-            box = tuple(map(int, rest))
-        elif word == "BITMAP":
-            rows = []
-        elif word == "ENDCHAR":
-            if code >= 0:
-                glyphs[chr(code)] = (advance, *box, rows)
-            rows = None
-        elif rows is not None:
-            bits = bin(int(word, 16))[2:].zfill(4 * len(word))
-            rows.append([15 * int(bit) for bit in bits[:box[0]]])
-    return glyphs
-
-
-def bitmap_font(path):
-    source = read_bdf(path)
-    if ELLIPSIS not in source:                                      # three dots of the font itself
-        advance, width, height, x, y, rows = source["."]
-        source[ELLIPSIS] = (3 * advance, 2 * advance + width, height, x, y,
-                            [(row + [0] * (advance - width)) * 2 + row for row in rows])
-    capital = source["H"][2]
-    for character in ALL:
-        advance, width, height, x, y, rows = source[character]
-        yield capital, advance, width, height, x, capital - y - height, rows
-
-
-def smooth_font(path, size, characters):
+def bitmap_font(path, size, characters):
     font = ImageFont.truetype(path, size, layout_engine=ImageFont.Layout.BASIC)
-    capital = -font.getbbox("H", anchor="ls")[1]
-    for character in characters:
-        left, top, right, bottom = font.getbbox(character, anchor="ls")
-        width, height = max(1, right - left), max(1, bottom - top)       # the space is empty
-        image = Image.new("L", (width, height))
-        ImageDraw.Draw(image).text((-left, -top), character, 255, font, anchor="ls")
-        rows = [[min(15, round((image.getpixel((x, y)) / 255) ** 0.8 * 15)) for x in range(width)] for y in range(height)]
-        yield capital, round(font.getlength(character)), width, height, left, top + capital, rows
+    capital = 0
+    for character in "H" + characters:
+        image = Image.new("1", (4 * size, 4 * size))
+        draw = ImageDraw.Draw(image)
+        draw.fontmode = "1"                                         # the hints of the font, no grey
+        draw.text((size, 3 * size), character, 1, font, anchor="ls")
+        left, top, right, bottom = image.getbbox() or (size, 3 * size - 1, size + 1, 3 * size)
+        if not capital:
+            capital = 3 * size - top
+            continue
+        width, height, x = right - left, bottom - top, max(0, left - size)
+        advance = round(font.getlength(character))
+        if character != " " and size > 11:
+            advance = max(advance, x + width + 1)
+        elif character != " ":                                      # small: exactly one clear column between two letters
+            x, advance = 0, width + 1
+        rows = [[15 if image.getpixel((left + i, top + j)) else 0 for i in range(width)] for j in range(height)]
+        yield capital, advance, width, height, x, capital - (3 * size - top), rows
 
 
 def write(out, name, glyphs, characters):
@@ -81,12 +53,9 @@ def write(out, name, glyphs, characters):
 
 
 def main():
-    out = ["/* Generated by tools/gen_smooth_fonts.py. The licences of the two fonts are in assets/ui/fonts/. */", '#include "smooth_text.h"']
-    for name, file in BITMAPS:
-        write(out, name, bitmap_font(SOURCES / "assets/ui/fonts" / f"{file}.bdf"), "NULL")
-    for name, size, characters in SMOOTH:
-        write(out, name, smooth_font(sys.argv[1], size, characters), "NULL")
-    write(out, "huge", smooth_font(sys.argv[1], 42, HUGE), f'"{HUGE}"')
+    out = ["/* Generated by tools/gen_smooth_fonts.py. The licence of the font is in assets/ui/fonts/. */", '#include "smooth_text.h"']
+    for name, size, characters in FONTS:
+        write(out, name, bitmap_font(sys.argv[1], size, characters), "NULL" if characters == ALL else f'"{characters}"')
     (SOURCES / "ui/render/smooth_fonts.c").write_text("\n".join(out) + "\n")
 
 

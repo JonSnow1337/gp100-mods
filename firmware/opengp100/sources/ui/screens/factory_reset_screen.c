@@ -123,7 +123,7 @@ bool gp100_factory_reset_render(
     const gp100_kit_t k = gp100_kit_begin(canvas);
     const bool done = state->phase == GP100_FACTORY_RESET_COMPLETE;
     const uint16_t plain = done ? GP100_UI_SUCCESS : GP100_UI_DANGER, color = gp100_kit_ink(&k, plain);
-    gp100_kit_header(&k, NULL, "Factory reset", false, "GLOBAL", GP100_UI_MODE_GLOBAL_COLOR);
+    gp100_kit_header(&k, NULL, "Factory reset", false, NULL, 0u);
     if (state->phase == GP100_FACTORY_RESET_CONFIRM) {
         gp100_setting_icon_draw(&k, GP100_ICON_RESET, 80.0f, 36.0f, 0.85f, color, k.fg, k.bg);
         (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 80, 62, "Delete all saved changes?", 154, SMOOTH_CENTER, k.fg);
@@ -139,7 +139,7 @@ bool gp100_factory_reset_render(
         text[length + 1u] = '\0';
         gp100_gauge(canvas, 80.5f, 50.5f, 32.0f, 6.0f, 0.0f, 1.0f, k.faint);
         if (percent != 0u) gp100_gauge(canvas, 80.5f, 50.5f, 32.0f, 6.0f, 0.0f, (float)percent / 100.0f, color);
-        (void)gp100_kit_text(&k, GP100_KIT_BIG, 80, 44, text, 60, SMOOTH_CENTER, k.fg);
+        (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 80, 46, text, 60, SMOOTH_CENTER, k.fg);
         (void)gp100_kit_text(&k, GP100_KIT_MEDIUM, 80, 90, "Resetting...", 150, SMOOTH_CENTER, k.fg);
         (void)gp100_kit_text(&k, GP100_KIT_TEXT, 80, 107, "Do not disconnect power", 150, SMOOTH_CENTER, k.muted);
     } else if (done) {

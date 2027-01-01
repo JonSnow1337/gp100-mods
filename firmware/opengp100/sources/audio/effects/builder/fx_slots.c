@@ -183,6 +183,8 @@ int gp100_fx_slot_format_value(unsigned slot, size_t index, float value, char *o
         if (!gp100_fxb_option_name(blob, length, (unsigned)index, option, text)) {
             (void)snprintf(text, sizeof(text), "%u", option + 1u);
         }
+    } else if ((control->unit == 1u || control->unit == 2u) && (value >= 999.5f || value <= -999.5f)) {
+        gp100_format_measure(text, sizeof(text), (long)(value < 0.0f ? value - 0.5f : value + 0.5f), control->unit == 1u);
     } else if (step < 0.05f) {
         (void)snprintf(text, sizeof(text), "%.2f%s", (double)value, units[control->unit]);
     } else if (span <= 20.0f && !(step == 1.0f && span <= 2.0f)) {

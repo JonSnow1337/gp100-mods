@@ -2,6 +2,7 @@
 set that plays; choosing the other one lets that one play. Every change is heard at once and stored by the pedal itself."""
 from __future__ import annotations
 
+import re
 from PySide6.QtCore import QTimer, Qt
 from PySide6.QtGui import QValidator
 from PySide6.QtWidgets import (QAbstractSpinBox, QButtonGroup, QDialog, QDoubleSpinBox, QHBoxLayout, QLabel, QPushButton, QSpinBox,
@@ -27,7 +28,37 @@ class BalanceKnob(Knob):
         return tr("Center") if v == 0 else f"{'R' if v > 0 else 'L'}+{abs(v):g}"
 
 
-class CutBox(QSpinBox):
+class HertzBox(QSpinBox):
+    """A frequency: "750 Hz", "1.25 kHz". Takes 1250, 1250 Hz, 1.25k and 1.25 kHz. The text is exact: the box reads its value back from it."""
+
+    def textFromValue(self, value: int) -> str:
+        return f"{value} {tr('Hz')}" if value < 1000 else f"{value / 1000:.3f}".rstrip("0").rstrip(".") + " " + tr("kHz")
+
+    @staticmethod
+    def _hertz(text: str) -> int | None:
+        word = text.lower().replace(",", ".").strip()
+        kilo = tr("kHz").lower(), "khz", "k"
+        for unit, times in (*((k, 1000) for k in kilo), (tr("Hz").lower(), 1), ("hz", 1)):
+            if word.endswith(unit):
+                word = word.removesuffix(unit).strip()
+                break
+        else:
+            times = 1
+        return round(float(word) * times) if re.fullmatch(r"\d+\.?\d*|\.\d+", word) else None
+
+    def valueFromText(self, text: str) -> int:
+        number = self._hertz(text)
+        return self.value() if number is None else number
+
+    def validate(self, text: str, pos: int):
+        number = self._hertz(text)
+        if number is not None:
+            return (QValidator.Acceptable if self.minimum() <= number <= self.maximum() else QValidator.Intermediate), text, pos
+        typing = re.fullmatch(r"[\d.,]*\s*\w{0,3}", text.strip()) is not None and not text.strip()[:1].isalpha()
+        return (QValidator.Intermediate if typing else QValidator.Invalid), text, pos
+
+
+class CutBox(HertzBox):
     """A cut-off frequency. One end of its range, just outside what can be heard, means Off."""
 
     def __init__(self, low: int, high: int, off: int):
@@ -37,25 +68,20 @@ class CutBox(QSpinBox):
         self.setStepType(QAbstractSpinBox.AdaptiveDecimalStepType)
 
     def textFromValue(self, value: int) -> str:
-        return tr("Off") if value == self.off else f"{value} {tr('Hz')}"
-
-    @staticmethod
-    def _typed(text: str) -> str:
-        return text.lower().removesuffix("hz").removesuffix(tr("Hz").lower()).strip()
+        return tr("Off") if value == self.off else super().textFromValue(value)
 
     def valueFromText(self, text: str) -> int:
-        number = self._typed(text)
-        return int(number) if number.isdecimal() else self.off
+        number = self._hertz(text)
+        return self.off if number is None else number
 
     def validate(self, text: str, pos: int):
-        word = self._typed(text)
-        if word.isdecimal():
-            state = QValidator.Acceptable if self.minimum() <= int(word) <= self.maximum() else QValidator.Intermediate
-        else:
-            offs = "off", tr("Off").lower()
-            state = (QValidator.Acceptable if word in offs else
-                     QValidator.Intermediate if any(off.startswith(word) for off in offs) else QValidator.Invalid)
-        return state, text, pos
+        word = text.lower().strip()
+        offs = "off", tr("Off").lower()
+        if word in offs:
+            return QValidator.Acceptable, text, pos
+        if any(off.startswith(word) for off in offs):
+            return QValidator.Intermediate, text, pos
+        return super().validate(text, pos)
 
     def stepBy(self, steps: int):
         if self.value() == self.off:                 # the first step from Off is the end of what can be heard
@@ -190,9 +216,8 @@ class OutputsDialog(QDialog):
             column = QVBoxLayout()
             column.setSpacing(8)
             column.addWidget(self._bind(first + 2, Knob(tr("Band {n}, dB", n=n + 1), -20, 20, 1, 0, 0)), 0, Qt.AlignHCenter)
-            frequency = QSpinBox()
+            frequency = HertzBox()
             frequency.setRange(20, 20000)
-            frequency.setSuffix(" " + tr("Hz"))
             frequency.setStepType(QAbstractSpinBox.AdaptiveDecimalStepType)
             column.addWidget(self._box(first, frequency, tr("Band {n} frequency", n=n + 1)))
             q = QDoubleSpinBox()

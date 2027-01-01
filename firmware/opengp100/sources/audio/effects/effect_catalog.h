@@ -144,6 +144,9 @@ float gp100_effect_delay_samples(uint32_t time,
                                      bool sync,
                                      uint16_t tempo_period_ms);
 
+/* "350ms", "1.5s", "750Hz", "1.25kHz": from 1000 on in seconds and kilohertz. `value` is in ms or Hz. */
+void gp100_format_measure(char *output, size_t output_size, long value, bool hertz);
+
 /*
  * Formats a stored parameter value as shown by V2.1. Returns the full string
  * length (excluding NUL), or -1 for invalid indices/arguments. Output is

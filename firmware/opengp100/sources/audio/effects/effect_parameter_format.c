@@ -31,6 +31,22 @@ static long round_half_away_from_zero(float value)
     return (long)(value < 0.0f ? value - 0.5f : value + 0.5f);
 }
 
+void gp100_format_measure(char *output, size_t output_size, long value, bool hertz)
+{
+    const long size = value < 0 ? -value : value;
+    if (size < 1000) {
+        (void)snprintf(output, output_size, hertz ? "%ldHz" : "%ldms", value);
+        return;
+    }
+    /* Seconds stay exact; of kilohertz two decimals are enough. */
+    const long thousandths = hertz ? (size + 5) / 10 * 10 : size;
+    char part[8];
+    (void)snprintf(part, sizeof(part), ".%03u", (unsigned)(thousandths % 1000));
+    size_t length = strlen(part);
+    while (length != 0u && (part[length - 1u] == '0' || part[length - 1u] == '.')) part[--length] = '\0';
+    (void)snprintf(output, output_size, "%s%ld%s%s", value < 0 ? "-" : "", thousandths / 1000, part, hertz ? "kHz" : "s");
+}
+
 static const char *indexed_label(const char *const *labels,
                                  size_t label_count,
                                  float value)
@@ -97,7 +113,7 @@ static int format_studio_comp(size_t parameter, float value,
         break;
     case GP100_STUDIO_COMP_ATTACK:
     case GP100_STUDIO_COMP_RELEASE:
-        (void)snprintf(text, sizeof(text), "%ldms", rounded);
+        gp100_format_measure(text, sizeof(text), rounded, false);
         break;
     case GP100_STUDIO_COMP_RATIO:
         if (value >= GP100_STUDIO_COMP_MAX_RATIO) {
@@ -133,11 +149,7 @@ static int format_cabinet(size_t parameter, float value, char *output, size_t ou
         if (hz == 0.0f) {
             return copy_result("Off", output, output_size);
         }
-        if (high) {
-            (void)snprintf(text, sizeof(text), "%.1fkHz", (double)(hz * 0.001f));
-        } else {
-            (void)snprintf(text, sizeof(text), "%ldHz", round_half_away_from_zero(hz));
-        }
+        gp100_format_measure(text, sizeof(text), high ? round_half_away_from_zero(hz * 0.01f) * 100 : round_half_away_from_zero(hz), true);
     } else if (parameter == GP100_CABINET_MIC || parameter == GP100_CABINET_BLEND) {
         (void)snprintf(text, sizeof(text), rounded > 0 ? "+%ld" : "%ld", rounded);
     } else {
@@ -161,11 +173,11 @@ static int format_extra(const gp100_extra_parameter_t *knob, float value, char *
         if (value < 20.0f) {
             (void)snprintf(text, sizeof(text), "%.2fHz", (double)value);
         } else {
-            (void)snprintf(text, sizeof(text), "%ldHz", rounded);
+            gp100_format_measure(text, sizeof(text), rounded, true);
         }
         break;
     case GP100_EXTRA_MS:
-        (void)snprintf(text, sizeof(text), "%ldms", rounded);
+        gp100_format_measure(text, sizeof(text), rounded, false);
         break;
     case GP100_EXTRA_DB:
         (void)snprintf(text, sizeof(text), rounded > 0 ? "+%lddB" : "%lddB", rounded);
@@ -331,7 +343,7 @@ int gp100_effect_format_parameter_value(
                (family == GP100_EFFECT_REVERB &&
                 strcmp(name, "Pre Delay") == 0)) {
         rounded = round_half_away_from_zero(value);
-        (void)snprintf(numeric, sizeof(numeric), "%ldms", rounded);
+        gp100_format_measure(numeric, sizeof(numeric), rounded, false);
     } else {
         rounded = round_half_away_from_zero(value);
         if (rounded == 0 && value < 0.0f) {

@@ -6,7 +6,7 @@
 typedef struct { uint16_t offset; uint8_t width, height, advance; int8_t x, y; } gp100_smooth_glyph_t;
 /* characters: which ones the font has, NULL = 32..127 (127 is the ellipsis) */
 typedef struct { const uint8_t *bits; const gp100_smooth_glyph_t *glyphs; const char *characters; uint8_t cap_height; } gp100_smooth_font_t;
-extern const gp100_smooth_font_t gp100_smooth_small, gp100_smooth_text_font, gp100_smooth_medium, gp100_smooth_big, gp100_smooth_huge;
+extern const gp100_smooth_font_t gp100_smooth_small, gp100_smooth_text_font, gp100_smooth_value, gp100_smooth_medium, gp100_smooth_big, gp100_smooth_huge;
 
 typedef enum { SMOOTH_LEFT, SMOOTH_CENTER, SMOOTH_RIGHT } gp100_smooth_align_t;
 
