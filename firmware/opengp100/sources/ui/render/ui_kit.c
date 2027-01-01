@@ -73,23 +73,27 @@ void gp100_kit_header(const gp100_kit_t *k, const char *lead, const char *text, 
     if (modified) gp100_disc(k->c, (float)x + 1.0f, 6.0f, 2.0f, gp100_kit_ink(k, GP100_UI_ACCENT), 255u);
 }
 
-static int tag(const gp100_kit_t *k, int right, const char *text, uint16_t color)
+static int tag(const gp100_kit_t *k, int right, int top, const char *text, uint16_t color)
 {
     const int width = gp100_smooth_width(GP100_KIT_SMALL, text) + 6;
-    gp100_round_box(k->c, (float)(right - width), 1.0f, (float)width, 12.0f, 3.0f, 0.0f, gp100_kit_ink(k, color), 255u);
-    (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, right - width + 3, 3, text, width, SMOOTH_LEFT, k->bg);
+    gp100_round_box(k->c, (float)(right - width), (float)top, (float)width, 12.0f, 3.0f, 0.0f, gp100_kit_ink(k, color), 255u);
+    (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, right - width + 3, top + 2, text, width, SMOOTH_LEFT, k->bg);
     return right - width - 2;
 }
 
-void gp100_kit_tags(const gp100_kit_t *k, const char *mode, bool io, unsigned usb_shed)
+void gp100_kit_tags(const gp100_kit_t *k, const char *mode, bool io, unsigned usb_shed, bool narrow)
 {
     int right = mode != NULL ? kWidth - 8 - gp100_smooth_width(GP100_KIT_SMALL, mode) : kWidth - 2;
     if (usb_shed != 0u) {
         char text[] = "USB -0";
         text[5] = (char)('0' + (usb_shed > 9u ? 9u : usb_shed));
-        right = tag(k, right, text, GP100_UI_DANGER);
+        right = tag(k, right, 1, text, GP100_UI_DANGER);
+        if (narrow && io) {             /* left of where the drum bars are */
+            (void)tag(k, 137, 14, "I/O", GP100_UI_ACCENT);
+            return;
+        }
     }
-    if (io) (void)tag(k, right, "I/O", GP100_UI_ACCENT);
+    if (io) (void)tag(k, right, 1, "I/O", GP100_UI_ACCENT);
 }
 
 void gp100_kit_glow(const gp100_kit_t *k, int cx, int cy, int radius_x, int radius_y, uint16_t color, unsigned strength)

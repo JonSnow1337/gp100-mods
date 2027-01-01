@@ -74,8 +74,16 @@ typedef struct gp100_looper_engine {
     bool undo_ready;                /* there is an overdub to take back */
     bool undo_done;                 /* it is taken back: the next undo brings it back */
     bool undo_requested;
-    bool hold_clears;               /* footswitch + went down with the loop stopped: holding it clears */
-    bool stop_on_release;           /* footswitch + is down: it stops when it comes up, unless held (undo) */
+    bool dub_began;                 /* the overdub asked for last has written into the loop */
+    bool drop_dub;                  /* take it out again when it has ended, for good (no redo) */
+    /* The footswitches, kept by the Looper screen. */
+    bool hold_clears;               /* + went down with the loop stopped: holding it clears */
+    bool stop_on_release;           /* + is down: it stops when it comes up, unless held (undo) */
+    bool stop_held;                 /* + is down and has stopped the loop: its card does not change under the foot */
+    bool press_known;               /* a footswitch is down; the loop and the drums as they were before it: */
+    bool press_drums;
+    gp100_looper_state_t press_state;
+    bool mode_refused;              /* the Mode knob was turned with a loop in memory: the screen says why nothing happened */
     uint16_t seam_frames_remaining;
     int32_t seam_from_left;
     int32_t seam_from_right;
@@ -157,6 +165,10 @@ bool gp100_looper_set_undo_memory(gp100_looper_engine_t *engine, uint32_t *memor
  * room has no undo. */
 bool gp100_looper_can_undo(const gp100_looper_engine_t *engine);
 bool gp100_looper_undo(gp100_looper_engine_t *engine);
+
+/* End the running overdub and take it out of the loop, as if it had never begun. The undo before it is lost. In a loop
+ * too long for an undo, what was overdubbed stays. */
+bool gp100_looper_drop_overdub(gp100_looper_engine_t *engine);
 
 bool gp100_looper_set_levels(
     gp100_looper_engine_t *engine,

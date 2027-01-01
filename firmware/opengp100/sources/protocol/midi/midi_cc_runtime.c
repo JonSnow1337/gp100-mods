@@ -1,6 +1,7 @@
 #include "midi_cc_runtime.h"
 
 #include "storage/patch_chain.h"
+#include "ui/screens/looper_screen.h"
 
 #include "protocol/midi/sysex/vendor_sysex_performance.h"
 
@@ -234,7 +235,16 @@ static bool apply_action_to_staged_state(
         if (!gp100_ui_runtime_has_looper()) {
             return true;
         }
-        if (action->value < GP100_LOOPER_RECORD_OR_OVERDUB ||
+        if (action->value == GP100_LOOPER_STOP) {
+            /* Like the footswitch: also while recording or overdubbing (the original only stops a loop that plays). */
+            const gp100_looper_state_t before = looper->state;
+            const bool stopping = looper->stop_at_end;
+
+            if (!gp100_looper_screen_press(looper, settings, GP100_LOOPER_BUTTON_STOP, NULL)) {
+                return false;
+            }
+            changed = looper->state != before || looper->stop_at_end != stopping;
+        } else if (action->value < GP100_LOOPER_RECORD_OR_OVERDUB ||
             action->value > GP100_LOOPER_CLEAR ||
             !gp100_looper_handle_event(
                 looper, (gp100_looper_event_t)action->value,

@@ -829,9 +829,10 @@ static void draw_stomp_mode(const gp100_kit_t *k, const gp100_play_screen_snapsh
     /* As in Patch mode: the number large in the middle, a little to the left when there is a tag in the corner. Names that
      * are too wide for the large letters get smaller ones; a warning below (see draw_chain_lights) needs the name higher up. */
     const bool tag = snapshot->io_warning != NULL || snapshot->usb_shed != 0u;
+    const bool both = snapshot->io_warning != NULL && snapshot->usb_shed != 0u;      /* "I/O" is in the second row then */
     const bool warning = snapshot->io_warning != NULL || snapshot->unavailable_effects;
     const bool wide = gp100_smooth_width(GP100_KIT_BIG, snapshot->preset_name) > 155;
-    (void)gp100_smooth_text(k->c, GP100_KIT_HUGE, tag ? 75 : 80, 3, code, 100, SMOOTH_CENTER, gp100_kit_ink(k, GP100_UI_ACCENT));
+    (void)gp100_smooth_text(k->c, GP100_KIT_HUGE, tag ? both ? 72 : 75 : 80, 3, code, 100, SMOOTH_CENTER, gp100_kit_ink(k, GP100_UI_ACCENT));
     (void)gp100_kit_text(k, wide ? GP100_KIT_MEDIUM : GP100_KIT_BIG, 80, (warning ? 28 : 30) + (wide ? 2 : 0),
                          snapshot->preset_name, 154, SMOOTH_CENTER, k->fg);
     for (size_t sw = 0u; sw < GP100_PLAY_STOMP_SWITCH_COUNT; ++sw) {
@@ -946,7 +947,7 @@ bool gp100_play_screen_render(
         gp100_disc(canvas, (float)x + 2.0f, 7.0f, 2.0f, accent, 255u);
         if (patch && !snapshot->locked) (void)gp100_kit_text(&k, GP100_KIT_TEXT, x + 7, 3, "Unsaved", 60, SMOOTH_LEFT, k.muted);
     }
-    gp100_kit_tags(&k, NULL, snapshot->io_warning != NULL, snapshot->usb_shed);
+    gp100_kit_tags(&k, NULL, snapshot->io_warning != NULL, snapshot->usb_shed, !patch);
     if (patch) {
         draw_patch_mode(&k, snapshot, code);
     } else {

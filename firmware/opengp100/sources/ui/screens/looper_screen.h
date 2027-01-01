@@ -58,7 +58,8 @@ typedef enum gp100_looper_event_result {
     GP100_LOOPER_EVENT_PAIR_RELEASE_GUARDED,
     GP100_LOOPER_EVENT_DRUM_TOGGLED,
     GP100_LOOPER_EVENT_MODE_CHANGED,
-    GP100_LOOPER_EVENT_MENU_CHANGED   /* the EDIT menu opened, closed or moved: redraw only */
+    GP100_LOOPER_EVENT_MENU_CHANGED,  /* the EDIT menu opened, closed or moved, or a card changed: redraw only */
+    GP100_LOOPER_EVENT_TAKEN_BACK     /* both footswitches: loop and drums are as before the first one came down */
 } gp100_looper_event_result_t;
 
 typedef struct gp100_looper_screen_theme {

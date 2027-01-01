@@ -360,6 +360,10 @@ bool gp100_ui_runtime_handle_event(
             next_updates |= GP100_UI_UPDATE_PRESET_LOAD;
         if (result == GP100_LOOPER_EVENT_ENGINE_ACTION)
             next_updates |= GP100_UI_UPDATE_LOOPER;
+        if (result == GP100_LOOPER_EVENT_TAKEN_BACK) {
+            runtime->looper_drum_follow = 0u;       /* the drums are as they were: do not follow this change */
+            next_updates |= GP100_UI_UPDATE_LOOPER | GP100_UI_UPDATE_DRUM;
+        }
         if (result == GP100_LOOPER_EVENT_DRUM_TOGGLED)   /* DRUM in/out of the loop is saved */
             next_updates |= GP100_UI_UPDATE_DRUM | GP100_UI_UPDATE_SETTINGS;
         if (result != GP100_LOOPER_EVENT_UNHANDLED)

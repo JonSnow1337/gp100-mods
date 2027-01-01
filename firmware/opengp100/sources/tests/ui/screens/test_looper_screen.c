@@ -264,6 +264,15 @@ int main(void)
         clear_feedback || engine.state != GP100_LOOPER_STOPPED || engine.recorded_samples == 0u) {
         return 12;
     }
+    /* The card keeps saying STOP under that foot, and says what a new hold does when it has come up. */
+    if (!cards_say(&canvas, &snapshot, &theme, "PLAY", "STOP", NULL)) return 17;
+    event.code = gp100_button_event_code(GP100_BUTTON_FOOTSWITCH_PLUS, GP100_BUTTON_RELEASE);
+    if (gp100_looper_screen_handle_event(
+            &engine, &settings, &preset_index, &drum_enabled, &menu,
+            &event, &pair_release_guard, &clear_feedback, &next_mode) != GP100_LOOPER_EVENT_MENU_CHANGED ||
+        !cards_say(&canvas, &snapshot, &theme, "PLAY", "Hold: clear", NULL)) {
+        return 17;
+    }
     /* A new press on the stopped loop, held, clears it. */
     event.code = gp100_button_event_code(GP100_BUTTON_FOOTSWITCH_PLUS, GP100_BUTTON_PRESS);
     if (gp100_looper_screen_handle_event(

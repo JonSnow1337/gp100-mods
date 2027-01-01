@@ -100,13 +100,29 @@ static void request_clear(gp100_looper_engine_t *engine);
 
 static void forget_undo(gp100_looper_engine_t *engine)
 {
-    if (engine->undo_saved != NULL && (engine->undo_ready || engine->undo_dubbing)) {
+    if (engine->undo_saved != NULL) {       /* also without an undo: a dropped overdub may still have blocks to trade */
         memset(engine->undo_saved, 0, 2u * GP100_LOOPER_UNDO_MAP_WORDS * sizeof(uint32_t));
     }
     engine->undo_dubbing = false;
     engine->undo_ready = false;
     engine->undo_done = false;
     engine->undo_requested = false;
+    engine->dub_began = false;
+    engine->drop_dub = false;
+}
+
+/* The last overdub goes out of the loop for good: its blocks trade places with their copies, and no redo is offered. */
+static void drop_saved_overdub(gp100_looper_engine_t *engine)
+{
+    for (size_t i = 0u; i < GP100_LOOPER_UNDO_MAP_WORDS; ++i) {
+        engine->undo_swap[i] ^= engine->undo_saved[i];
+        engine->undo_saved[i] = 0u;
+    }
+    engine->undo_dubbing = false;
+    engine->undo_ready = false;
+    engine->undo_done = false;
+    engine->undo_requested = false;
+    engine->dub_began = false;
 }
 
 static void clear_loop(gp100_looper_engine_t *engine)
@@ -229,6 +245,16 @@ bool gp100_looper_undo(gp100_looper_engine_t *engine)
         return false;
     }
     engine->undo_requested = !engine->undo_requested;
+    return true;
+}
+
+bool gp100_looper_drop_overdub(gp100_looper_engine_t *engine)
+{
+    if (engine == NULL || engine->state != GP100_LOOPER_OVERDUBBING ||
+        !gp100_looper_handle_event(engine, GP100_LOOPER_PLAY, NULL)) {
+        return false;
+    }
+    engine->drop_dub = true;        /* the audio callback does it when the overdub has faded out */
     return true;
 }
 
@@ -507,6 +533,9 @@ bool gp100_looper_handle_event(
             engine->recording_preroll_blocks = 0u;
         }
         engine->recording_exit_blocks = 0u;
+    } else if (next == GP100_LOOPER_OVERDUBBING) {
+        engine->dub_began = false;
+        engine->drop_dub = false;
     } else if (next == GP100_LOOPER_PLAYING &&
                (previous == GP100_LOOPER_RECORDING ||
                 previous == GP100_LOOPER_STOPPED)) {
@@ -518,6 +547,7 @@ bool gp100_looper_handle_event(
                     if (end <= engine->storage_capacity_samples) engine->end_samples = end;
                 }
                 if (engine->end_samples) {
+                    engine->stop_at_end = false;    /* the last press counts; STOP sets it again */
                     if (engine->recorded_samples >= engine->end_samples)
                         finish_synced_loop(engine);
                     if (changed) *changed = true;
@@ -907,24 +937,33 @@ static bool prepare_undo(gp100_looper_engine_t *engine, size_t frame_count, gp10
     if (dubbing && !engine->undo_dubbing) {
         memset(engine->undo_saved, 0, GP100_LOOPER_UNDO_MAP_WORDS * sizeof(uint32_t));
         engine->undo_ready = true;
+        engine->dub_began = true;
         engine->undo_done = false;
         engine->undo_requested = false;
     }
     engine->undo_dubbing = dubbing;
-    if (engine->undo_requested && !dubbing && !switching && !engine->fade_out_active) {
-        engine->undo_requested = false;
-        engine->undo_done = !engine->undo_done;
+    if (engine->drop_dub && !engine->dub_began) {
+        engine->drop_dub = dubbing || switching;    /* nothing was written (yet) */
+    }
+    if ((engine->undo_requested || engine->drop_dub) && !dubbing && !switching && !engine->fade_out_active) {
         if (heard) {
             fade = true;
             for (size_t i = 0u; i < frame_count * channels; ++i) {
                 engine->undo_fade[i] = *undo_place(engine, (start + i) % length);
             }
         }
-        for (size_t i = 0u; i < GP100_LOOPER_UNDO_MAP_WORDS; ++i) {
-            engine->undo_swap[i] ^= engine->undo_saved[i];
+        if (engine->drop_dub) {
+            engine->drop_dub = false;
+            drop_saved_overdub(engine);
+        } else {
+            engine->undo_requested = false;
+            engine->undo_done = !engine->undo_done;
+            for (size_t i = 0u; i < GP100_LOOPER_UNDO_MAP_WORDS; ++i) {
+                engine->undo_swap[i] ^= engine->undo_saved[i];
+            }
         }
     }
-    if (heard && engine->undo_ready) {
+    if (heard) {
         const size_t first = count < length - start ? count : length - start;
 
         prepare_undo_blocks(engine, start, first, dubbing);
@@ -976,7 +1015,10 @@ static void finish_mono_overdub(gp100_looper_engine_t *engine)
     size_t start = engine->mono_overdub_backup_start;
     size_t length = engine->recorded_samples;
 
-    if (mono_overdub_is_dropped(engine) && start <= length) {
+    if (mono_overdub_is_dropped(engine) && engine->undo_saved != NULL && engine->undo_dubbing) {
+        /* The undo has all of it, also over the loop's end, and must not offer it again. */
+        drop_saved_overdub(engine);
+    } else if (mono_overdub_is_dropped(engine) && start <= length) {
         size_t tail = length - start;
         size_t first = count < tail ? count : tail;
         size_t restart = tail + 1u;

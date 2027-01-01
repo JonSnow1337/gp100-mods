@@ -52,6 +52,8 @@ Press **EDIT** in the Looper or Drum screen for the **LOOP + DRUMS** menu: tempo
 
 * **REC** starts the drums with the take, **STOP** and **PLAY** stop and start both, **CLEAR** leaves both stopped.
 * Tap **+** to stop. Hold it to undo the last overdub while the loop runs (again to redo), or to clear the loop once it is stopped.
+* Both footswitches together leave the Looper; the loop stays as it is.
+* **Mode** (before or after the effects) can only be changed while the Looper is empty.
 * **DRUM** in the Looper takes the drums out of the loop and back in. Hold it for the Drum screen.
 * Settings save by themselves.
 

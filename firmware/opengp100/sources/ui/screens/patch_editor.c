@@ -784,7 +784,7 @@ const char *gp100_patch_editor_mode_label(const gp100_patch_editor_t *editor, gp
     case GP100_PATCH_PICK_ACTION: return "MENU";
     case GP100_PATCH_PICK_CLEAR_CONFIRM: return "CLEAR";
     case GP100_PATCH_PICK_EXPRESSION: return "EXP";
-    case GP100_PATCH_PICK_KNOB_SWITCH: return "KNOB -/+";
+    case GP100_PATCH_PICK_KNOB_SWITCH: return "KNOB";
     default: return mode == GP100_UI_MODE_CONSTRUCT ? "CHAIN" : "EDIT";
     }
 }

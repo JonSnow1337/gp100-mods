@@ -64,8 +64,9 @@ uint16_t gp100_kit_dim(const gp100_kit_t *k, uint16_t color, unsigned amount);  
 
 /* "P01 NAME *            EDIT": lead is muted, both can be NULL. */
 void gp100_kit_header(const gp100_kit_t *k, const char *lead, const char *text, bool modified, const char *mode, uint16_t color);
-/* Small filled tags left of the mode name: I/O settings changed, effects off because of USB audio. */
-void gp100_kit_tags(const gp100_kit_t *k, const char *mode, bool io, unsigned usb_shed);
+/* Small filled tags left of the mode name: I/O settings changed, effects off because of USB audio.
+ * narrow: with both, "I/O" goes below (the large number of Play is beside them). */
+void gp100_kit_tags(const gp100_kit_t *k, const char *mode, bool io, unsigned usb_shed, bool narrow);
 void gp100_kit_glow(const gp100_kit_t *k, int cx, int cy, int radius_x, int radius_y, uint16_t color, unsigned strength);
 /* One tick per place, the current one high and bright (at = count: none). alpha per place, NULL = all full. */
 void gp100_kit_ticks(const gp100_kit_t *k, int y, const uint16_t *colors, const uint8_t *alpha, size_t count, size_t at);

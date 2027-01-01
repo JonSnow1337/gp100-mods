@@ -346,6 +346,33 @@ bool gp100_looper_screen_press(gp100_looper_engine_t *engine, const gp100_settin
     return true;
 }
 
+/* Both footswitches leave the Looper, but the first of them has already done what it does alone: take that back. A take or
+ * an overdub that it ended stays ended (the loop plays), and a count-in that it called off stays off. */
+static bool take_back_press(gp100_looper_engine_t *engine, bool *drum_enabled)
+{
+    const gp100_looper_state_t before = engine->press_state, now = engine->state;
+    bool done = false;
+
+    if (!engine->press_known) {
+        return false;
+    }
+    engine->press_known = false;
+    engine->dub_at_end = false;             /* After rec: Overdub, not when leaving */
+    if (before == GP100_LOOPER_IDLE && now == GP100_LOOPER_RECORDING) {
+        done = gp100_looper_handle_event(engine, GP100_LOOPER_CLEAR, NULL);
+    } else if (before != GP100_LOOPER_OVERDUBBING && now == GP100_LOOPER_OVERDUBBING) {
+        done = gp100_looper_drop_overdub(engine);
+    } else if (before == GP100_LOOPER_STOPPED && now == GP100_LOOPER_PLAYING) {
+        done = gp100_looper_handle_event(engine, GP100_LOOPER_STOP, NULL);
+    } else if ((before == GP100_LOOPER_PLAYING || before == GP100_LOOPER_OVERDUBBING) && now == GP100_LOOPER_STOPPED) {
+        done = gp100_looper_handle_event(engine, GP100_LOOPER_PLAY, NULL);
+    }
+    if (done) {
+        *drum_enabled = engine->press_drums;
+    }
+    return done;
+}
+
 bool gp100_looper_screen_take_settings(gp100_looper_engine_t *engine, const gp100_settings_record_t *before,
                                        const gp100_settings_record_t *settings, bool *drum_enabled)
 {
@@ -407,9 +434,19 @@ gp100_looper_event_result_t gp100_looper_screen_handle_event(
         default: break;
         }
     }
+    if (decoded.kind != GP100_UI_CONTROL_TICK) {
+        engine->mode_refused = false;
+    }
     if (decoded.kind == GP100_UI_CONTROL_ENCODER) {
         gp100_looper_screen_control_t control =
             (gp100_looper_screen_control_t)decoded.control;
+
+        /* Another Mode erases the loop: too much for a knob that a foot or a sleeve can touch. */
+        if (control == GP100_LOOPER_SCREEN_POSITION &&
+            (engine->state != GP100_LOOPER_IDLE || engine->recorded_samples != 0u)) {
+            engine->mode_refused = (decoded.action == GP100_BUTTON_PRESS) != (engine->position == GP100_LOOPER_PRE_EFFECTS);
+            return engine->mode_refused ? GP100_LOOPER_EVENT_MENU_CHANGED : GP100_LOOPER_EVENT_UNHANDLED;
+        }
 
         if (decoded.control > GP100_ENCODER_PARA ||
             !gp100_looper_screen_adjust(
@@ -424,6 +461,10 @@ gp100_looper_event_result_t gp100_looper_screen_handle_event(
     }
     if (decoded.kind == GP100_UI_CONTROL_FOOTSWITCH_PAIR) {
         engine->stop_on_release = false;    /* + came down first: both together leave, they do not stop */
+        engine->stop_held = false;
+        if (decoded.action == GP100_BUTTON_PRESS && take_back_press(engine, drum_enabled)) {
+            return GP100_LOOPER_EVENT_TAKEN_BACK;
+        }
         if (decoded.action != GP100_BUTTON_RELEASE) {
             return GP100_LOOPER_EVENT_UNHANDLED;
         }
@@ -453,6 +494,12 @@ gp100_looper_event_result_t gp100_looper_screen_handle_event(
          decoded.control == GP100_BUTTON_FOOTSWITCH_PLUS)) {
         decoded.action = GP100_BUTTON_PRESS;
     }
+    if (decoded.control == GP100_BUTTON_FOOTSWITCH_MINUS || decoded.control == GP100_BUTTON_FOOTSWITCH_PLUS) {
+        engine->press_known = decoded.action == GP100_BUTTON_PRESS;
+        engine->press_state = engine->state;
+        engine->press_drums = *drum_enabled;
+        if (engine->press_known) *pair_release_guard = false;   /* a new press: the one that opened the Looper is over */
+    }
     if (decoded.control == GP100_BUTTON_FOOTSWITCH_MINUS &&
         decoded.action == GP100_BUTTON_PRESS) {
         if (!gp100_looper_screen_press(engine, settings, GP100_LOOPER_BUTTON_RECORD_PLAY, clear_feedback)) {
@@ -464,6 +511,10 @@ gp100_looper_event_result_t gp100_looper_screen_handle_event(
         /* With an overdub to take back, a tap stops only when + comes up again: holding undoes or redoes. */
         const bool pending = engine->stop_on_release;
         engine->stop_on_release = false;
+        if (decoded.action == GP100_BUTTON_RELEASE && engine->stop_held) {
+            engine->stop_held = false;
+            return GP100_LOOPER_EVENT_MENU_CHANGED;
+        }
         if (decoded.action == GP100_BUTTON_PRESS && gp100_looper_screen_hold_undoes(engine)) {
             engine->stop_on_release = true;
             return GP100_LOOPER_EVENT_UNHANDLED;
@@ -471,6 +522,7 @@ gp100_looper_event_result_t gp100_looper_screen_handle_event(
         /* Holding clears only a loop that had stopped before + went down. */
         if (decoded.action == GP100_BUTTON_PRESS) {
             engine->hold_clears = engine->state == GP100_LOOPER_IDLE || engine->state == GP100_LOOPER_STOPPED;
+            engine->stop_held = !engine->hold_clears;
         }
         if (!pending && decoded.action == GP100_BUTTON_HOLD && !engine->hold_clears) {
             return GP100_LOOPER_EVENT_UNHANDLED;
@@ -537,6 +589,7 @@ gp100_looper_event_result_t gp100_looper_screen_handle_event(
     } else {
         return GP100_LOOPER_EVENT_UNHANDLED;
     }
+    engine->stop_held = false;
     menu->open = false;
     *next_mode = target;
     return GP100_LOOPER_EVENT_MODE_CHANGED;
@@ -691,7 +744,8 @@ static void draw_cards(const gp100_kit_t *k, const gp100_looper_screen_snapshot_
                                 54, SMOOTH_CENTER, k->fg);
     }
     else if (engine->state == GP100_LOOPER_IDLE && engine->recorded_samples == 0u) draw_card(k, true, NULL, false, 0u);
-    else if (engine->state == GP100_LOOPER_IDLE || engine->state == GP100_LOOPER_STOPPED) draw_card(k, true, "Hold: clear", true, 0u);
+    else if (!engine->stop_held && (engine->state == GP100_LOOPER_IDLE || engine->state == GP100_LOOPER_STOPPED))
+        draw_card(k, true, "Hold: clear", true, 0u);
     else draw_card(k, true, "STOP", false, 0u);
 }
 
@@ -776,9 +830,10 @@ bool gp100_looper_screen_render(
                                 gp100_kit_ink(&k, global ? GP100_UI_MODE_LOOPER_COLOR
                                                   : snapshot->tempo_from_patch ? GP100_UI_ACCENT : GP100_UI_MODE_DRUM_COLOR));
     }
-    const char *note = drum_note(snapshot);
+    const char *note = engine->mode_refused ? "Clear first" : drum_note(snapshot);
     const int left = 4 + sync_width, right = 156 - tempo_width;
-    if (note != NULL) (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, (left + right) / 2, 50, note, right - left - 2, SMOOTH_CENTER, k.muted);
+    if (note != NULL) (void)gp100_smooth_text(canvas, GP100_KIT_SMALL, (left + right) / 2, 50, note, right - left - 2, SMOOTH_CENTER,
+                                             engine->mode_refused ? gp100_kit_ink(&k, GP100_UI_ACCENT) : k.muted);
     draw_cards(&k, snapshot);
 
     (void)gp100_kit_number(record, engine->record_level);

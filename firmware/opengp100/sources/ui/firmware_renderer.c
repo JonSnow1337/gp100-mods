@@ -327,7 +327,7 @@ bool gp100_firmware_renderer_render(
         const gp100_kit_t kit = gp100_kit_over(canvas);
         gp100_kit_tags(&kit, gp100_patch_is_native(&runtime->preset)
                                  ? gp100_patch_editor_mode_label(&runtime->ui.patch_editor, runtime->ui.mode) : "CHAIN",
-                       io_warning(&runtime->settings) != NULL, runtime->ui.usb_shed);
+                       io_warning(&runtime->settings) != NULL, runtime->ui.usb_shed, false);
     }
     return true;
 }

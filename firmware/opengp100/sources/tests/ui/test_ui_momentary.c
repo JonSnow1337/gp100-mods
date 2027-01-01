@@ -434,6 +434,95 @@ static int test_looper_both_footswitches_leave_the_loop_alone(void)
     return 0;
 }
 
+/* Both footswitches, one a little before the other: what the first one did alone is taken back. */
+static int leave(gp100_button_id_t first, int blocks_between)
+{
+    SEND(button(first, GP100_BUTTON_PRESS));
+    CHECK(play(3000000, blocks_between));
+    SEND(UINT32_C(0x40010000));
+    CHECK(play(3000000, 20));
+    SEND(PAIR_TUNER);
+    CHECK(ui.mode == GP100_UI_MODE_PLAY && play(0, 250));
+    return 0;
+}
+
+static int test_looper_leaving_takes_the_first_press_back(void)
+{
+    static const int gaps[] = {0, 1, 2, 3, 20, 200};           /* blocks of 1.5 ms: the same tick, in the fades, later */
+    static int32_t mono_backup[GP100_LOOPER_MONO_BACKUP_SAMPLES];
+
+    for (size_t n = 0u; n < 4u * sizeof(gaps) / sizeof(gaps[0]); ++n) {
+        const int gap = gaps[n / 4u];
+        const gp100_button_id_t first = n % 2u != 0u ? PLUS : MINUS;
+        loop_position = n % 4u < 2u ? GP100_LOOPER_POST_EFFECTS : GP100_LOOPER_PRE_EFFECTS;
+#define BACKUP() CHECK(gp100_looper_set_mono_overdub_backup(&looper, mono_backup, GP100_LOOPER_MONO_BACKUP_SAMPLES))
+
+        CHECK(open_looper(GP100_FOOTSWITCH_MODE_PATCH) == 0);                          /* empty */
+        BACKUP();
+        CHECK(leave(first, gap) == 0 && looper.state == GP100_LOOPER_IDLE && looper.recorded_samples == 0u);
+
+        for (int drums = 0; drums < 2; ++drums) {                                      /* playing, without an overdub */
+            CHECK(open_looper(GP100_FOOTSWITCH_MODE_PATCH) == 0);
+            BACKUP();
+            CHECK(press(MINUS) == 0 && play(1000000, take_blocks) && press(MINUS) == 0 && play(0, 150));
+            ui.drum_enabled = drums != 0;
+            CHECK(leave(first, gap) == 0 && looper.state == GP100_LOOPER_PLAYING && FIRST_TAKE_HEARD);
+            CHECK(!gp100_looper_screen_hold_undoes(&looper) && ui.drum_enabled == (drums != 0));
+        }
+
+        CHECK(press(PLUS) == 0 && looper.state == GP100_LOOPER_PLAYING);               /* (on Play now: not the Looper's) */
+        CHECK(gp100_ui_runtime_set_mode(&ui, GP100_UI_MODE_LOOPER, &preset, &settings));
+        CHECK(press(PLUS) == 0 && play(0, 50) && looper.state == GP100_LOOPER_STOPPED); /* stopped */
+        CHECK(leave(first, gap) == 0 && looper.state == GP100_LOOPER_STOPPED && looper.recorded_samples != 0u);
+
+        CHECK(start_overdubbed_loop(GP100_FOOTSWITCH_MODE_PATCH, true) == 0);          /* overdubbing: it stays in the loop */
+        CHECK(leave(first, gap) == 0 && OVERDUB_HEARD);
+        CHECK(looper.state == (first == MINUS ? GP100_LOOPER_PLAYING : GP100_LOOPER_OVERDUBBING));
+    }
+    loop_position = GP100_LOOPER_POST_EFFECTS;
+
+    /* An earlier overdub stays too, also when leaving had begun a new one. */
+    CHECK(start_overdubbed_loop(GP100_FOOTSWITCH_MODE_PATCH, false) == 0);
+    CHECK(leave(MINUS, 0) == 0 && looper.state == GP100_LOOPER_PLAYING && OVERDUB_HEARD);
+    CHECK(gp100_looper_screen_hold_undoes(&looper));            /* nothing was written: its undo is still there */
+    CHECK(open_looper(GP100_FOOTSWITCH_MODE_PATCH) == 0);
+    CHECK(press(MINUS) == 0 && play(1000000, take_blocks) && press(MINUS) == 0 && play(0, 150));
+    CHECK(press(MINUS) == 0 && play(500000, 100) && press(MINUS) == 0 && play(0, 150));
+    const int32_t level = loudest();
+    CHECK(level > 1300000 && level < 2200000);
+    CHECK(leave(MINUS, 20) == 0 && looper.state == GP100_LOOPER_PLAYING);          /* leaving plays 3000000 into it */
+    const int32_t left = loudest();
+    CHECK(left > 1300000 && left < 2200000);
+    return 0;
+}
+
+/* The Mode knob erases no loop: it waits until the Looper is empty. */
+static int test_looper_mode_knob_keeps_the_loop(void)
+{
+    const uint32_t pre = gp100_encoder_event_code(GP100_ENCODER_QUICK_2, true, 1u);
+    const uint32_t post = gp100_encoder_event_code(GP100_ENCODER_QUICK_2, false, 1u);
+    int16_t stored = -1;
+
+    CHECK(open_looper(GP100_FOOTSWITCH_MODE_PATCH) == 0);
+    SEND(pre);
+    SEND(post);
+    CHECK(looper.position == GP100_LOOPER_POST_EFFECTS && !looper.mode_refused);
+    CHECK(press(MINUS) == 0 && play(1000000, take_blocks) && press(MINUS) == 0 && play(0, 150));
+    SEND(post);                                                 /* it is POST already: nothing to say */
+    CHECK(!looper.mode_refused);
+    SEND(pre);
+    CHECK(looper.mode_refused && (updates & GP100_UI_UPDATE_REDRAW) != 0u && (updates & GP100_UI_UPDATE_SETTINGS) == 0u);
+    CHECK(looper.position == GP100_LOOPER_POST_EFFECTS && looper.state == GP100_LOOPER_PLAYING && FIRST_TAKE_HEARD);
+    CHECK(gp100_settings_get_i16(&settings, GP100_SETTINGS_LOOPER_POSITION, &stored) && stored == GP100_LOOPER_POST_EFFECTS);
+    CHECK(press(PLUS) == 0 && !looper.mode_refused && play(0, 50));
+    SEND(pre);
+    CHECK(looper.mode_refused && looper.recorded_samples != 0u);
+    CHECK(hold(PLUS) == 0 && looper.recorded_samples == 0u);
+    SEND(pre);
+    CHECK(looper.position == GP100_LOOPER_PRE_EFFECTS && !looper.mode_refused);
+    return 0;
+}
+
 /* What is written over the right footswitch: 1 = "Hold: undo", 2 = "Hold: redo", 0 = neither. */
 static int right_footswitch_says_undo(void)
 {
@@ -546,7 +635,8 @@ int main(void)
            test_preset_changed_while_held() || test_other_screens_and_tap_tempo() ||
            test_the_other_two_modes_are_as_before() || test_global_menu_and_record() || test_every_screen_draws() ||
            test_looper_tap_stops_hold_undoes_in_every_mode() || test_looper_hold_clears_only_a_stopped_loop() ||
-           test_looper_both_footswitches_leave_the_loop_alone() ||
+           test_looper_both_footswitches_leave_the_loop_alone() || test_looper_leaving_takes_the_first_press_back() ||
+           test_looper_mode_knob_keeps_the_loop() ||
            test_looper_undo_before_the_effects() || test_looper_too_long_for_undo_stops_at_once() ||
            test_looper_undo_after_recording_goes_on_with_an_overdub() || test_looper_undo_leaves_the_drums_and_the_menu() ||
            test_looper_undo_from_the_app_and_the_footswitch();

@@ -246,6 +246,20 @@ static int test_modes_rhythm_and_looper(void)
         fixture.looper.state != GP100_LOOPER_PLAYING) {
         return 2;
     }
+    /* STOP (64, low half) stops a loop that plays, an overdub and a take; the take is kept. */
+    for (int state = GP100_LOOPER_RECORDING; state <= GP100_LOOPER_OVERDUBBING; ++state) {
+        fixture.looper.state = (gp100_looper_state_t)state;
+        fixture.looper.recorded_samples = 200u;
+        if (!gp100_midi_cc_decode_and_apply(64u, 0u, &fixture.runtime, &result) ||
+            fixture.looper.state != GP100_LOOPER_STOPPED || fixture.looper.recorded_samples < 200u ||
+            (result.ui_updates & GP100_UI_UPDATE_LOOPER) == 0u) {
+            return 5;
+        }
+    }
+    if (!gp100_midi_cc_decode_and_apply(64u, 0u, &fixture.runtime, &result) ||
+        fixture.looper.state != GP100_LOOPER_STOPPED || (result.ui_updates & GP100_UI_UPDATE_LOOPER) != 0u) {
+        return 6;
+    }
     return 0;
 }
 

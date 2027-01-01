@@ -67,9 +67,7 @@ int __wrap_gp100_smooth_text(gp100_display_canvas_t *c, const gp100_smooth_font_
     const int shown = width > max_width ? max_width : width;
     const int left = x - (align == SMOOTH_RIGHT ? shown + 1 : align == SMOOTH_CENTER ? (shown + 1) / 2 : 0);
     if (text[0] != '\0') {
-        /* "KNOB -/+" is long: beside it even "SUMMER DREAM" is cut in the header. */
-        const bool name_may_be_cut = strstr(text, "WWWWWWWW") != NULL ||
-                                     (strcmp(screen, "Knob on footswitch") == 0 && strcmp(text, "SUMMER DREAM") == 0);
+        const bool name_may_be_cut = strstr(text, "WWWWWWWW") != NULL;
         if (width > max_width && !name_may_be_cut) complain("cut text", text);
         if (left < 0 || left + shown > (int)GP100_UI_LOGICAL_WIDTH) complain("text over the edge", text);
         if (c->pixels == pixels && contrast(left, y + f->cap_height / 2, shown, color) < 40) complain("unreadable text", text);
@@ -304,7 +302,7 @@ static void edit_screens(void)
     EDIT("Assign EXP", n);
 
     n = y;
-    n.mode_label = "KNOB -/+";
+    n.mode_label = "KNOB";
     memset(n.slots, 0, sizeof(n.slots));
     slot(&n, 0, GP100_EDIT_SLOT_ALGORITHM, "On -/+", "Feedback", 0.0f);
     slot(&n, 1, GP100_EDIT_SLOT_ALGORITHM, "Footsw.", "Both", 0.0f);
@@ -386,6 +384,9 @@ static void looper_screens(void)
     l.drum_bar = 0u;
     g.recorded_samples = g.storage_capacity_samples;
     LOOP("Looper stopped, long");
+    g.mode_refused = true;
+    LOOP("Looper, Mode knob refused");
+    g.mode_refused = false;
     g.state = GP100_LOOPER_IDLE;
     g.recorded_samples = 0u;
     LOOP("Looper empty");

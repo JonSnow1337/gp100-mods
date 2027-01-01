@@ -1022,7 +1022,7 @@ static int test_undo(void)
     enum { CAPACITY = 9000, MAX = 4500 };
     static int32_t storage[CAPACITY], scratch[GP100_LOOPER_MONO_BACKUP_SAMPLES], before[MAX], after[MAX];
     static uint32_t memory[GP100_LOOPER_UNDO_WORDS];
-    unsigned compared = 0u;
+    unsigned compared = 0u, dropped_dubs = 0u;
 
     for (unsigned round = 0u; round < 400u; ++round) {
         gp100_looper_engine_t e;
@@ -1051,16 +1051,22 @@ static int test_undo(void)
             for (size_t i = 0u; i < length && length <= MAX; ++i) before[i] = undo_heard(&e, i);
             (void)gp100_looper_handle_event(&e, GP100_LOOPER_RECORD_OR_OVERDUB, NULL);
             if (e.state != GP100_LOOPER_OVERDUBBING || !undo_run(&e, 7u + undo_random() % 90u) || gp100_looper_undo(&e)) return 5;
-            (void)gp100_looper_handle_event(&e, GP100_LOOPER_PLAY, NULL);
-            /* A mono dub of under half a second that ends with STOP is thrown away as the factory does it, a sample off. */
-            if ((synced || position == GP100_LOOPER_POST_EFFECTS) && undo_random() % 4u == 0u) (void)gp100_looper_handle_event(&e, GP100_LOOPER_STOP, NULL);
-            if (!undo_run(&e, 5u + undo_random() % 40u)) return 6;
+            /* Gone for good: an overdub that the Looper screen drops, and a mono one of under half a second that ends with STOP. */
+            const bool dropped = undo_random() % 4u == 0u, stopped = !dropped && undo_random() % 4u == 0u;
+            const bool gone = dropped || (stopped && !synced && position == GP100_LOOPER_PRE_EFFECTS);
+            if (!(dropped ? gp100_looper_drop_overdub(&e) : gp100_looper_handle_event(&e, GP100_LOOPER_PLAY, NULL))) return 5;
+            if (stopped) (void)gp100_looper_handle_event(&e, GP100_LOOPER_STOP, NULL);
+            if (!undo_run(&e, 6u + undo_random() % 40u)) return 6;     /* the fades of a footswitch take five */
             if (length > MAX) {     /* no room for a copy */
                 if (gp100_looper_can_undo(&e)) return 7;
                 break;
             }
             for (size_t i = 0u; i < length; ++i) after[i] = undo_heard(&e, i);
-            for (unsigned press = undo_random() % 5u; press-- != 0u;) {
+            if (gone) {
+                if (gp100_looper_can_undo(&e) || gp100_looper_undo(&e) || memcmp(before, after, length * sizeof(before[0])) != 0) return 13;
+                ++dropped_dubs;
+            }
+            for (unsigned press = gone ? 0u : undo_random() % 5u; press-- != 0u;) {
                 const bool back = !e.undo_done;
 
                 if (!gp100_looper_can_undo(&e) || !gp100_looper_undo(&e) || !undo_run(&e, 1u + undo_random() % 60u) || e.undo_done != back) return 8;
@@ -1079,7 +1085,30 @@ static int test_undo(void)
             if (memory[i] != 0u) return 11;
         }
     }
-    return compared > 500u ? 0 : 12;
+    return compared > 500u && dropped_dubs > 200u ? 0 : 12;
+}
+
+/* A synced take runs on to the grid after it was ended: the last press in that gap decides what follows. */
+static int test_last_press_in_a_closing_take(void)
+{
+    static int32_t storage[20000];
+
+    for (unsigned presses = 0u; presses < 3u; ++presses) {          /* play; play, stop; play, stop, play */
+        gp100_looper_engine_t e;
+
+        if (!gp100_looper_init(&e, storage, 20000u, GP100_LOOPER_PRE_EFFECTS, 99u, 99u)) return 1;
+        e.state = GP100_LOOPER_RECORDING;
+        e.synced_loop = true;
+        e.active_grid = 1u;
+        e.grid_frames_q12 = 4000u * 4096u;
+        e.recorded_samples = 3000u;
+        if (!gp100_looper_handle_event(&e, GP100_LOOPER_PLAY, NULL) || e.end_samples != 4000u) return 2;
+        if (presses >= 1u) e.stop_at_end = true;                     /* what STOP does here */
+        if (presses >= 2u && !gp100_looper_handle_event(&e, GP100_LOOPER_PLAY, NULL)) return 3;
+        if (!undo_run(&e, 20u) || e.end_samples != 0u) return 4;
+        if (e.state != (presses == 1u ? GP100_LOOPER_STOPPED : GP100_LOOPER_PLAYING)) return 5;
+    }
+    return 0;
 }
 
 int main(void)
@@ -1100,6 +1129,11 @@ int main(void)
     if (result != 0) {
         fprintf(stderr, "undo test failed: %d\n", result);
         return 200 + result;
+    }
+    result = test_last_press_in_a_closing_take();
+    if (result != 0) {
+        fprintf(stderr, "closing take test failed: %d\n", result);
+        return 220 + result;
     }
     result = test_pre_mono_and_capacity();
     if (result != 0) {
