@@ -107,7 +107,7 @@ extern "C" {
 #define GP100_OG_EDIT_SET_CALIBRATION UINT32_C(0x4f47005c)
 /* The Looper (protocol 15), on whatever screen the pedal is. Its volumes and options are settings (SET_SETTING). */
 /* read, no payload: [OK, state (gp100_looper_state_t), flags (1 a new take waits for the count-in or the drums, 2 the drums play, 4 the last
- * overdub can be taken back, or brought back when 8 is set too, 16 this firmware was built without the Looper), beat of the count-in or 0, beats of the count-in, then frames u32 le: length of the loop, position, room] */
+ * overdub can be taken back, or brought back when 8 is set too, 16 this firmware was built without the Looper, 32 the loop is among the saved ones as it is), beat of the count-in or 0, beats of the count-in, then frames u32 le: length of the loop, position, room] */
 #define GP100_OG_EDIT_READ_LOOPER UINT32_C(0x4f47005d)
 /* write, raw [gp100_looper_button_t]: what the Looper screen's footswitches do, and 3 = undo or redo of the last overdub */
 #define GP100_OG_EDIT_LOOPER_BUTTON UINT32_C(0x4f47005e)
@@ -300,7 +300,7 @@ void gp100_og_edit_set_pedal_reader(gp100_og_edit_pedal_reader_t reader);
 gp100_og_edit_result_t gp100_og_edit_read_looper(
     const gp100_sysex_view_t *request,
     const gp100_looper_engine_t *looper,
-    bool available, bool drums_play,
+    bool available, bool drums_play, bool stored,
     uint8_t *response,
     size_t capacity,
     size_t *length);

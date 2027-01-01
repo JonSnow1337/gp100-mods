@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QStandardPaths, Qt, QTimer, QUrl
+from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import QAbstractItemView, QFileDialog, QHBoxLayout, QListWidget, QListWidgetItem, QMessageBox, QProgressBar, QVBoxLayout, QWidget
 
@@ -14,6 +14,7 @@ from gp100mods.editor import loop_store
 from gp100mods.editor.protocol import LOOP_IDLE, LOOP_OVERDUB, LOOP_RECORD
 from gp100mods.i18n import tr, trn
 
+from .last_minutes import recordings_folder
 from .learn_widgets import button
 from .widgets import app_settings, label
 
@@ -22,8 +23,7 @@ FOLDER = "loops/dir"
 
 
 def folder() -> Path:
-    music = QStandardPaths.writableLocation(QStandardPaths.MusicLocation) or str(Path.home())
-    return Path(app_settings().value(FOLDER, "", str) or str(Path(music) / "GP-100 loops"))
+    return Path(app_settings().value(FOLDER, "", str) or recordings_folder())
 
 
 def seconds(frames: int) -> str:
@@ -127,7 +127,9 @@ class LoopsBox(QWidget):
         done = kind not in (LOOP_IDLE, LOOP_RECORD, LOOP_OVERDUB)
         chosen = self.chosen()
         self.get_current.setEnabled(here and done)
-        self.keep_current.setEnabled(here and done)
+        stored = done and self.looper["stored"]
+        self.keep_current.setEnabled(here and done and not stored)
+        self.keep_current.setText(tr("Saved on the pedal") if stored else tr("Save on the pedal"))
         self.get.setText(tr("Get chosen") if chosen else tr("Get all"))
         self.get.setEnabled(here and bool(self.entries))
         self.send.setEnabled(here)

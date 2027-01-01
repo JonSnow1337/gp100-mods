@@ -5,14 +5,14 @@ set -euo pipefail
 echo "$GITHUB_REPOSITORY" > src/gp100mods/data/repository     # where the app looks for a newer version
 
 if [ "$RUNNER_OS" = Windows ]; then
-  python -m gp100mods.fxbuilder.audition build --zig
+  python tools/native_libs.py --zig --force
   sep=";"
   icu=$(python -c "import pathlib, PySide6; print((pathlib.Path(PySide6.__file__).parent / 'resources/icudtl.dat').as_posix())")
   addons=(PySide6/QtWebChannel.pyd PySide6/Qt6{WebChannel,Positioning}.dll)
   system=(--collect-all _sounddevice_data             # PortAudio
           --add-data "$icu;PySide6/resources")        # the tab support reads it, but its download does not have it
 else
-  python -m gp100mods.fxbuilder.audition build
+  python tools/native_libs.py --force
   sep=":"
   addons=(PySide6/QtWebChannel.abi3.so PySide6/Qt/lib/libQt6{WebChannel,Positioning}.so.6)
   system=(--add-binary "$(ldconfig -p | awk '/libportaudio\.so\.2 /{print $NF; exit}'):.")

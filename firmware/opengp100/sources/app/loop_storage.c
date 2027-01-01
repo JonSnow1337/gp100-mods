@@ -220,6 +220,11 @@ static void GP100_LoopStartSave(void)
         GP100_LoopEnd(GP100_LOOP_RESULT_NO_LOOP);
         return;
     }
+    if (gp100_loops_screen_is_stored(&s_runtime->ui.loops, looper))
+    {
+        GP100_LoopEnd(GP100_LOOP_RESULT_ALREADY);
+        return;
+    }
     if (looper->state != GP100_LOOPER_STOPPED && !GP100_LoopEvent(GP100_LOOPER_BUTTON_STOP))
     {
         GP100_LoopEnd(GP100_LOOP_RESULT_FAILED);
@@ -290,11 +295,13 @@ static void GP100_LoopSaveStep(void)
     }
     if (s_at >= s_frames)
     {
+        uint32_t id = 0u;
         const bool changed = !GP100_LoopUnchanged(s_revision);
-        const bool stored = !changed && gp100_user_store_finish(&s_store, NULL);
+        const bool stored = !changed && gp100_user_store_finish(&s_store, &id);
         if (stored)
         {
-            s_runtime->ui.loops.saved_revision = s_revision;
+            s_runtime->ui.loops.stored_revision = s_revision;
+            s_runtime->ui.loops.stored_id = id;
         }
         GP100_LoopEnd(changed ? GP100_LOOP_RESULT_CHANGED : stored ? GP100_LOOP_RESULT_SAVED : GP100_LOOP_RESULT_FAILED);
     }
@@ -399,7 +406,8 @@ static bool GP100_LoopLoadStep(void)
     EnableGlobalIRQ(mask);
     (void)gp100_settings_set_i16(&s_runtime->settings, GP100_SETTINGS_LOOPER_POSITION, (int16_t)s_runtime->looper.position);
     gp100_settings_update_crc(&s_runtime->settings);
-    s_runtime->ui.loops.saved_revision = s_runtime->looper.revision;
+    s_runtime->ui.loops.stored_revision = s_runtime->looper.revision;
+    s_runtime->ui.loops.stored_id = s_entry.id;
     GP100_LoopEnd(GP100_LOOP_RESULT_LOADED);
     return true;
 }
@@ -408,6 +416,10 @@ static bool GP100_LoopDelete(uint32_t id)
 {
     const bool gone = GP100_LoopQuiet() && gp100_user_store_delete(&s_store, id);
 
+    if (gone && id == s_runtime->ui.loops.stored_id)
+    {
+        s_runtime->ui.loops.stored_id = 0u;     /* the loop in the looper can be saved again */
+    }
     GP100_LoopEnd(gone ? GP100_LOOP_RESULT_DELETED : GP100_LOOP_RESULT_FAILED);
     return gone;
 }
@@ -854,7 +866,7 @@ void GP100_LoopStorageHandle(const gp100_sysex_view_t *request, uint8_t *respons
                 out[0] = GP100_OG_EDIT_OK;
                 GP100_LoopPut32(&out[1], s_get.crc);
                 outSize = 5u;
-                s_runtime->ui.loops.saved_revision = s_get.revision;
+                s_runtime->ui.loops.fetched_revision = s_get.revision;
             }
             s_get.open = false;
             break;

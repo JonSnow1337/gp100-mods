@@ -36,7 +36,7 @@
 #define GP100_LOOP_GET_DATA UINT32_C(0x4f470209)
 /* read, behind the last piece: [OK, CRC-32 u32] */
 #define GP100_LOOP_GET_END UINT32_C(0x4f47020a)
-/* write: store the loop in the looper; INFO shows how far it is */
+/* write: store the loop in the looper; INFO shows how far it is. REJECTED also when it is stored already (READ_LOOPER, flag 32) */
 #define GP100_LOOP_SAVE UINT32_C(0x4f47020b)
 /* write [id u32]: put a stored loop into the looper, in place of the one there */
 #define GP100_LOOP_LOAD UINT32_C(0x4f47020c)

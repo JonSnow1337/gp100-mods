@@ -258,6 +258,7 @@ class FakeOg:
         info, held = self.loop_data
         if address == S.SAVE:
             self._keep(f"Loop {len(entries) + 1}", info, held)
+            self.loop["flags"] |= 32
             self.store_job = S.SAVED
             return answer(0)
         if address == S.GET:

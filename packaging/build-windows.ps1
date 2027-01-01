@@ -38,7 +38,8 @@ $py = ".\$venv\Scripts\python.exe"
 & $py -m pip install -e ".[app,dev,audition]"
 & $py -m pip install pyinstaller ziglang
 # The effect builder's audition engine (the pedal's own effect code as a small DLL, built with zig: no C compiler needed) and the sound output library.
-& $py -m gp100mods.fxbuilder.audition build --zig
+& $py tools\native_libs.py --zig --force
+if ($LASTEXITCODE -ne 0) { throw "A library could not be built" }
 $env:QT_QPA_PLATFORM = "offscreen"
 if ($SkipTests) { Write-Host "Tests skipped" } else { & $py -m pytest -q }
 # Qt's web engine (tabs, downloaded later by the app) reads this file. On Windows it is in Essentials, not in the download.

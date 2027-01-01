@@ -6,6 +6,7 @@ The engine runs at 44.1 kHz like the pedal, so the riff and WAV files are 44.1 k
 from __future__ import annotations
 
 import ctypes
+import importlib.util
 import os
 import shutil
 import struct
@@ -45,6 +46,8 @@ def build(out: Path | None = None, target: str | None = None) -> Path:
     src = firmware_sources()
     if src is None:
         raise RuntimeError("the firmware sources are not here: use a development checkout to build the audition library")
+    if target is None and not (shutil.which("cc") or shutil.which("gcc")) and importlib.util.find_spec("ziglang"):
+        target = "zig"                                    # Windows, run from the source: the library follows the sources there too
     windows = target == "windows"
     dest = Path(out) if out else HERE / "native" / ("gp100fxb.dll" if windows else LIBNAME)
     if windows and not out and sys.platform == "win32":

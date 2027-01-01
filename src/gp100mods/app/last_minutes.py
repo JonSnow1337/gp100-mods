@@ -34,6 +34,11 @@ def clock(seconds: float) -> str:
     return f"{int(seconds) // 60}:{int(seconds) % 60:02d}"
 
 
+def recordings_folder() -> Path:
+    """Where the app puts what was played, also loops."""
+    return Path(QStandardPaths.writableLocation(QStandardPaths.MusicLocation) or str(Path.home())) / "GP-100"
+
+
 class LastMinutes(QObject):
     """Off until the player wants it: while the pedal sends its sound it has less power for effects, and on Linux no other program can record it."""
     changed = Signal()
@@ -46,8 +51,7 @@ class LastMinutes(QObject):
         self.minutes = minutes if minutes in takes.LENGTHS else takes.MINUTES
         self.studio, self.there, self.memory, self.blocked, self.saving = studio, there, takes.Memory(self.minutes * 60), False, False
         self.quiet = set()                         # who plays something himself now: nothing is kept
-        music = QStandardPaths.writableLocation(QStandardPaths.MusicLocation) or str(Path.home())
-        self.folder = Path(folder) if folder else Path(music) / "GP-100"
+        self.folder = Path(folder) if folder else recordings_folder()
         self.timer = QTimer(self)
         self.timer.setInterval(AGAIN_MS)
         self.timer.timeout.connect(self._listen)

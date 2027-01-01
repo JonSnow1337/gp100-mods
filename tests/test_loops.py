@@ -184,7 +184,8 @@ def test_the_loop_in_the_looper(window, qapp, monkeypatch):                     
     file, = folder.iterdir()
     assert L.read_file(file)[1] == info and file.name in d.note.text()
     b.keep_current.click()
-    assert wait_for(lambda: len(b.entries) == 1 and not b.busy, qapp)
+    assert wait_for(lambda: len(b.entries) == 1 and not b.busy and d.state["stored"], qapp)
+    assert not b.keep_current.isEnabled() and b.get_current.isEnabled()          # once is enough on the pedal
     monkeypatch.setattr(QFileDialog, "getOpenFileNames", staticmethod(lambda *a, **k: ([str(file)], "")))
     b.send.click()
     assert wait_for(lambda: len(b.entries) == 2 and not b.busy, qapp)

@@ -22,6 +22,11 @@ static bool has_loop(const gp100_looper_engine_t *looper)
     return looper->recorded_samples != 0u && looper->state != GP100_LOOPER_IDLE && !looper->count_in_wait;
 }
 
+bool gp100_loops_screen_is_stored(const gp100_loops_screen_t *screen, const gp100_looper_engine_t *looper)
+{
+    return screen->stored_id != 0u && has_loop(looper) && looper->revision == screen->stored_revision;
+}
+
 static size_t stored_count(void)
 {
     gp100_user_entry_t entry;
@@ -57,6 +62,15 @@ static void ask(gp100_loops_screen_t *screen, gp100_loop_job_t job, uint32_t id)
     screen->request = (uint8_t)job;
     screen->request_id = id;
     screen->confirm = GP100_LOOP_JOB_NONE;
+}
+
+static void ask_save(gp100_loops_screen_t *screen, const gp100_looper_engine_t *looper)
+{
+    if (gp100_loops_screen_is_stored(screen, looper)) {
+        screen->result = GP100_LOOP_RESULT_ALREADY;
+    } else {
+        ask(screen, GP100_LOOP_JOB_SAVE, 0u);
+    }
 }
 
 bool gp100_loops_screen_handle(gp100_loops_screen_t *screen, const gp100_looper_engine_t *looper, const gp100_ui_control_event_t *event)
@@ -102,7 +116,7 @@ bool gp100_loops_screen_handle(gp100_loops_screen_t *screen, const gp100_looper_
         if (screen->confirm != GP100_LOOP_JOB_NONE) {
             screen->confirm = GP100_LOOP_JOB_NONE;
         } else if (event->control == GP100_BUTTON_SAVE && screen->selected == 0u) {
-            ask(screen, GP100_LOOP_JOB_SAVE, 0u);       /* SAVE twice saves */
+            ask_save(screen, looper);       /* SAVE twice saves */
         } else {
             screen->open = false;
         }
@@ -110,12 +124,13 @@ bool gp100_loops_screen_handle(gp100_loops_screen_t *screen, const gp100_looper_
     }
     if (event->control == GP100_BUTTON_PARA) {
         if (screen->selected == 0u) {
-            ask(screen, GP100_LOOP_JOB_SAVE, 0u);
+            ask_save(screen, looper);
         } else if (!stored_at(screen->selected, &entry)) {
             screen->confirm = GP100_LOOP_JOB_NONE;
         } else if (screen->confirm != GP100_LOOP_JOB_NONE) {
             ask(screen, (gp100_loop_job_t)screen->confirm, entry.id);
-        } else if (has_loop(looper) && looper->revision != screen->saved_revision) {
+        } else if (has_loop(looper) && looper->revision != screen->fetched_revision &&
+                   !gp100_loops_screen_is_stored(screen, looper)) {
             screen->confirm = GP100_LOOP_JOB_LOAD;      /* the loop in the looper would be lost */
         } else {
             ask(screen, GP100_LOOP_JOB_LOAD, entry.id);
@@ -157,6 +172,7 @@ static const char *result_text(uint8_t result)
     case GP100_LOOP_RESULT_CHANGED: return "The loop was changed";
     case GP100_LOOP_RESULT_DAMAGED: return "This loop is damaged";
     case GP100_LOOP_RESULT_FAILED: return "That did not work";
+    case GP100_LOOP_RESULT_ALREADY: return "Already saved";
     case GP100_LOOP_RESULT_NO_LOOP: return "Record a loop first";
     default: return NULL;
     }
@@ -203,7 +219,8 @@ bool gp100_loops_screen_draw(gp100_display_canvas_t *canvas, const gp100_loops_s
     memset(&here, 0, sizeof(here));
     for (size_t row = first; row <= count && rows < kRows; ++row, ++rows) {
         if (row == 0u) {
-            memcpy(name[rows], "Save this loop", 15u);
+            const bool stored = gp100_loops_screen_is_stored(screen, looper);
+            memcpy(name[rows], stored ? "Loop is saved" : "Save this loop", stored ? 14u : 15u);
             if (has_loop(looper)) {
                 time_text(value[rows], (uint32_t)(looper->recorded_samples / (looper->position == GP100_LOOPER_POST_EFFECTS ? 2u : 1u)),
                           looper->sample_rate_hz);
@@ -260,7 +277,7 @@ bool gp100_loops_screen_draw(gp100_display_canvas_t *canvas, const gp100_loops_s
         gp100_kit_message(&k, 40, 50, load ? GP100_UI_ACCENT : GP100_UI_DANGER, load ? "Replace it?" : "Delete?", lines, 2u);
         gp100_kit_hint(&k, load ? "[PARA] replace  [EXIT] back" : "[PARA] delete  [EXIT] back");
     } else {
-        gp100_kit_hint(&k, selected == 0u ? "[PARA] save  [EXIT] back" : "[PARA] load  [EDIT] delete");
+        gp100_kit_hint(&k, selected == 0u ? gp100_loops_screen_is_stored(screen, looper) ? "[EXIT] back" : "[PARA] save  [EXIT] back" : "[PARA] load  [EDIT] delete");
     }
     return true;
 }

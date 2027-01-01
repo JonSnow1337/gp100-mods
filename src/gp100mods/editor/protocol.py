@@ -430,13 +430,13 @@ class Client:
 
     def looper(self) -> dict:
         """"state" (LOOP_...), "waits" = the take waits for the count-in or the drums, "drums" play, "undo" = the last overdub can be taken back ("undone":
-        brought back), "beat" of "beats" of the count-in, and in
+        brought back), "stored" = it is in the pedal's saved loops as it is, "beat" of "beats" of the count-in, and in
         frames (LOOP_RATE a second) the "length" of the loop, where it is ("at") and the "room"."""
         r = self._call(READ_LOOPER, READ)
         if len(r) != 16:
             raise PedalError(1)
         state, flags, beat, beats, length, at, room = struct.unpack("<4B3I", r)
-        return {"state": state, "waits": bool(flags & 1), "drums": bool(flags & 2), "undo": bool(flags & 4), "undone": bool(flags & 8), "left_out": bool(flags & 16), "beat": beat, "beats": beats, "length": length, "at": at,
+        return {"state": state, "waits": bool(flags & 1), "drums": bool(flags & 2), "undo": bool(flags & 4), "undone": bool(flags & 8), "left_out": bool(flags & 16), "stored": bool(flags & 32), "beat": beat, "beats": beats, "length": length, "at": at,
                 "room": room}
 
     def looper_press(self, button: int):

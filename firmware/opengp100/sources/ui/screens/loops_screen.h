@@ -35,7 +35,8 @@ typedef enum gp100_loop_result {
     GP100_LOOP_RESULT_CHANGED,  /* the loop was changed while it was saved */
     GP100_LOOP_RESULT_DAMAGED,
     GP100_LOOP_RESULT_FAILED,
-    GP100_LOOP_RESULT_NO_LOOP
+    GP100_LOOP_RESULT_NO_LOOP,
+    GP100_LOOP_RESULT_ALREADY   /* it is saved already */
 } gp100_loop_result_t;
 
 typedef struct gp100_loops_screen {
@@ -49,11 +50,16 @@ typedef struct gp100_loops_screen {
     uint8_t job;                /* gp100_loop_job_t that runs */
     uint8_t percent;
     uint8_t result;             /* of the last job, until the next event */
-    uint32_t saved_revision;    /* the looper's revision that is in the storage */
+    uint32_t fetched_revision;  /* the looper's revision that the computer has */
+    uint32_t stored_revision;   /* the one that is in the storage as entry stored_id; 0 = none */
+    uint32_t stored_id;
 } gp100_loops_screen_t;
 
 /* The storage, for all screens; NULL = there is none. */
 void gp100_loops_screen_set_store(const gp100_user_store_t *store);
+
+/* The loop in the looper is in the storage as it is: saving it once more would only take room. */
+bool gp100_loops_screen_is_stored(const gp100_loops_screen_t *screen, const gp100_looper_engine_t *looper);
 
 void gp100_loops_screen_open(gp100_loops_screen_t *screen);
 /* True if the list took the event; the footswitches go on to the Looper unless a job runs. */

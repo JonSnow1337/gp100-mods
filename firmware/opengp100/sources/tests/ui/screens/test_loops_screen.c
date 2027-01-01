@@ -92,8 +92,21 @@ int main(void)
     s_looper.revision = 5u;
     assert(press(GP100_BUTTON_PARA) && asked(NULL) == GP100_LOOP_JOB_NONE && s_screen.confirm == GP100_LOOP_JOB_LOAD);
     assert(press(GP100_BUTTON_PARA) && asked(NULL) == GP100_LOOP_JOB_LOAD);
-    s_screen.saved_revision = 5u;
+    s_screen.fetched_revision = 5u;
     assert(press(GP100_BUTTON_PARA) && asked(NULL) == GP100_LOOP_JOB_LOAD);
+
+    /* On the computer only: it can still be saved here. In the storage: not twice. After an overdub, or without the entry: again. */
+    turn(-5);
+    assert(press(GP100_BUTTON_PARA) && asked(NULL) == GP100_LOOP_JOB_SAVE);
+    s_screen.stored_revision = 5u;
+    s_screen.stored_id = 3u;
+    assert(press(GP100_BUTTON_PARA) && asked(NULL) == GP100_LOOP_JOB_NONE && s_screen.result == GP100_LOOP_RESULT_ALREADY);
+    assert(press(GP100_BUTTON_SAVE) && asked(NULL) == GP100_LOOP_JOB_NONE && s_screen.open);
+    s_looper.revision = 6u;
+    assert(press(GP100_BUTTON_PARA) && asked(NULL) == GP100_LOOP_JOB_SAVE);
+    s_looper.revision = 5u;
+    s_screen.stored_id = 0u;
+    assert(press(GP100_BUTTON_PARA) && asked(NULL) == GP100_LOOP_JOB_SAVE);
 
     /* While something runs only EXIT does something. */
     s_screen.job = GP100_LOOP_JOB_SAVE;

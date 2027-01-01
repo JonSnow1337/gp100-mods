@@ -385,6 +385,7 @@ static gp100_sysex_live_status_t handle_read(
         }
         if (request->address == GP100_OG_EDIT_READ_LOOPER) {
             return gp100_og_edit_read_looper(request, &runtime->looper, gp100_ui_runtime_has_looper(), runtime->ui.drum_enabled,
+                                             gp100_loops_screen_is_stored(&runtime->ui.loops, &runtime->looper),
                                              response, response_capacity, response_length) == GP100_OG_EDIT_RESPONSE
                 ? GP100_SYSEX_LIVE_RESPONSE : GP100_SYSEX_LIVE_UNHANDLED;
         }

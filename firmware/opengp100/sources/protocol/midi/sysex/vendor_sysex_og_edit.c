@@ -150,7 +150,7 @@ void gp100_og_edit_set_pedal_reader(gp100_og_edit_pedal_reader_t reader)
 }
 
 gp100_og_edit_result_t gp100_og_edit_read_looper(
-    const gp100_sysex_view_t *request, const gp100_looper_engine_t *looper, bool available, bool drums_play,
+    const gp100_sysex_view_t *request, const gp100_looper_engine_t *looper, bool available, bool drums_play, bool stored,
     uint8_t *response, size_t capacity, size_t *length)
 {
     uint8_t out[17];
@@ -167,7 +167,7 @@ gp100_og_edit_result_t gp100_og_edit_read_looper(
     out[0] = GP100_OG_EDIT_OK;
     out[1] = (uint8_t)looper->state;
     out[2] = (uint8_t)((looper->count_in_wait ? 1u : 0u) | (drums_play ? 2u : 0u) | (gp100_looper_can_undo(looper) ? 4u : 0u) |
-                       (looper->undo_done != looper->undo_requested ? 8u : 0u) | (available ? 0u : 16u));
+                       (looper->undo_done != looper->undo_requested ? 8u : 0u) | (available ? 0u : 16u) | (stored ? 32u : 0u));
     out[3] = looper->count_in_beat;
     out[4] = looper->count_in_beats;
     memcpy(out + 5, frames, sizeof(frames));
