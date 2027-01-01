@@ -702,6 +702,9 @@ bool gp100_play_screen_default_theme(
 
 /* ---- Drawing ---- */
 
+/* The two footswitch boxes in Stomp and Momentary mode. */
+enum { kBoxTop = 53, kBoxHeight = 30, kBoxWidth = 76 };
+
 static void draw_pedal(const gp100_kit_t *k, int x, int y, int width, const gp100_play_effect_t *pedal, uint16_t behind,
                        const gp100_play_screen_theme_t *theme)
 {
@@ -751,7 +754,7 @@ static void draw_stomp_knob(const gp100_kit_t *k, float x, float y, bool second)
 static void draw_stomp_side(const gp100_kit_t *k, const gp100_play_screen_snapshot_t *snapshot, size_t sw, int left,
                             const gp100_play_screen_theme_t *theme)
 {
-    enum { kTop = 38, kHeight = 44, kWidth = 76, kColumns = 4 };
+    enum { kTop = kBoxTop, kHeight = kBoxHeight, kWidth = kBoxWidth, kColumns = 4, kGap = 2 };
     const int count = snapshot->stomp_count[sw];
     const gp100_play_effect_t *first = NULL;
     for (int i = 0; i < count && first == NULL; ++i)
@@ -763,38 +766,38 @@ static void draw_stomp_side(const gp100_kit_t *k, const gp100_play_screen_snapsh
 
     gp100_round_box(k->c, (float)left, kTop, kWidth, kHeight, 6.0f, 0.0f, fill, 255u);
     if (lit) gp100_round_box(k->c, (float)left, kTop, kWidth, kHeight, 6.0f, 1.6f, color, 255u);
-    gp100_kit_footswitch(k, left + 11, kTop + 11, sw == 1u, lit ? color : k->muted);
+    gp100_kit_footswitch(k, left + 11, kTop + kHeight / 2, sw == 1u, lit ? color : k->muted);
     if (count == 0) {
-        (void)gp100_kit_text(k, GP100_KIT_TEXT, left + kWidth / 2, kTop + 18, "Empty", 50, SMOOTH_CENTER, k->muted);
+        (void)gp100_kit_text(k, GP100_KIT_TEXT, left + 46, kTop + 12, "Empty", 50, SMOOTH_CENTER, k->muted);
         return;
     }
     const int columns = count < kColumns ? count : kColumns;
     const int rows = count > kColumns ? 2 : 1;
-    const int width = columns < 2 ? 27 : columns == 2 ? 24 : columns == 3 ? 17 : 13;
+    const int width = columns < 2 ? 15 : columns == 2 ? 22 : columns == 3 ? 17 : rows == 2 ? 12 : 13;
     const int height = (width * 25 + 13) / 27;
     const int shown = count <= 2 * kColumns ? count : count < 2 * kColumns + 9 ? 2 * kColumns - 1 : 2 * kColumns - 2;
     const int inner = left + 21, room = kWidth - 24;
     const bool named = count == 1 && first != NULL;
-    const int y = kTop + (kHeight - rows * height - (rows - 1) * 3 - (named ? 9 : 0)) / 2;
+    const int y = kTop + (kHeight - rows * height - (rows - 1) * kGap - (named ? 9 : 0)) / 2;
     for (int i = 0; i < shown; ++i) {
         const gp100_play_effect_t *pedal = &snapshot->stomp_effects[sw][i];
         const int row = i / kColumns;
         const int in_row = shown < count ? kColumns : shown - row * kColumns < kColumns ? shown - row * kColumns : kColumns;
-        const int x = named ? left + (kWidth - width) / 2 : inner + (room - in_row * width - (in_row - 1)) / 2 + (i % kColumns) * (width + 1);
-        draw_pedal(k, x, y + row * (height + 3), width, pedal, fill, theme);
-        if (pedal->knob) draw_stomp_knob(k, (float)(x + width) - 1.0f, (float)(y + row * (height + 3)) + 2.0f, pedal->knob_second);
+        const int x = named ? left + 46 - width / 2 : inner + (room - in_row * width - (in_row - 1)) / 2 + (i % kColumns) * (width + 1);
+        draw_pedal(k, x, y + row * (height + kGap), width, pedal, fill, theme);
+        if (pedal->knob) draw_stomp_knob(k, (float)(x + width) - 1.0f, (float)(y + row * (height + kGap)) + (rows == 2 ? 4.0f : 2.0f), pedal->knob_second);
         if (count > 1 && stomp_lit(pedal))
-            gp100_blend_rect(k->c, x + 2, y + row * (height + 3) + height, width - 4, 1, gp100_kit_ink(k, GP100_UI_ACCENT), 255u);
+            gp100_blend_rect(k->c, x + 2, y + row * (height + kGap) + height, width - 4, 1, gp100_kit_ink(k, GP100_UI_ACCENT), 255u);
     }
     if (shown < count) {
         char more[8] = "+";
         (void)gp100_kit_number(more + 1, (unsigned)(count - shown));
-        (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, (inner + (shown - kColumns) * (width + 1) + left + kWidth) / 2 - 1, y + height + 6, more, 26, SMOOTH_CENTER, k->fg);
+        (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, (inner + (shown - kColumns) * (width + 1) + left + kWidth) / 2 - 1, y + height + kGap + 2, more, 26, SMOOTH_CENTER, k->fg);
     }
     if (named) {
         const char *name = gp100_effect_algorithm_short_name(first->family, first->algorithm);
         if (name == NULL) name = family_labels[first->family];
-        (void)gp100_kit_text(k, GP100_KIT_TEXT, left + kWidth / 2, y + height + 2, name, kWidth - 2, SMOOTH_CENTER, lit ? k->fg : k->muted);
+        (void)gp100_kit_text(k, GP100_KIT_TEXT, left + 46, y + height + 1, name, 54, SMOOTH_CENTER, lit ? k->fg : k->muted);
     }
 }
 
@@ -809,13 +812,13 @@ static void draw_stock_side(const gp100_kit_t *k, const gp100_play_screen_snapsh
         if (!any) lit = snapshot->effect_enabled[family];
         any = true;
     }
-    gp100_round_box(k->c, (float)left, 38.0f, 76.0f, 44.0f, 6.0f, 0.0f, k->panel, 255u);
-    if (lit) gp100_round_box(k->c, (float)left, 38.0f, 76.0f, 44.0f, 6.0f, 1.6f, gp100_kit_ink(k, GP100_UI_ACCENT), 255u);
-    gp100_kit_footswitch(k, left + 11, 49, sw == 1u, k->muted);
+    gp100_round_box(k->c, (float)left, kBoxTop, kBoxWidth, kBoxHeight, 6.0f, 0.0f, k->panel, 255u);
+    if (lit) gp100_round_box(k->c, (float)left, kBoxTop, kBoxWidth, kBoxHeight, 6.0f, 1.6f, gp100_kit_ink(k, GP100_UI_ACCENT), 255u);
+    gp100_kit_footswitch(k, left + 11, kBoxTop + 9, sw == 1u, k->muted);
     for (size_t i = 0u; i < GP100_PLAY_STOMP_ASSIGNMENTS_PER_SWITCH; ++i) {
         const uint16_t family = snapshot->stomp_family[sw][i];
         if (family == GP100_PLAY_UNASSIGNED_FAMILY) continue;
-        (void)gp100_kit_text(k, GP100_KIT_SMALL, left + 15 + (int)i * 23, 66, family_labels[family], 24, SMOOTH_CENTER,
+        (void)gp100_kit_text(k, GP100_KIT_SMALL, left + 15 + (int)i * 23, kBoxTop + 19, family_labels[family], 24, SMOOTH_CENTER,
                                 snapshot->effect_enabled[family] ? gp100_kit_ink(k, theme->effect_rgb565[family]) : k->muted);
     }
 }
@@ -823,16 +826,14 @@ static void draw_stock_side(const gp100_kit_t *k, const gp100_play_screen_snapsh
 static void draw_stomp_mode(const gp100_kit_t *k, const gp100_play_screen_snapshot_t *snapshot, const char *code,
                             const gp100_play_screen_theme_t *theme)
 {
-    /* One font for every name. In the middle, or beside the EXP pedal (left) and the drum bars (right) when it is long. */
-    const int from = snapshot->expression_active ? 26 : 3, to = snapshot->drum_enabled ? 137 : 157;
-    const int code_width = gp100_smooth_width(GP100_KIT_TEXT, code) + 4;
-    int name_width = gp100_smooth_width(GP100_KIT_TEXT, snapshot->preset_name);
-    if (name_width > to - from - code_width) name_width = to - from - code_width;
-    int x = 80 - (code_width + name_width) / 2;
-    if (x + code_width + name_width > to) x = to - code_width - name_width;
-    if (x < from) x = from;
-    (void)gp100_smooth_text(k->c, GP100_KIT_TEXT, x, 18, code, 40, SMOOTH_LEFT, gp100_kit_ink(k, GP100_UI_ACCENT));
-    (void)gp100_smooth_text(k->c, GP100_KIT_TEXT, x + code_width, 18, snapshot->preset_name, name_width, SMOOTH_LEFT, k->fg);
+    /* As in Patch mode: the number large in the middle, a little to the left when there is a tag in the corner. Names that
+     * are too wide for the large letters get smaller ones; a warning below (see draw_chain_lights) needs the name higher up. */
+    const bool tag = snapshot->io_warning != NULL || snapshot->usb_shed != 0u;
+    const bool warning = snapshot->io_warning != NULL || snapshot->unavailable_effects;
+    const bool wide = gp100_smooth_width(GP100_KIT_BIG, snapshot->preset_name) > 155;
+    (void)gp100_smooth_text(k->c, GP100_KIT_HUGE, tag ? 75 : 80, 3, code, 100, SMOOTH_CENTER, gp100_kit_ink(k, GP100_UI_ACCENT));
+    (void)gp100_kit_text(k, wide ? GP100_KIT_MEDIUM : GP100_KIT_BIG, 80, (warning ? 28 : 30) + (wide ? 2 : 0),
+                         snapshot->preset_name, 154, SMOOTH_CENTER, k->fg);
     for (size_t sw = 0u; sw < GP100_PLAY_STOMP_SWITCH_COUNT; ++sw) {
         const int left = sw == 0u ? 3 : 81;
         if (snapshot->native) draw_stomp_side(k, snapshot, sw, left, theme);
@@ -939,11 +940,11 @@ bool gp100_play_screen_render(
     int x = 4;
     if (snapshot->locked) {
         gp100_kit_padlock(&k, 8, 7, 1, accent, false);
-        x = 15 + gp100_kit_text(&k, GP100_KIT_TEXT, 15, 3, "Locked", 60, SMOOTH_LEFT, accent) + 4;
+        x = patch ? 15 + gp100_kit_text(&k, GP100_KIT_TEXT, 15, 3, "Locked", 60, SMOOTH_LEFT, accent) + 4 : 17;
     }
     if (snapshot->preset_modified) {
         gp100_disc(canvas, (float)x + 2.0f, 7.0f, 2.0f, accent, 255u);
-        if (!snapshot->locked) (void)gp100_kit_text(&k, GP100_KIT_TEXT, x + 7, 3, "Unsaved", 60, SMOOTH_LEFT, k.muted);
+        if (patch && !snapshot->locked) (void)gp100_kit_text(&k, GP100_KIT_TEXT, x + 7, 3, "Unsaved", 60, SMOOTH_LEFT, k.muted);
     }
     gp100_kit_tags(&k, NULL, snapshot->io_warning != NULL, snapshot->usb_shed);
     if (patch) {
@@ -951,12 +952,12 @@ bool gp100_play_screen_render(
     } else {
         draw_stomp_mode(&k, snapshot, code, theme);
     }
-    draw_chain_lights(&k, snapshot, patch ? 77 : 32, theme);
-    if (snapshot->expression_active) draw_pedal(&k, 5, 12, 19, &snapshot->expression_pedal, k.bg, theme);
+    draw_chain_lights(&k, snapshot, patch ? 77 : 48, theme);
+    if (snapshot->expression_active) draw_pedal(&k, 5, 12, patch ? 19 : 17, &snapshot->expression_pedal, k.bg, theme);
     if (snapshot->drum_enabled) {
         static const uint8_t bars[4] = {6u, 13u, 9u, 11u};
         for (int i = 0; i < 4; ++i)
-            gp100_blend_rect(canvas, 139 + i * 4, 29 - bars[i], 3, bars[i], gp100_kit_ink(&k, GP100_UI_MODE_DRUM_COLOR), 255u);
+            gp100_blend_rect(canvas, 139 + i * 4, (patch ? 29 : 27) - bars[i], 3, bars[i], gp100_kit_ink(&k, GP100_UI_MODE_DRUM_COLOR), 255u);
     }
     draw_controls(&k, snapshot);
 
