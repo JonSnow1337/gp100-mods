@@ -290,9 +290,9 @@ bool gp100_looper_screen_follow_drums(const gp100_looper_engine_t *engine,
     return true;
 }
 
-bool gp100_looper_screen_plus_undoes(const gp100_looper_engine_t *engine)
+bool gp100_looper_screen_hold_undoes(const gp100_looper_engine_t *engine)
 {
-    return engine != NULL && engine->undo_ready && engine->undo_done == engine->undo_requested &&
+    return engine != NULL && engine->undo_ready &&
            (engine->state == GP100_LOOPER_PLAYING || engine->state == GP100_LOOPER_OVERDUBBING);
 }
 
@@ -303,8 +303,7 @@ static bool undo_with_footswitch(gp100_looper_engine_t *engine)
         !gp100_looper_handle_event(engine, GP100_LOOPER_PLAY, NULL)) {
         return false;
     }
-    engine->undo_by_footswitch = gp100_looper_undo(engine);
-    return engine->undo_by_footswitch;
+    return gp100_looper_undo(engine);
 }
 
 bool gp100_looper_screen_press(gp100_looper_engine_t *engine, const gp100_settings_record_t *settings,
@@ -424,10 +423,7 @@ gp100_looper_event_result_t gp100_looper_screen_handle_event(
             : GP100_LOOPER_EVENT_SETTINGS_CHANGED;
     }
     if (decoded.kind == GP100_UI_CONTROL_FOOTSWITCH_PAIR) {
-        if (engine->undo_by_footswitch) {   /* + came down first: both together leave, they do not undo */
-            engine->undo_by_footswitch = false;
-            (void)gp100_looper_undo(engine);
-        }
+        engine->stop_on_release = false;    /* + came down first: both together leave, they do not stop */
         if (decoded.action != GP100_BUTTON_RELEASE) {
             return GP100_LOOPER_EVENT_UNHANDLED;
         }
@@ -465,9 +461,29 @@ gp100_looper_event_result_t gp100_looper_screen_handle_event(
         return GP100_LOOPER_EVENT_ENGINE_ACTION;
     }
     if (decoded.control == GP100_BUTTON_FOOTSWITCH_PLUS) {
-        engine->undo_by_footswitch = false;
-        if (decoded.action == GP100_BUTTON_PRESS && gp100_looper_screen_plus_undoes(engine)) {
+        /* With an overdub to take back, a tap stops only when + comes up again: holding undoes or redoes. */
+        const bool pending = engine->stop_on_release;
+        engine->stop_on_release = false;
+        if (decoded.action == GP100_BUTTON_PRESS && gp100_looper_screen_hold_undoes(engine)) {
+            engine->stop_on_release = true;
+            return GP100_LOOPER_EVENT_UNHANDLED;
+        }
+        /* Holding clears only a loop that had stopped before + went down. */
+        if (decoded.action == GP100_BUTTON_PRESS) {
+            engine->hold_clears = engine->state == GP100_LOOPER_IDLE || engine->state == GP100_LOOPER_STOPPED;
+        }
+        if (!pending && decoded.action == GP100_BUTTON_HOLD && !engine->hold_clears) {
+            return GP100_LOOPER_EVENT_UNHANDLED;
+        }
+        if (pending && decoded.action == GP100_BUTTON_HOLD) {
+            if (!gp100_looper_screen_hold_undoes(engine)) {
+                return GP100_LOOPER_EVENT_UNHANDLED;
+            }
             return undo_with_footswitch(engine) ? GP100_LOOPER_EVENT_ENGINE_ACTION : GP100_LOOPER_EVENT_INVALID;
+        }
+        if (pending && decoded.action == GP100_BUTTON_RELEASE) {
+            return gp100_looper_screen_press(engine, settings, GP100_LOOPER_BUTTON_STOP, clear_feedback)
+                ? GP100_LOOPER_EVENT_ENGINE_ACTION : GP100_LOOPER_EVENT_INVALID;
         }
     }
     if (decoded.control == GP100_BUTTON_FOOTSWITCH_PLUS &&
@@ -667,7 +683,13 @@ static void draw_cards(const gp100_kit_t *k, const gp100_looper_screen_snapshot_
     case GP100_LOOPER_PLAYING: draw_card(k, false, "DUB", false, red); break;
     default: draw_card(k, false, "PLAY", false, blue); break;
     }
-    if (gp100_looper_screen_plus_undoes(engine)) draw_card(k, true, "UNDO", false, GP100_UI_ACCENT);
+    if (gp100_looper_screen_hold_undoes(engine)) {   /* tap / hold, in two small lines */
+        draw_card(k, true, NULL, false, GP100_UI_ACCENT);
+        (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, 127, 62, "STOP", 54, SMOOTH_CENTER, k->fg);
+        (void)gp100_smooth_text(k->c, GP100_KIT_SMALL, 127, 71,
+                                engine->undo_done != engine->undo_requested ? "Hold: redo" : "Hold: undo",
+                                54, SMOOTH_CENTER, k->fg);
+    }
     else if (engine->state == GP100_LOOPER_IDLE && engine->recorded_samples == 0u) draw_card(k, true, NULL, false, 0u);
     else if (engine->state == GP100_LOOPER_IDLE || engine->state == GP100_LOOPER_STOPPED) draw_card(k, true, "Hold: clear", true, 0u);
     else draw_card(k, true, "STOP", false, 0u);

@@ -26,7 +26,7 @@ static const guide_page_t pages[GP100_GUIDE_PAGE_COUNT] = {
                 {"[EDIT] hold", "delete letter"}, {"[SAVE]", "store it"}}},
     {"Footswitches", {{"[-] [+]", "preset or effect"}, {"[-] hold", "Patch / Stomp"}, {"[- +] tap", "tuner"},
                       {"[- +] hold", "looper"}, {"[GLOBAL]", "Momentary"}}},
-    {"Loop + drums", {{"[-]", "record, play, dub"}, {"[+]", "stop or undo"}, {"[+] hold", "clear the loop"},
+    {"Loop + drums", {{"[-]", "record, play, dub"}, {"[+]", "stop"}, {"[+] hold", "undo / clear"},
                       {"[DRUM]", "drums on / off"}, {"[DRUM] hold", "drum screen"}, {"[EDIT]", "count-in, sync"}}},
     {"Knob lock", {{"[PARA] hold", "lock, in Play"}, {"[PARA] hold", "unlock again"}, {"[-] [+]", "still work"},
                    {"EXP", "still works"}}},

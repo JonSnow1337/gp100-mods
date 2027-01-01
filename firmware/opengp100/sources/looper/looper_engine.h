@@ -74,7 +74,8 @@ typedef struct gp100_looper_engine {
     bool undo_ready;                /* there is an overdub to take back */
     bool undo_done;                 /* it is taken back: the next undo brings it back */
     bool undo_requested;
-    bool undo_by_footswitch;        /* footswitch + did it and is still down: both footswitches together take it back */
+    bool hold_clears;               /* footswitch + went down with the loop stopped: holding it clears */
+    bool stop_on_release;           /* footswitch + is down: it stops when it comes up, unless held (undo) */
     uint16_t seam_frames_remaining;
     int32_t seam_from_left;
     int32_t seam_from_right;
