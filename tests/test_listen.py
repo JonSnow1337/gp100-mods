@@ -320,6 +320,15 @@ def test_a_problem_is_shown_and_can_be_tried_again(sound, qapp):                
     assert wait_for(lambda: not sound.on, qapp) and window.text.text() == "The sound on this computer stopped."
 
 
+def test_an_output_that_another_program_has_is_told_in_plain_words():
+    import errno
+    busy = OSError(errno.EBUSY, "The device is in use (0x8889000A)")
+    busy.filename = "headphones"
+    assert L.explain(busy, L.PEDAL).startswith("Another program has the sound output for itself")
+    busy.filename = L.PEDAL
+    assert "recording from the pedal" in L.explain(busy, L.PEDAL)
+
+
 def test_an_update_of_the_pedal_stops_it(qapp):                                                     # noqa: F811
     from gp100mods.app.editor_page import EditorPage
     from test_editor_sync import Pedal

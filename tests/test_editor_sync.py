@@ -106,6 +106,32 @@ def test_a_knob_turned_right_after_save_keeps_its_value(page, qapp):            
     assert page.save_btn.isEnabled() and "Unsaved" in page.state_label.text()
 
 
+def test_a_late_answer_does_not_put_back_what_was_changed_since(page, qapp):                       # noqa: F811
+    block, seen = page.patch.blocks[0], []
+    took = page._take_over
+
+    def take_over(now):
+        took(now)
+        seen.append((page.level_spin.value(), page.patch.level, page.tempo_spin.value(), page.name_edit.text(), page.patch.blocks[0].enabled))
+    page._take_over = take_over
+    page.fake.delay = .01
+    page.chain.tiles[0].switch.click()                     # four changes, and every one is answered with the whole preset
+    page.level_spin.setValue(77)
+    page._send_fields()
+    page.tempo_spin.setValue(151)
+    page.name_edit.setText("Late")
+    page.name_edit.textEdited.emit("Late")
+    page._send_fields()
+    page._toggle(block, True)
+    assert wait_for(lambda: len(seen) >= 3 and not page.on_way, qapp)
+    assert set(seen) == {(77, 77, 151, "Late", True)}
+    assert struct.unpack_from("<H", page.fake.record, 0x274)[0] == 77 and bytes(page.fake.record[2:6]) == b"Late"
+    page.fake.delay = 0
+    page.fake.record[2:6] = b"Foot"                        # and then the page follows the pedal again
+    page.fake.modified = True
+    assert wait_for(lambda: page.name_edit.text() == "Foot", qapp)
+
+
 def test_a_value_the_pedal_clamps_or_refuses_is_corrected(page, qapp):                              # noqa: F811
     page.fake.refuse[P.SET_PARAM] = 4
     before = page.knobs[0].value()

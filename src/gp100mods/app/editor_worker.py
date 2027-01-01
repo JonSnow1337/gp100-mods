@@ -83,6 +83,7 @@ class EditorWorker(QObject):
     slotNameLoaded = Signal(int, str)
     applied = Signal(int, int, float)     # block id, parameter index, value the pedal applied
     refused = Signal(int, int)            # the same, for a value the pedal did not take
+    answered = Signal(object)             # "fields", or the id of a block that was switched: done or refused, the patch that follows knows of it
     blocksRemoved = Signal(object)        # block ids
     blocksAdded = Signal(object, object)  # positions, (record, status) or None if nothing was added
     synced = Signal()                     # everything asked for before `sync` is done and was told
@@ -212,10 +213,10 @@ class EditorWorker(QObject):
 
     SWITCHED = tr("The pedal switched to another preset. Nothing was changed.")
 
-    def _edit(self, fn, preset=None, switched=SWITCHED, known=lambda: None, again=True) -> bool:
+    def _edit(self, fn, preset=None, switched=SWITCHED, known=lambda: None, again=True, key=None) -> bool:
         """Make one change to the patch, then send the window what the pedal has now, also after a refusal: it may already show the
         change. `preset`: the change was meant for this preset, and the pedal may have switched since (a footswitch). `known()`: the
-        record, if `fn` has read it after its last change. `again`: save() may do it once more."""
+        record, if `fn` has read it after its last change. `again`: save() may do it once more. `key`: for `answered`."""
         if self.client is None:
             return False
         problem = ""
@@ -232,6 +233,8 @@ class EditorWorker(QObject):
         except (TimeoutError, OSError, RuntimeError) as e:
             self._lost(e)
             return False
+        if key is not None:
+            self.answered.emit(key)
         read = self._send_patch(known())
         if problem and self.client is not None:
             self.failed.emit(problem)              # last: a new patch clears the window's message
@@ -360,7 +363,7 @@ class EditorWorker(QObject):
 
     @Slot(int, int, bool)
     def set_enabled(self, preset, block, on):
-        self._edit(lambda: self.client.set_enabled(block, on), preset)
+        self._edit(lambda: self.client.set_enabled(block, on), preset, key=block)
 
     @Slot(int, int, int)
     def set_footswitch(self, preset, block, value):
@@ -1377,4 +1380,4 @@ class EditorWorker(QObject):
 
     @Slot(int, str, int, int)
     def set_fields(self, preset, name, level, tempo):
-        self._edit(lambda: self.client.set_fields(name, level, tempo), preset)
+        self._edit(lambda: self.client.set_fields(name, level, tempo), preset, key="fields")

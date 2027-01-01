@@ -186,7 +186,8 @@ class Studio(QObject):
     def _recorder_failed(self, text):
         if self.recorder is None:
             return
-        self.recorder, self.error = None, tr(text)
+        recorder, self.recorder, self.error = self.recorder, None, tr(text)
+        recorder.stop()                                              # the message may be a late one, of the recorder before this one
         self.owners.clear()
         self.taps.clear()
         self.wholes.clear()

@@ -403,6 +403,8 @@ def explain(error: OSError, name: str) -> str:
                     "your microphone.")
         return ("The pedal does not send its sound. Is its USB sound card switched off in the Editor's settings? "
                 f"({error.strerror})")
+    if error.errno == errno.EBUSY:
+        return "Another program has the sound output for itself. Close it, or choose another output."
     return f"The computer's sound output does not work: {error.strerror}."
 
 

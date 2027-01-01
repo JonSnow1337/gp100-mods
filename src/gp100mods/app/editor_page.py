@@ -172,6 +172,7 @@ class EditorPage(QWidget):
         self.pending_inserts = 0
         self.pending = {}                   # (block id, parameter index) -> value: knob changes that are not sent yet
         self.sent = {}                      # the same key -> how many sent changes the pedal has not answered yet
+        self.on_way = {}                    # "fields" (name, level, tempo) or the id of a block that was switched -> changes without an answer yet
         self.knobs = {}                     # parameter index -> knob, switch or list (of the selected block)
         self.firmware_version = ""
         self.protocol = 0                   # what the pedal speaks (2 = chain + expression editing)
@@ -269,6 +270,7 @@ class EditorPage(QWidget):
         w.slotNameLoaded.connect(self._on_slot_name)
         w.applied.connect(self._on_applied)
         w.refused.connect(self._on_refused)
+        w.answered.connect(self._on_answered)
         w.blocksRemoved.connect(self._on_removed)
         w.blocksAdded.connect(self._blocks_added)
         w.patchOpened.connect(self._patch_opened)
@@ -1161,6 +1163,7 @@ class EditorPage(QWidget):
         self.fields_timer.stop()
         self.pending.clear()
         self.sent.clear()
+        self.on_way.clear()
         self.fields_edited.clear()
         self.pending_exp = None
         self.pending_switch = None
@@ -1382,7 +1385,7 @@ class EditorPage(QWidget):
             self.poll_next = 0.0
             QTimer.singleShot(0, self, self._poll_state)
         self._show_output(status)
-        if (self.pending or self.sent or self.pending_exp or self.pending_switch or self.pending_inserts
+        if (self.pending or self.sent or self.on_way or self.pending_exp or self.pending_switch or self.pending_inserts
                 or self.fields_edited or (asked or now) < self.last_edit + EDIT_S):
             self.told = True
             return                                           # an answer that may predate our own change: ask again soon
@@ -1462,10 +1465,15 @@ class EditorPage(QWidget):
         return [block.view(p) for p in block.effect.params] if block and block.effect else []
 
     def _keep_newer_edits(self, now):
-        """`now` was read before the pedal got the knob changes that are still on their way: they win. The worker answers in order, so
+        """`now` was read before the pedal got the changes that are still on their way: they win. The worker answers in order, so
         a change without an answer is newer than any patch that arrives."""
         old = {b.id: b for b in self.patch.blocks} if self.patch else {}
         new = {b.id: b for b in now.blocks}
+        for id_ in self.on_way:
+            if id_ in old and id_ in new:
+                new[id_].enabled = old[id_].enabled
+        if "fields" in self.on_way and self.patch:
+            now.name, now.level, now.tempo = self.patch.name, self.patch.level, self.patch.tempo
         for key in {*self.pending, *self.sent}:
             block, index = key
             a, b = old.get(block), new.get(block)
@@ -2042,6 +2050,7 @@ class EditorPage(QWidget):
         self.patch.name, self.patch.level, self.patch.tempo = name, level, tempo
         self.modified = True
         self._update_state()
+        self._send_counted("fields")
         self._setFields.emit(self.position, name, level, tempo)
 
     def _clear_knobs(self):
@@ -2251,7 +2260,16 @@ class EditorPage(QWidget):
         block.enabled = on
         self.modified = True
         self._update_state()
+        self._send_counted(block.id)
         self._setEnabled.emit(self.position, block.id, on)
+
+    def _send_counted(self, key):
+        self.on_way[key] = self.on_way.get(key, 0) + 1
+
+    def _on_answered(self, key):
+        left = self.on_way.pop(key, 0) - 1
+        if left > 0:
+            self.on_way[key] = left
 
     def _effect_chosen(self, row):
         block = self.patch.blocks[self.selected]

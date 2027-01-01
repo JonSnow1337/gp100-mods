@@ -418,6 +418,8 @@ class BeatBar(QWidget):
         if self._to_pedal():
             if not self.problem.check():
                 return                                        # it asks again by itself
+            if self.player is not None:                       # the output has just come back: `problem.changed` has started it already
+                return
         else:
             self.problem.leave()
             self.problem.hide()
