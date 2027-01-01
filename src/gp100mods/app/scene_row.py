@@ -1,7 +1,7 @@
 """The scenes of the song that plays, as buttons under the chain. A preset without scenes has no such row."""
 from __future__ import annotations
 
-from PySide6.QtCore import Signal
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QHBoxLayout, QPushButton, QWidget
 
 from gp100mods.editor import scenes
@@ -14,6 +14,7 @@ from .widgets import label
 class SceneRow(QWidget):
     chosen = Signal(int)                                      # the position of the preset
     addAsked = Signal()
+    menuAsked = Signal(int, object)                           # right click: the preset, and where on the screen
 
     def __init__(self):
         super().__init__()
@@ -26,6 +27,8 @@ class SceneRow(QWidget):
             b = QPushButton()
             b.setMinimumWidth(90)
             b.clicked.connect(lambda _checked=False, n=i: self.chosen.emit(self.positions[n]))
+            b.setContextMenuPolicy(Qt.CustomContextMenu)
+            b.customContextMenuRequested.connect(lambda at, n=i: self.menuAsked.emit(self.positions[n], self.buttons[n].mapToGlobal(at)))
             row.addWidget(b)
             self.buttons.append(b)
         self.add = QPushButton(tr("+ Add scene"))

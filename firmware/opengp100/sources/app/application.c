@@ -361,17 +361,18 @@ static bool GP100_ApplicationStorePresetOrder(const gp100_preset_order_t *next)
     return true;
 }
 
-static void GP100_PlaySong(uint16_t position, uint16_t *first, uint16_t *count)
+static uint16_t GP100_PlaySong(uint16_t position, uint8_t positions[GP100_SONG_SCENES])
 {
-    if (position < GP100_USER_PRESETS)
+    if (position >= GP100_USER_PRESETS)
     {
-        gp100_preset_order_song(&s_presetOrder, position, first, count);
+        return 0u;
     }
+    return gp100_preset_order_song(&s_presetOrder, position, positions);
 }
 
-static void GP100_ReadScenes(uint8_t marks[GP100_SCENE_MARK_BYTES])
+static uint16_t GP100_ReadScenes(uint16_t skip, uint8_t (*songs)[GP100_SONG_SCENES], uint16_t room)
 {
-    gp100_preset_order_scene_marks(&s_presetOrder, marks);
+    return gp100_preset_order_songs(&s_presetOrder, skip, songs, room);
 }
 
 static bool GP100_ApplicationSaveSysExPreset(uint16_t userIndex)
@@ -1037,7 +1038,7 @@ static void GP100_ApplicationServiceCalibrationAndOrder(void)
     gp100_expression_calibration_values_t values;
     uint8_t from;
     uint8_t to;
-    uint8_t marks[GP100_SCENE_MARK_BYTES];
+    uint8_t song[GP100_SONG_SCENES];
 
     if (gp100_og_edit_take_calibration(&values) && GP100_ApplicationSaveCalibration(&values))
     {
@@ -1059,11 +1060,11 @@ static void GP100_ApplicationServiceCalibrationAndOrder(void)
             ++s_status.persistence_errors;
         }
     }
-    if (gp100_og_edit_take_scenes(marks))
+    if (gp100_og_edit_take_song(song))
     {
         gp100_preset_order_t next = s_presetOrder;
-        gp100_preset_order_set_scene_marks(&next, marks);
-        if (!s_runtime.ui.global.reorder.moving && GP100_ApplicationStorePresetOrder(&next))
+        if (!s_runtime.ui.global.reorder.moving && gp100_preset_order_set_song(&next, song) &&
+            GP100_ApplicationStorePresetOrder(&next))
         {
             ++s_status.sysex_writes;
             s_sysexUiUpdates |= GP100_UI_UPDATE_REDRAW;
@@ -2356,13 +2357,8 @@ static bool GP100_ApplicationHandleEvent(const gp100_event_t *event)
     {
         gp100_preset_reorder_t *move = &s_runtime.ui.global.reorder;
         gp100_preset_order_t next = s_presetOrder;
-        uint16_t landed = move->cursor;
-        move->save_failed = !gp100_preset_order_move_song(&next, move->from, move->cursor, &landed) ||
+        move->save_failed = !gp100_preset_order_move(&next, move->from, move->cursor) ||
                             !GP100_ApplicationStorePresetOrder(&next);
-        if (!move->save_failed)
-        {
-            move->cursor = landed;
-        }
         move->moving = move->save_failed;
         if (move->save_failed)
         {

@@ -464,19 +464,24 @@ class Client:
             done((source, target))
         self._until(lambda: self.names(first, len(names)) == names)
 
-    def scenes(self) -> set | None:
-        """The positions of the presets that are a scene of the one above (editor/scenes.py). None = this firmware has no scenes."""
+    def scenes(self) -> list | None:
+        """The songs that have scenes (editor/scenes.py). None = this firmware has no scenes."""
         if self.hello(cached=True)["protocol"] < SCENES_PROTOCOL:
             return None
-        try:
-            r = self._call(READ_SCENES, READ)
-        except (PedalError, TimeoutError):               # a 17 from before the scenes: the question is unknown to it
-            return None
-        return scenes.from_bytes(r) if len(r) == scenes.MARK_BYTES else None
+        found, count = [], 1
+        while len(found) < count:
+            r = self._call(READ_SCENES, READ, [len(found)])
+            count, more = r[0], scenes.from_bytes(r[1:])
+            if not more:
+                break
+            found += more
+        return found
 
-    def set_scenes(self, marks):
-        self._call(SET_SCENES, WRITE, scenes.to_bytes(marks))
-        self._until(lambda: self.scenes() == scenes.counted(marks, self.preset_count))
+    def set_song(self, positions):
+        """These presets are one song now, in this order; one alone has no scenes any more."""
+        wanted = scenes.joined(self.scenes() or [], positions)
+        self._call(SET_SCENES, WRITE, scenes.to_bytes(positions))
+        self._until(lambda: self.scenes() == wanted)
 
     def factory_reset(self):
         """Erases the player's presets, cabinets and settings; the pedal restarts. It does not answer."""

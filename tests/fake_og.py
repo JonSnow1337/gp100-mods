@@ -53,7 +53,7 @@ class FakeOg:
         self.captures = [None] * 10          # slot -> capture file bytes
         self._stage = None                   # (slot, length, bytearray)
         self.fx_engine = 2                   # the recipe engine the fake firmware runs
-        self.scenes = set()                  # positions of the presets that are a scene of the one above; None = a 17 from before them
+        self.scenes = []                     # the songs that have scenes (gp100mods.editor.scenes)
         self.fx_slots = [None] * 16          # slot -> recipe blob (protocol 10)
         self._fx_stage = None
         self.fx_usage = {}                   # slot -> positions of presets that use it
@@ -481,7 +481,7 @@ class FakeOg:
             return bytes([1])
         self.stored.insert(target, self.stored.pop(source))
         self.position = model.moved_position(self.position, source, target)
-        self.scenes = self.scenes and scenes.moved(self.scenes, [(source, target)])
+        self.scenes = scenes.moved(self.scenes, [(source, target)])
         return bytes([0])
 
     # -- a firmware that says by itself what changed on it; only for a test that sets `notices`
@@ -519,10 +519,11 @@ class FakeOg:
                 hello += b"\0" + self.version.encode()       # which effect names it shows, then the firmware's version
             return hello
         if address == P.READ_SCENES:
-            return bytes([1]) if self.scenes is None or self.protocol < 17 else bytes([0]) + scenes.to_bytes(
-                {i for i in range(len(self.stored)) if scenes.song(self.scenes, i)[0] != i})
+            if self.protocol < 17 or len(raw) != 1:
+                return bytes([1])
+            return bytes([0, len(self.scenes)]) + b"".join(map(scenes.to_bytes, self.scenes[raw[0]:raw[0] + scenes.PAGE]))
         if address == P.SET_SCENES:
-            self.scenes = scenes.from_bytes(bytes(raw))
+            self.scenes = scenes.joined(self.scenes, scenes.from_bytes(bytes(raw))[0])
             return bytes([0])
         if address in (P.READ_PEDAL, P.SET_CALIBRATION, P.READ_LOOPER, P.LOOPER_BUTTON, P.MOVE_PRESET):
             return self._remote(address, bytes(raw)) if self.protocol >= P.REMOTE_PROTOCOL else bytes([1])

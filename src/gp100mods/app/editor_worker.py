@@ -10,7 +10,7 @@ import time
 from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 from gp100mods import loops
-from gp100mods.editor import loop_store, loudness, model, protocol, scenes
+from gp100mods.editor import loop_store, loudness, model, protocol
 from gp100mods.editor.history import copy, key
 from gp100mods.i18n import tr
 from gp100mods.music import riff
@@ -999,27 +999,18 @@ class EditorWorker(QObject):
         for source, target in done if self._draft else ():
             self._draft.preset = model.moved_position(self._draft.preset, source, target)
         self.presetsMoved.emit(done, rows)
-        return done
 
     def _tell_scenes(self):
         self.scenesLoaded.emit(self.client.scenes())
 
     @Slot(object)
-    def set_scenes(self, marks):
-        self._run(lambda: self.client.set_scenes(marks))
+    def set_song(self, positions):
+        self._run(lambda: self.client.set_song(positions))
         self._run(self._tell_scenes)                          # also after a refusal: what there is
 
-    @Slot(list, list, object)
-    def move_songs(self, moves, rows, marks):
-        """Moves, and then the scenes as they are to be. Were the moves cut short, each mark went with its preset."""
-        if self.move_presets(moves, rows) == [tuple(move) for move in moves]:
-            self.set_scenes(marks)
-        else:
-            self._run(self._tell_scenes)
-
-    @Slot(int, int, str, str, object, int, object)
-    def add_scene(self, back, source, expected, name, empty, place, marks):
-        """A copy of preset `source` under `name`, moved to `place` (counted with the empty slot still where it is), as a scene. Plays it then."""
+    @Slot(int, int, str, str, object, object)
+    def add_scene(self, back, source, expected, name, empty, group):
+        """A copy of preset `source` under `name` in the first of the slots that is empty, as the last scene of its song. Plays it then."""
         made = []
 
         def go():
@@ -1041,13 +1032,10 @@ class EditorWorker(QObject):
         if error or not made:
             self.failed.emit(error)
             return
-        slot = made[0]
-        target = place - (slot < place)
-        moves = [(slot, target)] if slot != target else []
-        self.move_songs(moves, [slot], scenes.moved(set(marks) - {slot}, moves) | {target})
+        self.set_song([*group, made[0]])
         if self.client is not None:
-            self.recall(target)
-            self.sceneAdded.emit(target)
+            self.recall(made[0])
+            self.sceneAdded.emit(made[0])
 
     @Slot(int, object, object, int, int)
     def copy_effect(self, back, slots, block, position, number):

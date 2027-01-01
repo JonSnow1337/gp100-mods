@@ -233,13 +233,14 @@ static uint16_t stepped_value(uint16_t value,
         : (uint16_t)(value - amount);
 }
 
-static uint16_t adjacent_preset(uint16_t logical_preset, bool increase)
+uint16_t gp100_play_adjacent_preset(uint16_t position, bool increase)
 {
-    const uint16_t count = GP100_USER_PRESETS;
-    if (increase) {
-        return logical_preset + 1u >= count ? 0u : (uint16_t)(logical_preset + 1u);
-    }
-    return logical_preset == 0u ? count - 1u : (uint16_t)(logical_preset - 1u);
+    const uint16_t start = gp100_play_shown_preset(position);
+    uint16_t next = start;
+    do {
+        next = (uint16_t)((next + (increase ? 1u : GP100_USER_PRESETS - 1u)) % GP100_USER_PRESETS);
+    } while (next != start && gp100_play_shown_preset(next) != next);
+    return next;
 }
 
 gp100_play_action_result_t gp100_play_adjust(
@@ -310,7 +311,7 @@ gp100_play_action_result_t gp100_play_adjust(
         gp100_preset_update_crc(preset);
         return GP100_PLAY_ACTION_PRESET_CHANGED;
     case GP100_PLAY_CONTROL_PRESET:
-        *logical_preset = adjacent_preset(*logical_preset, increase);
+        *logical_preset = gp100_play_adjacent_preset(*logical_preset, increase);
         return GP100_PLAY_ACTION_SELECT_PRESET;
     default:
         return GP100_PLAY_ACTION_INVALID;
@@ -335,16 +336,18 @@ gp100_play_action_result_t gp100_play_footswitch(
         return GP100_PLAY_ACTION_INVALID;
     }
     if (mode == GP100_FOOTSWITCH_MODE_SCENE) {
-        uint16_t first, count;
-        gp100_play_song(*logical_preset, &first, &count);
+        uint8_t song[GP100_SONG_SCENES];
+        const uint16_t count = gp100_play_song(*logical_preset, song);
         if (count > 1u) {
-            *logical_preset = (uint16_t)(first + (*logical_preset - first + (footswitch != 0u ? 1u : count - 1u)) % count);
+            uint16_t at = 0u;
+            while (at < count && song[at] != *logical_preset) ++at;
+            *logical_preset = song[(at + (footswitch != 0u ? 1u : count - 1u)) % count];
             return GP100_PLAY_ACTION_SELECT_PRESET;
         }
     }
     /* In SCENE mode a preset without scenes is left as in PATCH mode. */
     if (mode == GP100_FOOTSWITCH_MODE_PATCH || mode == GP100_FOOTSWITCH_MODE_SCENE) {
-        *logical_preset = adjacent_preset(
+        *logical_preset = gp100_play_adjacent_preset(
             *logical_preset, footswitch != 0u);
         return GP100_PLAY_ACTION_SELECT_PRESET;
     }
@@ -390,13 +393,18 @@ void gp100_play_set_song_reader(gp100_play_song_reader_t reader)
     s_songReader = reader;
 }
 
-void gp100_play_song(uint16_t position, uint16_t *first, uint16_t *count)
+uint16_t gp100_play_song(uint16_t position, uint8_t positions[GP100_SONG_SCENES])
 {
-    *first = position;
-    *count = 1u;
-    if (s_songReader != NULL) {
-        s_songReader(position, first, count);
-    }
+    const uint16_t count = s_songReader != NULL ? s_songReader(position, positions) : 0u;
+    if (count != 0u) return count;
+    positions[0] = (uint8_t)position;
+    return 1u;
+}
+
+uint16_t gp100_play_shown_preset(uint16_t position)
+{
+    uint8_t song[GP100_SONG_SCENES];
+    return gp100_play_song(position, song) > 1u ? song[0] : position;
 }
 
 static bool s_leftHoldTapTempo;
@@ -766,7 +774,7 @@ static void draw_patch_mode(const gp100_kit_t *k, const gp100_play_screen_snapsh
     char other[GP100_PRESET_CODE_SIZE];
     for (int side = 0; side < 2; ++side) {
         const int x = side == 0 ? 18 : 142;
-        if (gp100_play_screen_patch_code(adjacent_preset(snapshot->logical_preset, side == 1), other))
+        if (gp100_play_screen_patch_code(gp100_play_adjacent_preset(snapshot->logical_preset, side == 1), other))
             (void)gp100_kit_text(k, GP100_KIT_TEXT, x, 35, other, 40, SMOOTH_CENTER, k->muted);
         gp100_kit_footswitch(k, x, 53, side == 1, k->muted);
     }

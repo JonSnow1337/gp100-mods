@@ -148,9 +148,14 @@ gp100_play_action_result_t gp100_play_adjust(
     uint8_t detent_count);
 
 /* Which presets are the scenes of one song; without a reader every preset stands alone. */
-typedef void (*gp100_play_song_reader_t)(uint16_t position, uint16_t *first, uint16_t *count);
+typedef uint16_t (*gp100_play_song_reader_t)(uint16_t position, uint8_t positions[GP100_SONG_SCENES]);
 void gp100_play_set_song_reader(gp100_play_song_reader_t reader);
-void gp100_play_song(uint16_t position, uint16_t *first, uint16_t *count);
+/* The positions of the song, its own preset first, and how many there are. */
+uint16_t gp100_play_song(uint16_t position, uint8_t positions[GP100_SONG_SCENES]);
+/* The number to show: a scene has that of its song. */
+uint16_t gp100_play_shown_preset(uint16_t position);
+/* The next or previous preset, round and round; scenes are not presets of their own here. */
+uint16_t gp100_play_adjacent_preset(uint16_t position, bool increase);
 
 /* Handle a short release of footswitch - (0) or + (1). */
 gp100_play_action_result_t gp100_play_footswitch(

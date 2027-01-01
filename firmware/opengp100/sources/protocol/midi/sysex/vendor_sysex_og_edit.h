@@ -121,12 +121,14 @@ extern "C" {
 /* write, raw [from, to] (protocol 15): the preset at position `from` goes to `to`, those between move up by one, as in Global > Presets. Only
  * the order is written, in one piece, no preset. The main loop does it after the reply; STATUS and READ_NAMES show the result. */
 #define GP100_OG_EDIT_MOVE_PRESET UINT32_C(0x4f470063)
-/* Scenes (protocol 17): bit n = the preset at position n is a scene of the one above it, at most GP100_SONG_SCENES presets in a row.
- * A mark goes with its preset when MOVE_PRESET moves it. */
-/* read, no payload: [OK, GP100_SCENE_MARK_BYTES bytes, lowest bit first] */
+/* Scenes (protocol 17): up to GP100_SONG_SCENES presets that the footswitches go through, wherever they are in the list. They stay together
+ * when MOVE_PRESET moves them. Three positions are a song, its own preset first, 0xff = no more. */
+/* read, raw [how many songs to skip]: [OK, how many songs have scenes, then up to GP100_OG_EDIT_SONGS_MAX times 3 positions] */
 #define GP100_OG_EDIT_READ_SCENES UINT32_C(0x4f470064)
-/* write, raw the same bytes: all marks anew. The main loop stores them after the reply; READ_SCENES shows the result. */
+/* write, raw [3 positions]: these are one song now, and leave the songs they were in; one alone has no scenes any more. The main loop stores
+ * it after the reply; READ_SCENES shows the result. */
 #define GP100_OG_EDIT_SET_SCENES UINT32_C(0x4f470065)
+#define GP100_OG_EDIT_SONGS_MAX 40u
 
 /* NAM capture store (protocol 6). A capture file (a2f_blob.h) is sent in pieces into a staging buffer, then committed
  * into one of GP100_CAPTURE_SLOT_COUNT flash slots; slot numbers are 0-based here (the NAM block's Capture control
@@ -299,8 +301,8 @@ bool gp100_og_edit_take_cabinet_delete(uint8_t *slot);
 bool gp100_og_edit_take_calibration(gp100_expression_calibration_values_t *values);
 bool gp100_og_edit_take_preset_move(uint8_t *from, uint8_t *to);
 /* ... and SET_SCENES. READ_SCENES asks the reader. */
-bool gp100_og_edit_take_scenes(uint8_t marks[GP100_SCENE_MARK_BYTES]);
-typedef void (*gp100_og_edit_scenes_reader_t)(uint8_t marks[GP100_SCENE_MARK_BYTES]);
+bool gp100_og_edit_take_song(uint8_t positions[GP100_SONG_SCENES]);
+typedef uint16_t (*gp100_og_edit_scenes_reader_t)(uint16_t skip, uint8_t (*songs)[GP100_SONG_SCENES], uint16_t room);
 void gp100_og_edit_set_scenes_reader(gp100_og_edit_scenes_reader_t reader);
 
 /* The five numbers of READ_PEDAL; set by the application. */

@@ -511,7 +511,9 @@ static void cut_order_save(const gp100_preset_order_t *previous,
     memcpy(checkpoint, flash.bytes, sizeof(checkpoint));
     reset_controller(0u, CUT_BEFORE);
     assert(gp100_preset_order_save(region, &hooks, next));
-    assert(flash.erase_count == erases && flash.operations == erases + 2u);
+    size_t pages = 2u;                                         /* the order, and the page that makes it count */
+    for (size_t i = 0u; i < GP100_USER_PRESETS && pages == 2u; ++i) pages += next->next[i] != 0u;      /* the links go over one page */
+    assert(flash.erase_count == erases && flash.operations == erases + pages);
     const size_t steps = flash.operations;
 
     for (size_t step = 1u; step <= steps; ++step) {
@@ -692,20 +694,33 @@ static void test_preset_order(void)
     expect_order(&original);
     expect_settings(&settings);
 
-    /* OGR3: scenes. Written only with a mark; without one the record is again what an older version reads. */
-    const uint8_t marks[GP100_SCENE_MARK_BYTES] = {0x06u}, none[GP100_SCENE_MARK_BYTES] = {0};
+    /* OGR3: scenes. Written only with a link; without one the record is again what an older version reads. */
+    static const uint8_t linked[GP100_SONG_SCENES] = {0u, 197u, 150u};
     gp100_preset_order_t song = original;
-    gp100_preset_order_set_scene_marks(&song, marks);
+    assert(gp100_preset_order_set_song(&song, linked));
     cut_order_save(&original, &song, 1u);
     gp100_preset_order_t moved_song = song;
-    uint16_t landed;
-    assert(gp100_preset_order_move_song(&moved_song, 0u, 150u, &landed) && landed == 148u);
+    assert(gp100_preset_order_move(&moved_song, 0u, 150u));
     cut_order_save(&song, &moved_song, 1u);
+    const uint8_t rest[GP100_SONG_SCENES] = {197u, GP100_NO_SCENE, GP100_NO_SCENE}, first[GP100_SONG_SCENES] = {150u, GP100_NO_SCENE, GP100_NO_SCENE};
     gp100_preset_order_t unmarked = moved_song;
-    gp100_preset_order_set_scene_marks(&unmarked, none);
+    assert(gp100_preset_order_set_song(&unmarked, first) && gp100_preset_order_set_song(&unmarked, rest));
     cut_order_save(&moved_song, &unmarked, 1u);
     assert(gp100_flash_commit_read(at(GP100_PRESET_ORDER_BASE), GP100_USER_PRESETS, UINT32_C(0x3252474f), &generation) ||
            gp100_flash_commit_read(at(GP100_PRESET_ORDER_BASE) + GP100_FLASH_SECTOR_SIZE, GP100_USER_PRESETS, UINT32_C(0x3252474f), &generation));
+
+    /* Damaged links with a right checksum: a fourth scene, a ring, two that lead to one, a slot that does not exist. */
+    gp100_preset_order_t bad = unmarked, loaded;
+    bad.next[10] = 12u; bad.next[11] = 13u; bad.next[12] = 14u;
+    bad.next[20] = 22u; bad.next[21] = 21u;
+    bad.next[30] = 33u; bad.next[31] = 33u;
+    bad.next[40] = 250u;
+    assert(gp100_preset_order_save(at(GP100_PRESET_ORDER_BASE), &hooks, &bad));
+    gp100_preset_order_load(at(GP100_PRESET_ORDER_BASE), &loaded);
+    assert(loaded.next[10] == 12u && loaded.next[11] == 13u && loaded.next[12] == 0u && loaded.next[20] == 0u && loaded.next[21] == 0u);
+    assert(loaded.next[30] == 33u && loaded.next[31] == 0u && loaded.next[40] == 0u);
+    assert(memcmp(loaded.slots, unmarked.slots, sizeof(loaded.slots)) == 0);
+    assert(gp100_preset_order_save(at(GP100_PRESET_ORDER_BASE), &hooks, &unmarked));
     cut_order_save(&unmarked, &original, 1u);
     expect_settings(&settings);
 }

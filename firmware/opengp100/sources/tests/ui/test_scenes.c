@@ -1,4 +1,4 @@
-/* Scenes (#60): presets of one song one below the other, and footswitch mode Scene, which goes through them. */
+/* Scenes (#60): presets that belong to one song, and footswitch mode Scene, which goes through them. */
 #include "app/firmware_runtime.h"
 #include "assets/ui/development_font.h"
 #include "storage/preset_order.h"
@@ -23,116 +23,47 @@ static void plain_order(void)
     for (uint16_t i = 0u; i < GP100_USER_PRESETS; ++i) order.slots[i] = (uint8_t)i;
 }
 
-/* "0110..." : the digit at a position says whether the preset there is a scene of the one above. */
-static void set_marks(const char *text)
+static bool link(uint8_t a, uint8_t b, uint8_t c)
 {
-    uint8_t marks[GP100_SCENE_MARK_BYTES] = {0};
-    for (size_t i = 0u; text[i] != '\0'; ++i)
-        if (text[i] == '1') marks[i / 8u] |= (uint8_t)(1u << (i % 8u));
-    gp100_preset_order_set_scene_marks(&order, marks);
+    const uint8_t song[GP100_SONG_SCENES] = {a, b, c};
+    return gp100_preset_order_set_song(&order, song);
 }
 
-static bool marks_are(const char *text)
+static bool song_is(uint16_t position, uint16_t count, uint8_t a, uint8_t b, uint8_t c)
 {
-    uint8_t marks[GP100_SCENE_MARK_BYTES];
-    gp100_preset_order_scene_marks(&order, marks);
-    for (size_t i = 0u; i < GP100_USER_PRESETS; ++i) {
-        const bool want = i < strlen(text) && text[i] == '1';
-        if (((marks[i / 8u] >> (i % 8u) & 1u) != 0u) != want) return false;
-    }
-    return true;
+    const uint8_t want[GP100_SONG_SCENES] = {a, b, c};
+    uint8_t song[GP100_SONG_SCENES];
+    return gp100_preset_order_song(&order, position, song) == count && memcmp(song, want, count) == 0;
 }
 
-static bool slots_are(const uint8_t *first, size_t count)
-{
-    for (size_t i = 0u; i < GP100_USER_PRESETS; ++i)
-        if (order.slots[i] != (i < count ? first[i] : i)) return false;
-    return true;
-}
-
-static bool song_is(uint16_t position, uint16_t first, uint16_t count)
-{
-    uint16_t a = 0u, b = 0u;
-    gp100_preset_order_song(&order, position, &a, &b);
-    return a == first && b == count;
-}
-
-static int test_songs_and_marks(void)
+static int test_songs(void)
 {
     plain_order();
-    CHECK(song_is(0u, 0u, 1u) && song_is(197u, 197u, 1u) && marks_are(""));
-    set_marks("0110");
-    CHECK(song_is(0u, 0u, 3u) && song_is(1u, 0u, 3u) && song_is(2u, 0u, 3u) && song_is(3u, 3u, 1u));
-    /* The first preset has nothing above it; after three a new song begins. */
-    set_marks("1");
-    CHECK(marks_are("") && song_is(0u, 0u, 1u));
-    set_marks("0111111");
-    CHECK(marks_are("0110110") && song_is(2u, 0u, 3u) && song_is(3u, 3u, 3u) && song_is(6u, 6u, 1u));
+    CHECK(song_is(0u, 1u, 0u, 0u, 0u) && song_is(197u, 1u, 197u, 0u, 0u) && gp100_preset_order_songs(&order, 0u, NULL, 0u) == 0u);
+    /* Scenes can be anywhere, also in front, and keep the order they were given. */
+    CHECK(link(4u, 197u, 2u));
+    CHECK(song_is(4u, 3u, 4u, 197u, 2u) && song_is(197u, 3u, 4u, 197u, 2u) && song_is(2u, 3u, 4u, 197u, 2u) && song_is(3u, 1u, 3u, 0u, 0u));
+    for (uint16_t i = 0u; i < GP100_USER_PRESETS; ++i) CHECK(order.slots[i] == i);      /* nothing else moved */
+    /* A preset that joins another song leaves its own; the others there stay together. */
+    CHECK(link(0u, 197u, GP100_NO_SCENE));
+    CHECK(song_is(0u, 2u, 0u, 197u, 0u) && song_is(4u, 2u, 4u, 2u, 0u));
+    CHECK(link(4u, GP100_NO_SCENE, GP100_NO_SCENE) && song_is(4u, 1u, 4u, 0u, 0u) && song_is(2u, 1u, 2u, 0u, 0u));
+    CHECK(!link(GP100_USER_PRESETS, 1u, GP100_NO_SCENE) && !link(3u, 3u, GP100_NO_SCENE) && !link(GP100_NO_SCENE, 1u, 2u));
+    /* A song stays together when its presets or others move. */
+    CHECK(gp100_preset_order_move(&order, 0u, 5u) && song_is(5u, 2u, 5u, 197u, 0u));
+    CHECK(gp100_preset_order_move(&order, 197u, 0u) && song_is(0u, 2u, 6u, 0u, 0u));
+    /* The list for the computer, in pages. */
     plain_order();
-    uint8_t all[GP100_SCENE_MARK_BYTES];
-    memset(all, 0xff, sizeof(all));
-    gp100_preset_order_set_scene_marks(&order, all);
-    CHECK(song_is(197u, 195u, 3u) && song_is(195u, 195u, 3u));
-    /* A mark belongs to the preset, not to the place. */
-    plain_order();
-    set_marks("01");
-    CHECK(gp100_preset_order_move(&order, 1u, 5u));
-    CHECK(marks_are("000001") && song_is(5u, 4u, 2u));
+    for (uint8_t i = 0u; i < 50u; ++i) CHECK(link(i, (uint8_t)(197u - i), GP100_NO_SCENE));
+    uint8_t songs[40][GP100_SONG_SCENES];
+    CHECK(gp100_preset_order_songs(&order, 0u, songs, 40u) == 50u && songs[39][0] == 39u && songs[39][1] == 158u && songs[39][2] == GP100_NO_SCENE);
+    CHECK(gp100_preset_order_songs(&order, 40u, songs, 40u) == 50u && songs[0][0] == 40u && songs[9][1] == 148u);
     return 0;
 }
 
-static int test_move_by_hand(void)
+static uint16_t reader(uint16_t position, uint8_t positions[GP100_SONG_SCENES])
 {
-    uint16_t landed = 999u;
-
-    /* A song takes its scenes along, down and up. */
-    plain_order();
-    set_marks("011");
-    CHECK(gp100_preset_order_move_song(&order, 0u, 4u, &landed));
-    static const uint8_t down[] = {3u, 4u, 0u, 1u, 2u};
-    CHECK(landed == 2u && slots_are(down, 5u) && marks_are("00011") && song_is(2u, 2u, 3u));
-    CHECK(gp100_preset_order_move_song(&order, 2u, 0u, &landed));
-    CHECK(landed == 0u && slots_are(down, 0u) && marks_are("011"));
-
-    /* Inside its song the presets change places. */
-    CHECK(gp100_preset_order_move_song(&order, 2u, 1u, &landed));
-    static const uint8_t swapped[] = {0u, 2u, 1u};
-    CHECK(landed == 1u && slots_are(swapped, 3u) && marks_are("011"));
-    CHECK(gp100_preset_order_move_song(&order, 0u, 1u, &landed));
-    static const uint8_t first_down[] = {2u, 0u, 1u};
-    CHECK(landed == 1u && slots_are(first_down, 3u) && marks_are("011"));
-
-    /* A scene that leaves is a preset of its own. */
-    plain_order();
-    set_marks("011");
-    CHECK(gp100_preset_order_move_song(&order, 1u, 5u, &landed));
-    static const uint8_t left[] = {0u, 2u, 3u, 4u, 5u, 1u};
-    CHECK(landed == 5u && slots_are(left, 6u) && marks_are("01") && song_is(5u, 5u, 1u));
-
-    /* Nothing lands between the scenes of another song. */
-    plain_order();
-    set_marks("00011");                                      /* the song of presets 2, 3, 4 */
-    CHECK(gp100_preset_order_move_song(&order, 0u, 3u, &landed));
-    static const uint8_t past[] = {1u, 2u, 3u, 4u, 0u};
-    CHECK(landed == 4u && slots_are(past, 5u) && marks_are("0011"));
-    CHECK(gp100_preset_order_move_song(&order, 4u, 2u, &landed));
-    static const uint8_t before[] = {1u, 0u, 2u, 3u, 4u};
-    CHECK(landed == 1u && slots_are(before, 5u) && marks_are("00011"));
-
-    /* The end of the list. */
-    plain_order();
-    set_marks("011");
-    CHECK(gp100_preset_order_move_song(&order, 0u, 197u, &landed));
-    CHECK(landed == 195u && order.slots[195] == 0u && order.slots[197] == 2u && song_is(197u, 195u, 3u) && song_is(0u, 0u, 1u));
-    CHECK(!gp100_preset_order_move_song(&order, GP100_USER_PRESETS, 0u, &landed));
-    CHECK(!gp100_preset_order_move_song(&order, 0u, GP100_USER_PRESETS, &landed));
-    CHECK(!gp100_preset_order_move_song(&order, 0u, 1u, NULL));
-    return 0;
-}
-
-static void reader(uint16_t position, uint16_t *first, uint16_t *count)
-{
-    gp100_preset_order_song(&order, position, first, count);
+    return gp100_preset_order_song(&order, position, positions);
 }
 
 static gp100_settings_record_t settings;
@@ -152,7 +83,7 @@ static int prepare(gp100_footswitch_mode_t mode)
     CHECK(gp100_settings_set_i16(&settings, GP100_SETTINGS_FOOTSWITCH_MODE, (int16_t)mode));
     gp100_settings_update_crc(&settings);
     plain_order();
-    set_marks("00000011");                                   /* presets 5, 6, 7 are a song, 8 and on stand alone */
+    (void)link(5u, 197u, 196u);                              /* a song of three, all others stand alone */
     gp100_play_set_song_reader(reader);
     return 0;
 }
@@ -161,7 +92,7 @@ static int test_footswitches(void)
 {
     uint16_t at = 5u;
     CHECK(prepare(GP100_FOOTSWITCH_MODE_SCENE) == 0);
-    static const struct { uint8_t footswitch; uint16_t then; } steps[] = {{1u, 6u}, {1u, 7u}, {1u, 5u}, {0u, 7u}, {0u, 6u}, {0u, 5u}};
+    static const struct { uint8_t footswitch; uint16_t then; } steps[] = {{1u, 197u}, {1u, 196u}, {1u, 5u}, {0u, 196u}, {0u, 197u}, {0u, 5u}};
     for (size_t i = 0u; i < sizeof(steps) / sizeof(steps[0]); ++i) {
         CHECK(gp100_play_footswitch(&settings, &preset, &at, steps[i].footswitch) == GP100_PLAY_ACTION_SELECT_PRESET);
         CHECK(at == steps[i].then);
@@ -170,12 +101,15 @@ static int test_footswitches(void)
     at = 8u;
     CHECK(gp100_play_footswitch(&settings, &preset, &at, 1u) == GP100_PLAY_ACTION_SELECT_PRESET && at == 9u);
     CHECK(gp100_play_footswitch(&settings, &preset, &at, 0u) == GP100_PLAY_ACTION_SELECT_PRESET && at == 8u);
+    /* Presets go by without the scenes, and on from the song when a scene plays. */
+    CHECK(gp100_play_adjacent_preset(0u, false) == 195u && gp100_play_adjacent_preset(195u, true) == 0u);
+    CHECK(gp100_play_adjacent_preset(196u, true) == 6u && gp100_play_adjacent_preset(196u, false) == 4u);
+    CHECK(gp100_play_shown_preset(196u) == 5u && gp100_play_shown_preset(8u) == 8u);
     /* Without a reader every preset stands alone. */
     gp100_play_set_song_reader(NULL);
     at = 5u;
     CHECK(gp100_play_footswitch(&settings, &preset, &at, 1u) == GP100_PLAY_ACTION_SELECT_PRESET && at == 6u);
-    CHECK(gp100_play_footswitch(&settings, &preset, &at, 1u) == GP100_PLAY_ACTION_SELECT_PRESET && at == 7u);
-    CHECK(gp100_play_footswitch(&settings, &preset, &at, 1u) == GP100_PLAY_ACTION_SELECT_PRESET && at == 8u);
+    CHECK(gp100_play_adjacent_preset(0u, false) == 197u);
     return 0;
 }
 
@@ -227,18 +161,18 @@ static int test_on_the_play_screen(void)
     CHECK(prepare(GP100_FOOTSWITCH_MODE_SCENE) == 0);
     CHECK(gp100_looper_init(&looper, looper_storage, sizeof(looper_storage) / sizeof(looper_storage[0]),
                             GP100_LOOPER_PRE_EFFECTS, 90u, 80u));
-    CHECK(gp100_ui_runtime_init(&ui, GP100_UI_MODE_PLAY, 7u, false, true, &preset, &settings));
+    CHECK(gp100_ui_runtime_init(&ui, GP100_UI_MODE_PLAY, 196u, false, true, &preset, &settings));
     CHECK(send(PLUS, GP100_BUTTON_PRESS));
     CHECK(send(PLUS, GP100_BUTTON_RELEASE));
     CHECK(ui.logical_preset == 5u && (updates & GP100_UI_UPDATE_PRESET_LOAD) != 0u);
     CHECK(send(MINUS, GP100_BUTTON_PRESS));
     CHECK(send(MINUS, GP100_BUTTON_RELEASE));
-    CHECK(ui.logical_preset == 7u);
+    CHECK(ui.logical_preset == 196u);
     CHECK(send(MINUS, GP100_BUTTON_PRESS));
     CHECK(send(MINUS, GP100_BUTTON_HOLD));                          /* to Patch; letting go changes nothing more */
     CHECK(mode_setting() == GP100_FOOTSWITCH_MODE_PATCH);
     CHECK(send(MINUS, GP100_BUTTON_RELEASE));
-    CHECK(ui.logical_preset == 7u);
+    CHECK(ui.logical_preset == 196u);
     return 0;
 }
 
@@ -246,8 +180,8 @@ static unsigned asked;
 
 static void names(uint16_t position, char name[GP100_PRESET_NAME_SIZE + 1u])
 {
-    asked |= 1u << (position - 5u);
-    (void)snprintf(name, GP100_PRESET_NAME_SIZE + 1u, "Scene %u", (unsigned)(position - 4u));
+    asked |= position == 5u ? 1u : position == 197u ? 2u : position == 196u ? 4u : 8u;
+    (void)snprintf(name, GP100_PRESET_NAME_SIZE + 1u, "Scene %u", (unsigned)position);
 }
 
 static uint16_t pixels[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT];
@@ -280,7 +214,7 @@ static int test_the_screen_shows_the_scenes(void)
     CHECK(draw(5u, GP100_FOOTSWITCH_MODE_SCENE) == 0);
     CHECK((asked & 7u) == 6u);                               /* the other two names; the playing one is already there */
     memcpy(first_shot, pixels, sizeof(pixels));
-    CHECK(draw(6u, GP100_FOOTSWITCH_MODE_SCENE) == 0);
+    CHECK(draw(197u, GP100_FOOTSWITCH_MODE_SCENE) == 0);
     CHECK((asked & 7u) == 5u && memcmp(first_shot, pixels, sizeof(pixels)) != 0);
     /* A preset without scenes looks as in Patch. */
     CHECK(draw(8u, GP100_FOOTSWITCH_MODE_SCENE) == 0);
@@ -292,7 +226,7 @@ static int test_the_screen_shows_the_scenes(void)
 
 int main(void)
 {
-    if (test_songs_and_marks() || test_move_by_hand() || test_footswitches() || test_hold_goes_to_patch_and_back() ||
+    if (test_songs() || test_footswitches() || test_hold_goes_to_patch_and_back() ||
         test_the_setting_is_kept() || test_on_the_play_screen() || test_the_screen_shows_the_scenes()) return 1;
     puts("scenes ok");
     return 0;

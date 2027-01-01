@@ -148,8 +148,7 @@ bool gp100_looper_screen_adjust(
                    playback_level);
     case GP100_LOOPER_SCREEN_PRESET:
         /* Round and round, like PARA on Play. */
-        *logical_preset_index = (uint16_t)((*logical_preset_index +
-            (increase ? 1u : GP100_USER_PRESETS - 1u)) % GP100_USER_PRESETS);
+        *logical_preset_index = gp100_play_adjacent_preset(*logical_preset_index, increase);
         return true;
     default:
         return false;

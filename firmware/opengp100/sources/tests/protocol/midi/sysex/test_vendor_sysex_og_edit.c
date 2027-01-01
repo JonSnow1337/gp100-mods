@@ -701,37 +701,50 @@ static void test_pedal_and_order(void)
     assert(gp100_og_edit_take_preset_move(&from, &to) && from == 3u && to == 0u && !gp100_og_edit_take_preset_move(&from, &to));
 }
 
-static uint8_t g_marks[GP100_SCENE_MARK_BYTES];
-static void fake_scenes(uint8_t marks[GP100_SCENE_MARK_BYTES]) { memcpy(marks, g_marks, sizeof(g_marks)); }
+static uint16_t fake_scenes(uint16_t skip, uint8_t (*songs)[GP100_SONG_SCENES], uint16_t room)
+{
+    for (uint16_t i = skip; i < 50u && i - skip < room; ++i)
+        for (uint8_t j = 0u; j < GP100_SONG_SCENES; ++j) songs[i - skip][j] = (uint8_t)(i * 3u + j);
+    return 50u;
+}
 
-/* Scenes (protocol 16): all marks are read and written at once; the main loop stores them. */
+/* Scenes (protocol 17): the songs are read in pages, one song is written at a time; the main loop stores it. */
 static void test_scenes(void)
 {
     static gp100_firmware_runtime_t rt;
-    uint8_t reply[256], marks[GP100_SCENE_MARK_BYTES] = {0x06u}, taken[GP100_SCENE_MARK_BYTES];
+    uint8_t reply[256], taken[GP100_SONG_SCENES], skip = 0u;
+    const uint8_t song[GP100_SONG_SCENES] = {4u, 197u, GP100_NO_SCENE}, twice[GP100_SONG_SCENES] = {4u, 4u, GP100_NO_SCENE},
+                  far[GP100_SONG_SCENES] = {4u, 198u, GP100_NO_SCENE}, none[GP100_SONG_SCENES] = {GP100_NO_SCENE, GP100_NO_SCENE, GP100_NO_SCENE};
     size_t len = 0u;
     gp100_sysex_live_result_t res;
 
     init(&rt);
     gp100_og_edit_set_scenes_reader(NULL);
-    assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_READ_SCENES, NULL, 0u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+    assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_READ_SCENES, &skip, 1u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
     assert(len == 1u && reply[0] == GP100_OG_EDIT_BAD_REQUEST);
     gp100_og_edit_set_scenes_reader(fake_scenes);
-    memset(g_marks, 0, sizeof(g_marks));
-    g_marks[0] = 0x82u;
-    g_marks[GP100_SCENE_MARK_BYTES - 1u] = 0x20u;                  /* position 197 */
     assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_READ_SCENES, NULL, 0u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
-    assert(len == 1u + sizeof(g_marks) && reply[0] == GP100_OG_EDIT_OK && memcmp(reply + 1, g_marks, sizeof(g_marks)) == 0);
-    assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_READ_SCENES, marks, 1u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
     assert(reply[0] == GP100_OG_EDIT_BAD_REQUEST);
+    assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_READ_SCENES, &skip, 1u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+    assert(len == 2u + 3u * GP100_OG_EDIT_SONGS_MAX && reply[0] == GP100_OG_EDIT_OK && reply[1] == 50u && reply[2] == 0u && reply[121] == 119u);
+    skip = 40u;
+    assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_READ_SCENES, &skip, 1u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+    assert(len == 2u + 3u * 10u && reply[2] == 120u);
+    skip = 60u;
+    assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_READ_SCENES, &skip, 1u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE && len == 2u);
 
-    assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_SCENES, marks, sizeof(marks) - 1u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
-    assert(reply[0] == GP100_OG_EDIT_BAD_REQUEST && !gp100_og_edit_take_scenes(taken));
-    assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_SCENES, marks, sizeof(marks), reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+    const uint8_t *const bad[] = {twice, far, none};
+    for (size_t i = 0u; i < 3u; ++i) {
+        assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_SCENES, bad[i], sizeof(song), reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+        assert(reply[0] == GP100_OG_EDIT_BAD_REQUEST && !gp100_og_edit_take_song(taken));
+    }
+    assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_SCENES, song, sizeof(song) - 1u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+    assert(reply[0] == GP100_OG_EDIT_BAD_REQUEST);
+    assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_SCENES, song, sizeof(song), reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
     assert(reply[0] == GP100_OG_EDIT_OK && !res.preset_changed && !res.settings_changed);
-    assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_SCENES, marks, sizeof(marks), reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+    assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_SCENES, song, sizeof(song), reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
     assert(reply[0] == GP100_OG_EDIT_BAD_REQUEST);                  /* the first one is not stored yet */
-    assert(gp100_og_edit_take_scenes(taken) && memcmp(taken, marks, sizeof(marks)) == 0 && !gp100_og_edit_take_scenes(taken));
+    assert(gp100_og_edit_take_song(taken) && memcmp(taken, song, sizeof(song)) == 0 && !gp100_og_edit_take_song(taken));
     assert(write_setting(&rt, GP100_OG_EDIT_SETTING_FOOTSWITCH_MODE, 3, read_setting(&rt, GP100_OG_EDIT_SETTING_FOOTSWITCH_MODE) != 3) == 3);
     gp100_og_edit_set_scenes_reader(NULL);
 }

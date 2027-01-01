@@ -124,8 +124,8 @@ static bool s_calibration_pending;
 static uint8_t s_move[2];
 static bool s_move_pending;
 static gp100_og_edit_pedal_reader_t s_pedal_reader;
-static uint8_t s_scenes[GP100_SCENE_MARK_BYTES];
-static bool s_scenes_pending;
+static uint8_t s_song[GP100_SONG_SCENES];
+static bool s_song_pending;
 static gp100_og_edit_scenes_reader_t s_scenes_reader;
 
 bool gp100_og_edit_take_calibration(gp100_expression_calibration_values_t *values)
@@ -149,13 +149,13 @@ bool gp100_og_edit_take_preset_move(uint8_t *from, uint8_t *to)
     return true;
 }
 
-bool gp100_og_edit_take_scenes(uint8_t marks[GP100_SCENE_MARK_BYTES])
+bool gp100_og_edit_take_song(uint8_t positions[GP100_SONG_SCENES])
 {
-    if (!s_scenes_pending) {
+    if (!s_song_pending) {
         return false;
     }
-    memcpy(marks, s_scenes, sizeof(s_scenes));
-    s_scenes_pending = false;
+    memcpy(positions, s_song, sizeof(s_song));
+    s_song_pending = false;
     return true;
 }
 
@@ -737,12 +737,15 @@ gp100_og_edit_result_t gp100_og_edit_handle(
                 ? GP100_OG_EDIT_RESPONSE : GP100_OG_EDIT_UNHANDLED;
         }
         if (address == GP100_OG_EDIT_READ_SCENES) {
-            if (s_scenes_reader == NULL || raw_length != 0u) {
+            uint8_t songs[2u + GP100_OG_EDIT_SONGS_MAX * GP100_SONG_SCENES];
+            if (s_scenes_reader == NULL || raw_length != 1u) {
                 return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
             }
-            out[0] = GP100_OG_EDIT_OK;
-            s_scenes_reader(&out[1]);
-            return reply(address, out, 1u + GP100_SCENE_MARK_BYTES, response, capacity, length)
+            const uint16_t all = s_scenes_reader(raw[0], (uint8_t (*)[GP100_SONG_SCENES])&songs[2], GP100_OG_EDIT_SONGS_MAX);
+            const uint16_t left = all > raw[0] ? (uint16_t)(all - raw[0]) : 0u;
+            songs[0] = GP100_OG_EDIT_OK;
+            songs[1] = (uint8_t)all;
+            return reply(address, songs, 2u + (left < GP100_OG_EDIT_SONGS_MAX ? left : GP100_OG_EDIT_SONGS_MAX) * GP100_SONG_SCENES, response, capacity, length)
                 ? GP100_OG_EDIT_RESPONSE : GP100_OG_EDIT_UNHANDLED;
         }
         if (address == GP100_OG_EDIT_READ_PEDAL) {
@@ -814,11 +817,13 @@ gp100_og_edit_result_t gp100_og_edit_handle(
         return done(address, GP100_OG_EDIT_OK, response, capacity, length);
     }
     if (address == GP100_OG_EDIT_SET_SCENES) {
-        if (raw_length != GP100_SCENE_MARK_BYTES || s_scenes_pending) {
+        gp100_preset_order_t any;                               /* only to check the positions */
+        memset(&any, 0, sizeof(any));
+        if (raw_length != GP100_SONG_SCENES || s_song_pending || !gp100_preset_order_set_song(&any, raw)) {
             return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
         }
-        memcpy(s_scenes, raw, sizeof(s_scenes));
-        s_scenes_pending = true;
+        memcpy(s_song, raw, sizeof(s_song));
+        s_song_pending = true;
         return done(address, GP100_OG_EDIT_OK, response, capacity, length);
     }
     if (address == GP100_OG_EDIT_SET_USB_AUDIO) {

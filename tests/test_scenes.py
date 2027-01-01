@@ -1,4 +1,4 @@
-"""Scenes (#60): presets of one song one below the other, on the pedal (tests/fake_og.py) and in a backup. The pedal's side of the same rules is in
+"""Scenes (#60): presets that belong to one song, on the pedal (tests/fake_og.py) and in a backup. The pedal's side of the same rules is in
 firmware/opengp100/sources/tests/ui/test_scenes.c."""
 import importlib
 from pathlib import Path
@@ -17,71 +17,54 @@ TOOLS = Path(__file__).resolve().parents[1] / "firmware" / "opengp100" / "source
 
 # ---- the rules
 def test_songs():
-    assert scenes.song({1, 2}, 0) == scenes.song({1, 2}, 2) == [0, 1, 2] and scenes.song({1, 2}, 3) == [3]
-    assert scenes.song({0}, 0) == [0]                                       # nothing above the first
-    six = set(range(1, 7))
-    assert [scenes.song(six, i) for i in (2, 3, 6)] == [[0, 1, 2], [3, 4, 5], [6]]
-    assert scenes.counted(six | {300}, 198) == {1, 2, 4, 5}
-    assert scenes.from_bytes(scenes.to_bytes({1, 8, 197})) == {1, 8, 197} and len(scenes.to_bytes(())) == scenes.MARK_BYTES
+    songs = scenes.joined([], (4, 197, 2))
+    assert scenes.song(songs, 197) == [4, 197, 2] and scenes.song(songs, 3) == [3]
+    assert scenes.joined(songs, (0, 197)) == [(0, 197), (4, 2)]             # it left its old song, the others there stay together
+    assert scenes.joined(songs, (4,)) == [(197, 2)] and scenes.joined([(0, 1)], (1,)) == []
+    assert scenes.moved([(4, 197)], [(0, 10), (196, 0)]) == [(4, 197)] and scenes.moved([(4, 197)], [(197, 0)]) == [(5, 0)]
+    assert scenes.from_bytes(scenes.to_bytes((1, 197)) + scenes.to_bytes((3, 2, 0))) == [(1, 197), (3, 2, 0)]
 
 
-def test_a_deleted_preset():
-    assert scenes.without({1, 2}, 0) == {2}                                 # the next one takes the song over
-    assert scenes.without({1, 2}, 1) == set()                               # those behind it stand alone
-    assert scenes.without({1, 2}, 2) == {1}
-    assert scenes.without({1, 2, 5}, 8) == {1, 2, 5}
-
-
-def order_after(count, marks, rows, start):
-    rows, start, after = scenes.plan(count, marks, rows, start)
-    order = list(range(count))
-    for source, target in model.moves_together(count, rows, start):
+@pytest.mark.parametrize("a, b", [(0, 197), (5, 6), (197, 3)])
+def test_swap(a, b):
+    order = list(range(198))
+    for source, target in scenes.swap(a, b):
         order.insert(target, order.pop(source))
-    return order, after
-
-
-@pytest.mark.parametrize("marks, rows, start, order, after", [
-    ({1, 2}, [0], 4, [3, 4, 0, 1, 2, 5], {3, 4}),                           # a song takes its scenes along
-    ({1, 2}, [0], 2, [0, 1, 2, 3, 4, 5], {1, 2}),                           # dropped where it is
-    ({3, 4}, [2], 0, [2, 3, 4, 0, 1, 5], {1, 2}),
-    ({1, 2}, [2], 1, [0, 2, 1, 3, 4, 5], {1, 2}),                           # inside its song the places stay what they are
-    ({1, 2}, [1], 5, [0, 2, 3, 4, 5, 1], {1}),                              # a scene that leaves is a preset of its own
-    ({3, 4}, [0], 3, [1, 2, 3, 4, 0, 5], {2, 3}),                           # nothing lands inside another song
-    ({3, 4}, [5], 3, [0, 1, 5, 2, 3, 4], {4, 5}),
-    ({1}, [0, 1], 3, [2, 3, 4, 0, 1, 5], {4}),                              # a song marked whole
-    (set(), [1, 3], 0, [1, 3, 0, 2, 4, 5], set()),
-])
-def test_moving(marks, rows, start, order, after):
-    assert order_after(6, marks, rows, start) == (order, after)
+    assert order[a] == b and order[b] == a and all(x == i for i, x in enumerate(order) if i not in (a, b))
 
 
 # ---- the protocol
 def client(protocol=17, marks=()):
     fake = FakeOg()
-    fake.protocol, fake.scenes = protocol, None if marks is None else set(marks)
+    fake.protocol, fake.scenes = protocol, list(marks)
     fake.stored += [bytes(model.RECORD_BYTES)] * (198 - len(fake.stored))
     return fake, P.Client(fake)
 
 
 def test_read_and_write():
     fake, c = client()
-    assert c.scenes() == set()
-    c.set_scenes({1, 2, 3, 197})                                            # the third one does not count
-    assert c.scenes() == {1, 2, 197} and fake.scenes == {1, 2, 3, 197}
+    assert c.scenes() == []
+    c.set_song([4, 197, 2])
+    assert c.scenes() == [(4, 197, 2)]
+    c.set_song([0, 197])
+    assert c.scenes() == fake.scenes == [(0, 197), (4, 2)]
+    c.set_song([0])
+    assert c.scenes() == [(4, 2)]
+    fake.scenes = [(i, 197 - i) for i in range(95)]                          # three replies
+    assert c.scenes() == fake.scenes
 
 
-@pytest.mark.parametrize("protocol, marks", [(16, ()), (17, None)])
-def test_a_firmware_without_scenes(protocol, marks):
-    fake, c = client(protocol, marks)
+def test_a_firmware_without_scenes():
+    fake, c = client(16)
     assert c.scenes() is None
-    assert protocol >= 17 or P.READ_SCENES not in [a for a, _, _ in fake.calls]
+    assert P.READ_SCENES not in [a for a, _, _ in fake.calls]
 
 
 # ---- the Editor
 def song_page(qapp, names, marks=(), protocol=17):
     """A page on a fake pedal that holds these presets from slot 1 on."""
     fake = FakeOg()
-    fake.protocol, fake.scenes = protocol, None if marks is None else set(marks)
+    fake.protocol, fake.scenes = protocol, list(marks)
     muff = next(e for e in fake.cat.effects(1) if e.name == "EHX Big Muff '74")
     empty = make_record(model.EMPTY_NAME, [])                               # what the pedal gives for a slot that was never used
     fake.stored = [make_record(n, [(1, muff.id, True, {0: 40})]) if n else empty for n in names]
@@ -90,7 +73,7 @@ def song_page(qapp, names, marks=(), protocol=17):
     p = editor_page.EditorPage(connector=fake.connector)
     p.fake = fake
     p.show()
-    assert wait_for(lambda: p.patch is not None and p.names and (p.scenes is not None) == (marks is not None and protocol >= 17), qapp)
+    assert wait_for(lambda: p.patch is not None and p.names and (p.scenes is not None) == (protocol >= 17), qapp)
     return p
 
 
@@ -112,7 +95,7 @@ def stored_names(fake, count=6):
 
 
 def row_texts(page, count=4):
-    return [page.preset_list.item(i).text() for i in range(count)]
+    return [page.preset_list.item(i).text() for i in range(count) if not page.preset_list.isRowHidden(i)]
 
 
 def buttons(page):
@@ -120,35 +103,39 @@ def buttons(page):
 
 
 def test_a_song_is_shown(make, qapp):                                        # noqa: F811
-    p = make(["Intro", "Verse", "Solo", "Other"], marks={1, 2})
+    p = make(["Intro", "Other", "Solo", "Verse"], marks=[(0, 3, 2)])
     assert p.scene_row.isVisible() and buttons(p) == ["1  Intro", "2  Verse", "3  Solo"] and p.scene_row.add.isHidden()
-    assert [t.strip().startswith("└") for t in row_texts(p)] == [False, True, True, False]
+    assert [t.split() for t in row_texts(p)] == [["01", "Intro", "+2"], ["02", "Other"]]    # its scenes have no rows
     assert p.to_scenes_btn.isVisible()
     p.scene_row.buttons[2].click()
     assert wait_for(lambda: p.position == 2 and p.patch.name == "Solo" and p.fake.position == 2, qapp)
-    p.preset_list.setCurrentRow(3)
-    assert wait_for(lambda: p.position == 3 and not p.scene_row.isVisible(), qapp)
-    assert not p.to_scenes_btn.isVisible()
+    assert wait_for(lambda: p.preset_list.currentRow() == 0, qapp) and p.slot_badge.text() == "P01"
+    p.scene_row.buttons[0].click()
+    assert wait_for(lambda: p.position == 0, qapp)
+    p.preset_list.setCurrentRow(1)
+    assert wait_for(lambda: p.position == 1 and not p.scene_row.isVisible(), qapp)
+    assert not p.to_scenes_btn.isVisible() and p.slot_badge.text() == "P02"
+    p.preset_search.setText("solo")                                          # the search finds a song by its scenes
+    assert [t.split()[0] for t in row_texts(p)] == ["01"]
 
 
-@pytest.mark.parametrize("protocol, marks", [(16, ()), (17, None)])
-def test_an_older_firmware_offers_nothing(make, protocol, marks):
-    p = make(["Intro", "Verse"], marks=marks, protocol=protocol)
+def test_an_older_firmware_offers_nothing(make):
+    p = make(["Intro", "Verse"], protocol=16)
     assert p.scenes is None and not p.scene_row.isVisible()
     assert not [t for t in preset_menu(p, 0) if "scene" in t.lower()]
 
 
-def test_add_a_scene(make, qapp):                                            # noqa: F811
-    p = make(["Intro", "Other"])
-    assert preset_menu(p, 0)["Add scene"]
+def test_add_a_scene_moves_nothing(make, qapp):                              # noqa: F811
+    p = make(["Intro", "Other", "", "Last"])
     preset_menu(p, 0, "Add scene")
-    assert wait_for(lambda: p.fake.scenes == {1} and p.position == 1 and p.patch.name == "Intro 2", qapp)
-    assert stored_names(p.fake, 4) == ["Intro", "Intro 2", "Other", "Empty"] and len(p.patch.blocks) == 1
+    assert wait_for(lambda: p.fake.scenes == [(0, 197)] and p.position == 197 and p.patch.name == "Intro 2", qapp)
+    assert stored_names(p.fake, 4) == ["Intro", "Other", "Empty", "Last"] and len(p.patch.blocks) == 1
     assert wait_for(lambda: buttons(p) == ["1  Intro", "2  Intro 2"], qapp) and "Scene added" in p.message.text()
-    p.scene_row.add.click()                                                 # a copy of the one that plays goes behind the last
-    assert wait_for(lambda: p.fake.scenes == {1, 2} and p.position == 2, qapp)
-    assert stored_names(p.fake, 4) == ["Intro", "Intro 2", "Intro 3", "Other"]
+    p.scene_row.add.click()                                                 # a copy of the one that plays becomes the last
+    assert wait_for(lambda: p.fake.scenes == [(0, 197, 196)] and p.position == 196, qapp)
+    assert p.slot_badge.text() == "P01" and stored_names(p.fake, 4) == ["Intro", "Other", "Empty", "Last"]
     assert not preset_menu(p, 0)["Add scene"]                                # three are the most
+    assert P.MOVE_PRESET not in [a for a, _, _ in p.fake.calls]
 
 
 def test_add_a_scene_needs_an_empty_slot(make, qapp):                        # noqa: F811
@@ -158,36 +145,50 @@ def test_add_a_scene_needs_an_empty_slot(make, qapp):                        # n
     assert wait_for(lambda: p.names[100] == "A", qapp)
     before = list(p.fake.stored)
     preset_menu(p, 0, "Add scene")
-    assert "needs an empty slot" in p.message.text() and p.fake.stored == before and p.fake.scenes == set()
+    assert "needs an empty slot" in p.message.text() and p.fake.stored == before and p.fake.scenes == []
 
 
 def test_link_and_unlink(make, qapp):                                        # noqa: F811
     p = make(["A", "B", "C", "D"])
     assert "Make it a scene of the preset above" not in preset_menu(p, 0)
     preset_menu(p, 1, "Make it a scene")
-    assert wait_for(lambda: p.scenes == {1}, qapp)
+    assert wait_for(lambda: p.scenes == [(0, 1)], qapp)
     preset_menu(p, 2, "Make it a scene")
-    assert wait_for(lambda: p.scenes == {1, 2}, qapp)
+    assert wait_for(lambda: p.scenes == [(0, 1, 2)], qapp)
     assert not preset_menu(p, 3)["Make it a scene of the preset above"]      # the song is full
-    preset_menu(p, 1, "Make it a preset of its own")                         # it goes behind the song
-    assert wait_for(lambda: p.scenes == {1} and stored_names(p.fake, 4) == ["A", "C", "B", "D"], qapp)
-    assert wait_for(lambda: p.names[:4] == ["A", "C", "B", "D"], qapp)
+    preset_menu(p, 1, "Make it a preset of its own")                         # also in the menu of its button
+    assert wait_for(lambda: p.scenes == [(0, 2)], qapp)
+    assert stored_names(p.fake, 4) == ["A", "B", "C", "D"] and len(row_texts(p)) == 3
 
 
-def test_deleting_takes_the_mark_away(make, qapp, boxes):                    # noqa: F811
-    p = make(["A", "B", "C"], marks={1, 2})
-    p.preset_list.setCurrentRow(0)
+def test_deleting_a_scene_moves_nothing(make, qapp, boxes):                  # noqa: F811
+    p = make(["A", "B", "C", "D"], marks=[(0, 2, 3)])
     boxes.click = "Delete"
+    p.scene_row.buttons[1].click()
+    assert wait_for(lambda: p.position == 2, qapp)
+    preset_menu(p, 2, "Delete")
+    assert wait_for(lambda: p.fake.scenes == [(0, 3)] and p.scenes == [(0, 3)], qapp)
+    assert wait_for(lambda: p.position == 0 and p.patch.name == "A", qapp)   # the song plays on
+    assert stored_names(p.fake, 4) == ["A", "B", "Empty", "D"]
+
+
+def test_deleting_the_first_hands_its_number_on(make, qapp, boxes):          # noqa: F811
+    p = make(["X", "A", "B", "A2", "A3", "C"], marks=[(1, 3, 4)])
+    boxes.click = "Delete"
+    p.preset_list.setCurrentRow(1)
+    assert wait_for(lambda: p.position == 1, qapp)
     preset_menu(p, 1, "Delete")
-    assert wait_for(lambda: p.fake.scenes == set() and p.scenes == set(), qapp)
+    assert wait_for(lambda: stored_names(p.fake, 6) == ["X", "A2", "B", "Empty", "A3", "C"] and p.fake.scenes == [(1, 4)], qapp)
+    assert wait_for(lambda: p.scenes == [(1, 4)] and p.position == 1 and p.patch.name == "A2" and p.preset_list.may_move, qapp)
+    assert buttons(p) == ["1  A2", "2  A3"]
 
 
 def test_dragging_a_song(make, qapp):                                        # noqa: F811
-    p = make(["A", "B", "C", "D"], marks={1})
-    p._move_presets([0], 3)                                                  # the first one takes its scene along
-    assert wait_for(lambda: stored_names(p.fake, 4) == ["C", "D", "A", "B"] and p.fake.scenes == {3}, qapp)
-    assert wait_for(lambda: p.scenes == {3} and p.names[:4] == ["C", "D", "A", "B"], qapp)
-    assert p.position == 2 and buttons(p) == ["1  A", "2  B"]                # the same preset plays on
+    p = make(["A", "B", "C", "D"], marks=[(0, 3)])
+    p._move_presets([0], 2)
+    assert wait_for(lambda: stored_names(p.fake, 4) == ["B", "C", "A", "D"] and p.fake.scenes == [(2, 3)], qapp)
+    assert wait_for(lambda: p.scenes == [(2, 3)] and p.names[:4] == ["B", "C", "A", "D"], qapp)
+    assert p.position == 2 and buttons(p) == ["1  A", "2  D"]                # the same preset plays on
 
 
 def change(p, qapp, value=77):                                               # noqa: F811
@@ -201,11 +202,11 @@ def test_unsaved_changes_are_saved_first_or_nothing_happens(make, qapp, boxes): 
     before = list(p.fake.stored)
     preset_menu(p, 0, "Add scene")                                           # nobody presses Save: Cancel
     wait_for(lambda: False, qapp, 200)
-    assert "not saved" in boxes.texts[0] and p.fake.stored == before and p.fake.scenes == set()
+    assert "not saved" in boxes.texts[0] and p.fake.stored == before and p.fake.scenes == []
     boxes.click = "Save"
     preset_menu(p, 0, "Add scene")
-    assert wait_for(lambda: p.fake.scenes == {1} and p.position == 1, qapp)
-    assert p.fake.stored[0] != before[0] and p.fake.stored[1][14:] == p.fake.stored[0][14:]
+    assert wait_for(lambda: p.fake.scenes == [(0, 197)] and p.position == 197, qapp)
+    assert p.fake.stored[0] != before[0] and p.fake.stored[197][14:] == p.fake.stored[0][14:]
 
 
 def chain(p, slot):
@@ -218,7 +219,7 @@ def copy_to_others(p, qapp):                                                 # n
 
 
 def test_copy_an_effect_to_the_other_scenes(make, qapp):                     # noqa: F811
-    p = make(["A", "B", "C", "D"], marks={1, 2})
+    p = make(["A", "B", "C", "D"], marks=[(0, 1, 2)])
     amp, other_amp = p.cat.effects(2)[:2]
     muff = chain(p, 0)[0].effect
     p.fake.stored[1] = make_record("B", [(1, muff.id, False, {0: 5}), (2, other_amp.id, True, {0: 1})])    # has it, other knobs
@@ -232,7 +233,7 @@ def test_copy_an_effect_to_the_other_scenes(make, qapp):                     # n
 
 
 def test_copying_an_amp_replaces_the_other_one(make, qapp):                  # noqa: F811
-    p = make(["A", "B"], marks={1})
+    p = make(["A", "B"], marks=[(0, 1)])
     amp, other = p.cat.effects(2)[:2]
     p.fake.stored[0] = make_record("A", [(2, amp.id, True, {0: 30})])
     p.fake.record = bytearray(p.fake.stored[0])
@@ -245,7 +246,7 @@ def test_copying_an_amp_replaces_the_other_one(make, qapp):                  # n
 
 
 def test_a_refused_copy_leaves_that_scene_as_it_was(make, qapp):             # noqa: F811
-    p = make(["A", "B"], marks={1})
+    p = make(["A", "B"], marks=[(0, 1)])
     p.fake.stored[1] = make_record("B", [])
     exchange = p.fake.exchange
     p.fake.exchange = lambda address, cls, raw: bytes([5]) if address == P.INSERT_BLOCK else exchange(address, cls, raw)
@@ -269,7 +270,7 @@ def test_the_footswitch_mode(make, qapp):                                    # n
 
 
 def test_the_footswitch_mode_needs_the_firmware(make):
-    p = make(["A"], marks=None)
+    p = make(["A"], protocol=16)
     from gp100mods.app.pedal_page import PedalPage
     pedal = PedalPage(None, p)
     pedal._enable()
@@ -285,25 +286,25 @@ def codec(monkeypatch):
 
 
 @pytest.mark.parametrize("order", [list(range(198)), [1, 0, *range(2, 198)], [197, *range(197)]])
-@pytest.mark.parametrize("marked", [[], [1], [1, 2, 150, 197]])
-def test_a_backup_keeps_order_and_scenes(codec, order, marked):
+@pytest.mark.parametrize("songs", [[], [[0, 197]], [[1, 197, 0], [150, 3]]])
+def test_a_backup_keeps_order_and_scenes(codec, order, songs):
     state, assets = codec.decode_image(b"\xff" * codec.IMAGE_BYTES)
-    assert "preset_scenes" not in state
+    assert "preset_songs" not in state
     state["preset_order"] = order
-    if marked:
-        state["preset_scenes"] = marked
+    if songs:
+        state["preset_songs"] = songs
     image = codec.encode_image(state, assets)
     again, _ = codec.decode_image(image)
     stored = again["preset_order"]                                           # 99 long while the others are where they were
-    assert stored + list(range(len(stored), 198)) == order and again.get("preset_scenes", []) == marked
+    assert stored + list(range(len(stored), 198)) == order and again.get("preset_songs", []) == songs
     assert codec.encode_image(again, assets) == image
-    if not marked:                                                          # no third format without scenes
+    if not songs:                                                           # no other format without scenes
         assert b"OGR3" not in image
 
 
-@pytest.mark.parametrize("bad", [[198], [-1], ["1"], [True], 5, {"1": 1}])
+@pytest.mark.parametrize("bad", [[[0, 198]], [[-1, 0]], [["1", 2]], [[True, 2]], 5, [[1]], [[1, 2, 3, 4]], [[1, 2], [2, 3]], [1, 2]])
 def test_a_backup_refuses_bad_scenes(codec, bad):
     state, assets = codec.decode_image(b"\xff" * codec.IMAGE_BYTES)
-    state["preset_scenes"] = bad
+    state["preset_songs"] = bad
     with pytest.raises(Exception, match="invalid scenes"):
         codec.encode_image(state, assets)
