@@ -478,8 +478,8 @@ class Client:
         return found
 
     def set_song(self, positions):
-        """These presets are one song now, in this order; one alone has no scenes any more."""
-        wanted = scenes.joined(self.scenes() or [], positions)
+        """The first of these presets has the others as its scenes now; alone it has none."""
+        wanted = scenes.written(self.scenes() or [], positions)
         self._call(SET_SCENES, WRITE, scenes.to_bytes(positions))
         self._until(lambda: self.scenes() == wanted)
 

@@ -121,12 +121,12 @@ extern "C" {
 /* write, raw [from, to] (protocol 15): the preset at position `from` goes to `to`, those between move up by one, as in Global > Presets. Only
  * the order is written, in one piece, no preset. The main loop does it after the reply; STATUS and READ_NAMES show the result. */
 #define GP100_OG_EDIT_MOVE_PRESET UINT32_C(0x4f470063)
-/* Scenes (protocol 17): up to GP100_SONG_SCENES presets that the footswitches go through, wherever they are in the list. They stay together
- * when MOVE_PRESET moves them. Three positions are a song, its own preset first, 0xff = no more. */
+/* Scenes (protocol 17): a preset can have shortcuts to two others, which the footswitches go through with it. They follow their presets when
+ * MOVE_PRESET moves them. Three positions are a song, the preset with the shortcuts first, 0xff = no more. */
 /* read, raw [how many songs to skip]: [OK, how many songs have scenes, then up to GP100_OG_EDIT_SONGS_MAX times 3 positions] */
 #define GP100_OG_EDIT_READ_SCENES UINT32_C(0x4f470064)
-/* write, raw [3 positions]: these are one song now, and leave the songs they were in; one alone has no scenes any more. The main loop stores
- * it after the reply; READ_SCENES shows the result. */
+/* write, raw [3 positions]: the first one gets the others as its scenes, or none. The main loop stores it after the reply; READ_SCENES shows
+ * the result. */
 #define GP100_OG_EDIT_SET_SCENES UINT32_C(0x4f470065)
 #define GP100_OG_EDIT_SONGS_MAX 40u
 

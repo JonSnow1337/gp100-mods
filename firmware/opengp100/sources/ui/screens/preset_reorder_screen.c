@@ -42,7 +42,6 @@ bool gp100_preset_reorder_render(gp100_display_canvas_t *canvas,
         if (load_name != NULL) {
             load_name(source, name);
         }
-        const bool scene = gp100_play_shown_preset(source) != source;
         if (!gp100_play_screen_patch_code(position, code)) {
             return false;
         }
@@ -51,7 +50,7 @@ bool gp100_preset_reorder_render(gp100_display_canvas_t *canvas,
             if (!picked) gp100_round_box(canvas, 5.0f, (float)y, 150.0f, (float)row_height, 5.0f, 1.3f, accent, 255u);
         }
         (void)gp100_smooth_text(canvas, GP100_KIT_TEXT, 12 + shift, y + 6, code, 34, SMOOTH_LEFT, color);
-        (void)gp100_smooth_text(canvas, GP100_KIT_TEXT, (scene ? 56 : 46) + shift, y + 6, name, scene ? 92 : 102, SMOOTH_LEFT, color);
+        (void)gp100_smooth_text(canvas, GP100_KIT_TEXT, 46 + shift, y + 6, name, 102, SMOOTH_LEFT, color);
     }
     if (state->save_failed) gp100_kit_warning(&k, "Save failed");
     else gp100_kit_hint(&k, state->moving ? "[PARA] drop  [EXIT] cancel" : "[PARA] pick up  [EXIT] back");

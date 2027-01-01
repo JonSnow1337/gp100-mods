@@ -521,9 +521,9 @@ class FakeOg:
         if address == P.READ_SCENES:
             if self.protocol < 17 or len(raw) != 1:
                 return bytes([1])
-            return bytes([0, len(self.scenes)]) + b"".join(map(scenes.to_bytes, self.scenes[raw[0]:raw[0] + scenes.PAGE]))
+            return bytes([0, len(self.scenes)]) + b"".join(map(scenes.to_bytes, self.scenes[raw[0]:raw[0] + 40]))
         if address == P.SET_SCENES:
-            self.scenes = scenes.joined(self.scenes, scenes.from_bytes(bytes(raw))[0])
+            self.scenes = scenes.written(self.scenes, scenes.from_bytes(bytes(raw))[0])
             return bytes([0])
         if address in (P.READ_PEDAL, P.SET_CALIBRATION, P.READ_LOOPER, P.LOOPER_BUTTON, P.MOVE_PRESET):
             return self._remote(address, bytes(raw)) if self.protocol >= P.REMOTE_PROTOCOL else bytes([1])

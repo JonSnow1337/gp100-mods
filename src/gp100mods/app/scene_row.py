@@ -13,7 +13,7 @@ from .widgets import label
 
 class SceneRow(QWidget):
     chosen = Signal(int)                                      # the position of the preset
-    addAsked = Signal()
+    editAsked = Signal()
     menuAsked = Signal(int, object)                           # right click: the preset, and where on the screen
 
     def __init__(self):
@@ -31,10 +31,10 @@ class SceneRow(QWidget):
             b.customContextMenuRequested.connect(lambda at, n=i: self.menuAsked.emit(self.positions[n], self.buttons[n].mapToGlobal(at)))
             row.addWidget(b)
             self.buttons.append(b)
-        self.add = QPushButton(tr("+ Add scene"))
-        self.add.setProperty("quiet", True)
-        self.add.clicked.connect(self.addAsked)
-        row.addWidget(self.add)
+        self.edit = QPushButton(tr("Change…"))
+        self.edit.setProperty("quiet", True)
+        self.edit.clicked.connect(self.editAsked)
+        row.addWidget(self.edit)
         row.addStretch(1)
         self.hide()
 
@@ -45,5 +45,4 @@ class SceneRow(QWidget):
             if i < len(positions):
                 b.setText(f"{i + 1}  {names[i]}".replace("&", "&&"))
                 b.setStyleSheet(f"background:{C['accent']}; color:{C['on_accent']}; font-weight:bold;" if positions[i] == playing else "")
-        self.add.setVisible(len(positions) < scenes.MOST)
         self.setVisible(len(positions) > 1)

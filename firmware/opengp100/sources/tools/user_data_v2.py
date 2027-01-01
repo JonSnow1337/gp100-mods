@@ -34,17 +34,14 @@ def _short(order):
 
 
 def _decode_order(old):
-    """The order, and the songs: the slots of the presets that belong together (OGR3: 1 + the slot of the next one, for each slot)."""
+    """The order, and the songs: a slot and those of its scenes (OGR3: for each slot 1 + those of up to two scenes)."""
     order = v1.latest_commit(v1.read(old, v1.PRESET_ORDER, 8192), 4096,
-                             ((b"OGR1", v1.PRESET_COUNT), (b"OGR2", PRESET_COUNT), (b"OGR3", 2 * PRESET_COUNT)),
+                             ((b"OGR1", v1.PRESET_COUNT), (b"OGR2", PRESET_COUNT), (b"OGR3", 3 * PRESET_COUNT)),
                              lambda candidate: sorted(candidate[:PRESET_COUNT]) == list(range(min(len(candidate), PRESET_COUNT))))
     if order is None:
         return v1.DEFAULT_ORDER.copy(), []
     more, order = order[PRESET_COUNT:], list(order[:PRESET_COUNT])
-    songs = [[slot] for slot in range(PRESET_COUNT) if more and more[slot] and slot + 1 not in more]
-    for song in songs:
-        while len(song) < SONG_PRESETS and 0 < more[song[-1]] <= PRESET_COUNT:
-            song.append(more[song[-1]] - 1)
+    songs = [[slot, *(more[2 * slot + i] - 1 for i in range(2) if more[2 * slot + i])] for slot in range(PRESET_COUNT)] if more else []
     return _short(order), [song for song in songs if len(song) > 1]
 
 
@@ -82,15 +79,15 @@ def encode_image(state, assets):
     songs = state.get("preset_songs", [])
     require(isinstance(songs, list) and all(isinstance(song, list) and 2 <= len(song) <= SONG_PRESETS for song in songs),
             "Backup contains invalid scenes")
-    linked = [slot for song in songs for slot in song]
-    require(all(type(slot) is int and 0 <= slot < PRESET_COUNT for slot in linked) and len(set(linked)) == len(linked),
+    require(all(type(slot) is int and 0 <= slot < PRESET_COUNT for song in songs for slot in song) and
+            all(len(set(song)) == len(song) for song in songs) and len({song[0] for song in songs}) == len(songs),
             "Backup contains invalid scenes")
     order = _short(order)
     if songs:
-        links = bytearray(PRESET_COUNT)
-        for song in songs:
-            for slot, after in zip(song, song[1:]):
-                links[slot] = after + 1
+        links = bytearray(2 * PRESET_COUNT)
+        for first, *scenes in songs:
+            for i, slot in enumerate(scenes):
+                links[2 * first + i] = slot + 1
         full = order if len(order) == PRESET_COUNT else order + DEFAULT_ORDER[len(order):]
         v1.write(old, v1.PRESET_ORDER, v1.committed(bytes(full) + links, b"OGR3"))
     elif order != v1.DEFAULT_ORDER:

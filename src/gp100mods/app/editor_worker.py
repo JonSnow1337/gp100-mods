@@ -1008,32 +1008,34 @@ class EditorWorker(QObject):
         self._run(lambda: self.client.set_song(positions))
         self._run(self._tell_scenes)                          # also after a refusal: what there is
 
-    @Slot(int, int, str, str, object, object)
-    def add_scene(self, back, source, expected, name, empty, group):
-        """A copy of preset `source` under `name` in the first of the slots that is empty, as the last scene of its song. Plays it then."""
-        made = []
+    @Slot(int, str, object, object, object)
+    def build_song(self, back, expected, song, names, empty):
+        """`song`: a preset and its scenes, None = a copy of it in an empty slot, under the name at the same place of `names`. The first copy plays then."""
+        song, empty, made = list(song), list(empty), []
 
         def go():
-            for slot in empty:
-                self.client.recall(slot)
-                there = model.parse_record(self.client.read_patch())
-                if model.is_empty_name(there.name) and not there.blocks:
-                    break
-            else:
-                raise protocol.PedalError(protocol.SLOT_CHANGED)
-            self.client.recall(source)
-            if model.parse_record(self.client.read_patch()).name.strip() != expected.strip() or self.client.status()["position"] != source:
-                raise protocol.PedalError(protocol.SLOT_CHANGED)
-            self.client.save_as(slot, name)
-            self.client._until(lambda: self.client.names(slot, 1) == [name])
-            made.append(slot)
-            self.presetCopied.emit(source, slot, name)
+            for n in [n for n, slot in enumerate(song) if slot is None]:
+                while empty:
+                    self.client.recall(empty[0])
+                    there, slot = model.parse_record(self.client.read_patch()), empty.pop(0)
+                    if model.is_empty_name(there.name) and not there.blocks:
+                        break
+                else:
+                    raise protocol.PedalError(protocol.SLOT_CHANGED)
+                self.client.recall(song[0])
+                if model.parse_record(self.client.read_patch()).name.strip() != expected.strip() or self.client.status()["position"] != song[0]:
+                    raise protocol.PedalError(protocol.SLOT_CHANGED)
+                self.client.save_as(slot, names[n])
+                self.client._until(lambda: self.client.names(slot, 1) == [names[n]])
+                song[n] = slot
+                made.append(slot)
+                self.presetCopied.emit(song[0], slot, names[n])
         error = self._many(back, go)
-        if error or not made:
+        if error:
             self.failed.emit(error)
             return
-        self.set_song([*group, made[0]])
-        if self.client is not None:
+        self.set_song(song)
+        if self.client is not None and made:
             self.recall(made[0])
             self.sceneAdded.emit(made[0])
 

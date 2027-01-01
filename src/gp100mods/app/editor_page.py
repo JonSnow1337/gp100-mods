@@ -36,6 +36,7 @@ from .power import PowerCard, PowerLine
 from .pedal_presets import PedalPresets
 from .preset_marks import Nameless, PresetMarks, clean_tag
 from .scene_row import SceneRow
+from .scenes_dialog import ScenesDialog
 from .search_field import Nothing, SearchField
 from .settings_dialog import AUTO, DEFAULT_MODE, FULLPOWER, FirstRunDialog
 from .widgets import NoWheelComboBox, Menu, PEDAL_TEXT_HINT, Card, ElideButton, ElideComboBox, TwoPartRow, app_settings, ask_save_path, label, pedal_name_box
@@ -107,7 +108,7 @@ class EditorPage(QWidget):
     scenesKnown = Signal()
     _movePresets = Signal(list, list)
     _setSong = Signal(object)
-    _addScene = Signal(int, int, str, str, object, object)
+    _buildSong = Signal(int, str, object, object, object)
     _copyEffect = Signal(int, object, object, int, int)
     _factoryReset = Signal()
     _sync = Signal()
@@ -176,6 +177,7 @@ class EditorPage(QWidget):
         self.selected = 0
         self.names = []
         self.scenes = None                  # the songs with scenes (editor/scenes.py); None = the firmware has none
+        self.song, self.song_at = [], None  # the one that is shown, and for which position
         self.pending_inserts = 0
         self.pending = {}                   # (block id, parameter index) -> value: knob changes that are not sent yet
         self.sent = {}                      # the same key -> how many sent changes the pedal has not answered yet
@@ -240,7 +242,7 @@ class EditorPage(QWidget):
                           (self._setPedalVolume, self.worker.set_pedal_volume), (self._setVolumeBefore, self.worker.set_volume_before),
                           (self._expression, self.worker.expression), (self._looper, self.worker.looper), (self._loops, self.worker.loops),
                           (self._movePresets, self.worker.move_presets), (self._setSong, self.worker.set_song),
-                          (self._addScene, self.worker.add_scene), (self._copyEffect, self.worker.copy_effect), (self._factoryReset, self.worker.factory_reset),
+                          (self._buildSong, self.worker.build_song), (self._copyEffect, self.worker.copy_effect), (self._factoryReset, self.worker.factory_reset),
                           (self._move, self.worker.move_block), (self._newPatch, self.worker.new_patch),
                           (self._setExpression, self.worker.set_expression), (self._setFields, self.worker.set_fields),
                           (self._setFootswitch, self.worker.set_footswitch), (self._setMidiSwitch, self.worker.set_midi_switch), (self._setKnobSwitch, self.worker.set_knob_switch), (self._loadCaptures, self.worker.load_captures), (self._loadDiagnostics, self.worker.load_diagnostics), (self._setLimits, self.worker.set_dsp_limits), (self._pollState, self.worker.poll_state), (self._pollPedal, self.worker.poll_pedal), (self._setPedalOnKnobs, self.worker.set_pedal_on_knobs),
@@ -571,7 +573,7 @@ class EditorPage(QWidget):
         self.fs_overview.hide()                             # until an effect is on a footswitch
         self.scene_row = SceneRow()
         self.scene_row.chosen.connect(self._choose_scene)
-        self.scene_row.addAsked.connect(lambda: self._add_scene(self.position))
+        self.scene_row.editAsked.connect(lambda: self._edit_scenes(self.song[0]))
         self.scene_row.menuAsked.connect(self._scene_menu)
         chain_card.body.addWidget(self.scene_row)
         chain_card.body.addWidget(self.fs_overview)
@@ -1608,24 +1610,20 @@ class EditorPage(QWidget):
         self._fill_presets()
         self.scenesKnown.emit()
 
-    def _song(self, slot) -> list:
-        return scenes.song(self.scenes or (), slot)
-
-    def _row(self) -> int:
-        """The row in the list for what plays: a scene has none of its own, its song stands there."""
-        return self._song(self.position)[0]
-
-    def _show_number(self):
-        self.slot_badge.setText(f"P{self._row() + 1:02d}")
-
     def _show_scenes(self):
-        group = self._song(self.position) if self.names and self.position < len(self.names) else []
-        self.scene_row.show_song(group, [self._preset_name(i) for i in group], self.position)
-        self.to_scenes_btn.setVisible(len(group) > 1)
-        self._show_number()
+        """The song around what plays. A preset can be in several: the one shown stays as on the pedal, while the footswitches go through scenes
+        or after a click on its buttons."""
+        stays = self.foot_mode == 3 or self.position == self.song_at
+        self.song = (scenes.song(self.scenes or (), self.position, self.song[0] if stays and self.song else None)
+                     if self.names and self.position < len(self.names) else [])
+        self.song_at = self.position
+        self.scene_row.show_song(self.song, [self._preset_name(i) for i in self.song], self.position)
+        self.to_scenes_btn.setVisible(len(self.song) > 1)
 
     def _choose_scene(self, slot):
-        self._preset_clicked(self.preset_list.item(slot))     # like a click in the list, with its question about unsaved changes
+        if slot != self.position:
+            self.song_at = slot
+            self._preset_clicked(self.preset_list.item(slot))  # like a click in the list, with its question about unsaved changes
 
     def _scene_menu(self, slot, at):
         menu = Menu(self)
@@ -1642,70 +1640,55 @@ class EditorPage(QWidget):
         if box.exec() == QMessageBox.Save:
             self.save_and(then)
 
-    def _add_scene(self, slot):
-        """A copy of this preset as the last scene of its song. It takes the last empty slot, so that no number changes. It plays then, to be changed."""
-        group = self._song(slot)
-        empty = [i for i in range(len(self.names)) if self._is_empty(i)]
-        if not (self.connected_ok and self.scenes is not None and len(group) < scenes.MOST) or self._is_empty(slot):
+    def _edit_scenes(self, slot):
+        """Which presets are the scenes of this one."""
+        if not self.connected_ok or self.scenes is None or self._is_empty(slot):
             return
-        if not empty:
-            self._say(tr("A scene needs an empty slot, and there is none."), bad=True)
+        song, names = scenes.song(self.scenes, slot, slot), list(self.names)
+        if song[0] != slot:
+            song = [slot]                                     # only a scene of others: it can have its own
+        used = {i: f"{i + 1:02d}  {self._preset_name(i).strip()}" for i in range(len(names)) if not self._is_empty(i) or i in song}
+        window = self.scenes_window = ScenesDialog(song, used, len(used) < len(names), self)
+        window.accepted.connect(lambda: self._scenes_chosen(window.song(), names))
+        window.finished.connect(window.deleteLater)
+        window.open()
+
+    def _scenes_chosen(self, song, names):
+        if self.names != names:                               # moved or saved on the pedal, while the window was open
+            self._say(tr("The presets changed on the pedal in the meantime. Nothing was changed."), bad=True)
             return
-        old = self._preset_name(slot)
+        old = self._preset_name(song[0])
 
         def go():
-            if self._preset_name(slot) != old:
+            if self._preset_name(song[0]) != old:
                 return
-            base = self._preset_name(group[0]).strip()
-            name = f"{base[:9].rstrip()} {len(group) + 1}"
+            empty = [i for i in range(len(names)) if self._is_empty(i)][::-1]  # from the end: no other number changes
+            if len(empty) < song.count(None):
+                self._say(tr("A copy needs an empty slot, and there are not enough."), bad=True)
+                return
             self._through_presets(tr("Adding a scene…"))
-            self._addScene.emit(self.position, slot, old, name, empty[::-1], group)
-        self._save_first(go)
+            self._buildSong.emit(self.position, old, song, [f"{old.strip()[:9].rstrip()} {n}" for n in range(1, len(song) + 1)], empty)
+        if None in song:
+            self._save_first(go)
+        else:
+            self._setSong.emit(song)
 
     def _on_scene_added(self, _slot):
         self._say(tr("Scene added. Change what you like, give it a name and save."))
 
-    def _link_scene(self, slot):
-        self._setSong.emit(self._song(slot - 1) + self._song(slot))
-
-    def _unlink_scene(self, slot):
-        self._setSong.emit([slot])
-        self._say(tr("“{name}” is in slot {slot} now.", name=self._preset_name(slot), slot=f"{slot + 1:02d}"))
-
-    def _leave_song(self, slot):
-        """This preset was deleted. The next scene takes the number of a song that lost its first preset."""
-        group = self._song(slot)
-        if len(group) < 2:
-            return
-        rest = [i for i in group if i != slot]
-        self._setSong.emit(rest)
-        self.scenes = scenes.joined(self.scenes, rest)
-        if slot == group[0]:
-            self.preset_list.may_move = False
-            self._movePresets.emit(scenes.swap(slot, rest[0]), [rest[0]])
-        if slot == self.position:
-            self._recall.emit(group[0])
-
     def _fill_scene_menu(self, menu, slot):
         if self.scenes is None:
             return
-        group, here = self._song(slot), self.connected_ok and not self._is_empty(slot)
-        add = menu.addAction(tr("Add scene"), lambda: self._add_scene(slot))
-        add.setToolTip(tr("A copy of this preset that belongs to it: the footswitches go from one to the other"))
-        add.setEnabled(here and len(group) < scenes.MOST)
-        if slot != group[0]:
-            menu.addAction(tr("Make it a preset of its own"), lambda: self._unlink_scene(slot)).setEnabled(self.connected_ok)
-        elif slot > 0:
-            above = self._song(slot - 1)
-            link = menu.addAction(tr("Make it a scene of the preset above"), lambda: self._link_scene(slot))
-            link.setEnabled(here and not self._is_empty(slot - 1) and len(above) + len(group) <= scenes.MOST)
+        edit = menu.addAction(tr("Scenes…"), lambda: self._edit_scenes(slot))
+        edit.setToolTip(tr("Shortcuts from this preset to others: the footswitches go from one to the other"))
+        edit.setEnabled(self.connected_ok and not self._is_empty(slot))
         menu.addSeparator()
 
     def _copy_to_scenes(self):
         if not self.patch or self.selected >= len(self.patch.blocks) or self.patch.blocks[self.selected].effect is None:
             return
         position, wanted = self.selected, self.patch.blocks[self.selected].id
-        others = [i for i in self._song(self.position) if i != self.position]
+        others = [i for i in self.song if i != self.position]
 
         def go():
             block = next((b for b in self.patch.blocks if b.id == wanted), None) if self.patch else None
@@ -1750,7 +1733,9 @@ class EditorPage(QWidget):
     def _on_preset_deleted(self, slot, name):
         self.nameless.note(slot, False)
         self.labels.renamed(slot, "")
-        self._leave_song(slot)
+        for song in scenes.without(self.scenes or (), slot):
+            self._setSong.emit(song)
+            self.scenes = scenes.written(self.scenes, song)
         self._fill_presets()
         number = f"{slot + 1:02d}"
         self._say(tr("Deleted \u201c{name}\u201d. Slot {slot} is empty now.", name=name, slot=number) if name
@@ -1796,12 +1781,14 @@ class EditorPage(QWidget):
             now = [model.moved_position(row, source, target) for row in now]
         if self.scenes:
             self.scenes = scenes.moved(self.scenes, moves)
-        self._show_number()
+            self.song = scenes.moved([self.song], moves)[0]
+            self.song_at = self.position
+        self.slot_badge.setText(f"P{self.position + 1:02d}")
         self.spectrum.set_preset(self.position, self.patch.name if self.patch else "")
         self._position_seen(self.position)
         self._remember_preset()
         self._fill_presets()
-        self._choose_rows(now if len(now) > 1 else [self._row()])
+        self._choose_rows(now if len(now) > 1 else [self.position])
         self._update_state()
         if len(now) == 1:
             self._say(tr("“{name}” is in slot {slot} now.", name=name, slot=f"{now[0] + 1:02d}"))
@@ -1813,19 +1800,19 @@ class EditorPage(QWidget):
         self.preset_list.blockSignals(True)
         for i in range(self.preset_list.count()):
             self.preset_list.item(i).setSelected(i in rows)
-        self.preset_list.setCurrentRow(self._row(), QItemSelectionModel.NoUpdate)
+        self.preset_list.setCurrentRow(self.position, QItemSelectionModel.NoUpdate)
         self.preset_list.blockSignals(False)
 
     def _restore_selection(self):
         if 0 <= self.position < self.preset_list.count():
             self.preset_list.blockSignals(True)
-            self.preset_list.setCurrentRow(self._row())
-            self.preset_list.item(self._row()).setSelected(True)
+            self.preset_list.setCurrentRow(self.position)
+            self.preset_list.item(self.position).setSelected(True)
             self.preset_list.blockSignals(False)
 
     def _show_current(self):
         several = len(self.preset_list.selectedItems()) > 1
-        self.preset_list.setCurrentRow(self._row(), QItemSelectionModel.NoUpdate if several else QItemSelectionModel.ClearAndSelect)
+        self.preset_list.setCurrentRow(self.position, QItemSelectionModel.NoUpdate if several else QItemSelectionModel.ClearAndSelect)
 
     def _preset_chosen(self, item):
         """A click loads the preset. With Ctrl or Shift it only chooses it, together with others, for the menu."""
@@ -1837,7 +1824,7 @@ class EditorPage(QWidget):
     def _keep_selection(self):
         self.preset_list.blockSignals(True)
         if 0 <= self.position < self.preset_list.count():    # the next click without a key must be a change, whatever it hits
-            self.preset_list.setCurrentRow(self._row(), QItemSelectionModel.NoUpdate)
+            self.preset_list.setCurrentRow(self.position, QItemSelectionModel.NoUpdate)
         self.preset_list.blockSignals(False)
 
     def _chosen_presets(self, slot) -> list:
@@ -1896,15 +1883,20 @@ class EditorPage(QWidget):
                 item = QListWidgetItem()
                 item.setData(Qt.UserRole, i)
                 self.preset_list.addItem(item)
+        songs = self.scenes or ()
         for i, n in enumerate(self.names):
             name, empty = self._preset_name(i), self._is_empty(i)
             tags = "" if empty else " ".join("#" + t for t in self.labels.tags(i))
             gap = f" {STAR} " if self.labels.star(i) and not empty else "    "
-            more = f"   +{len(self._song(i)) - 1}" if len(self._song(i)) > 1 else ""        # its scenes
+            own = scenes.song(songs, i, i)
+            more = f"   +{len(own) - 1}" if own[0] == i and len(own) > 1 else ""        # it has scenes
+            of = [f"{s[0] + 1:02d}" for s in songs if i in s[1:]]
+            if of:
+                more += "   └ " + ", ".join(of)
             self.preset_list.item(i).setText(f"{i + 1:02d}{gap}{tr('Empty') if empty else tr('(no name)') if model.is_empty_name(name) else name}{more}")
             self.preset_list.item(i).setToolTip(tags)
             self.preset_list.item(i).setForeground(QColor(C["empty"] if empty else C["text"]))
-        if 0 <= self.position < self.preset_list.count() and self.preset_list.currentRow() != self._row():
+        if 0 <= self.position < self.preset_list.count() and self.preset_list.currentRow() != self.position:
             self._show_current()                            # scrolls to it: only when the preset really changed
         self.preset_list.blockSignals(False)
         self._show_scenes()
@@ -1925,11 +1917,10 @@ class EditorPage(QWidget):
         for i in range(self.preset_list.count()):
             name = (self.patch.name if self.patch and i == self.position else self.names[i]) if i < len(self.names) else ""
             tags = self.labels.tags(i)
-            group = self._song(i) if i < len(self.names) else [i]
-            texts = f"{i + 1:02d}", f"P{i + 1:02d}", name, *tags, *(self._preset_name(s) for s in group[1:] if s < len(self.names))
-            hidden = i != group[0] or not self._wanted(i) or (
+            texts = f"{i + 1:02d}", f"P{i + 1:02d}", name, *tags
+            hidden = not self._wanted(i) or (
                 not (all(any(("#" + t.lower()).startswith(w) for t in tags) for w in tagged) and (not query or finding.matches(query, *texts))) if words
-                else self.hide_empty.isChecked() and self._is_empty(i) and i != self._row())
+                else self.hide_empty.isChecked() and self._is_empty(i) and i != self.position)
             if self.preset_list.isRowHidden(i) != hidden:
                 self.preset_list.setRowHidden(i, hidden)
         nothing = bool(words) and all(self.preset_list.isRowHidden(i) for i in range(self.preset_list.count()))
@@ -2056,7 +2047,7 @@ class EditorPage(QWidget):
         keyboard = self.chain.has_focus()
         self.chain.clear()
         self.title.setVisible(self.patch is None)
-        self._show_number()
+        self.slot_badge.setText(f"P{self.position + 1:02d}")
         self.empty_btn.setVisible(self.patch is None and self.connected_ok and self.protocol >= 2)
         self._show_fields()
         self._show_pedal_button()

@@ -817,9 +817,7 @@ gp100_og_edit_result_t gp100_og_edit_handle(
         return done(address, GP100_OG_EDIT_OK, response, capacity, length);
     }
     if (address == GP100_OG_EDIT_SET_SCENES) {
-        gp100_preset_order_t any;                               /* only to check the positions */
-        memset(&any, 0, sizeof(any));
-        if (raw_length != GP100_SONG_SCENES || s_song_pending || !gp100_preset_order_set_song(&any, raw)) {
+        if (raw_length != GP100_SONG_SCENES || s_song_pending || !gp100_preset_order_song_valid(raw)) {
             return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
         }
         memcpy(s_song, raw, sizeof(s_song));

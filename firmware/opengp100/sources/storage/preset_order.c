@@ -8,7 +8,7 @@
 #define PRESET_ORDER_LONG_TAG UINT32_C(0x3252474f) /* OGR2 */
 #define PRESET_ORDER_SCENES_TAG UINT32_C(0x3352474f) /* OGR3: the whole gp100_preset_order_t */
 
-_Static_assert(sizeof(gp100_preset_order_t) == 2u * GP100_USER_PRESETS, "OGR3 is the order and then the links");
+_Static_assert(sizeof(gp100_preset_order_t) == 3u * GP100_USER_PRESETS, "OGR3 is the order and then the scenes");
 
 uint16_t gp100_preset_order_position(const gp100_preset_order_t *order,
                                     uint16_t slot)
@@ -51,76 +51,63 @@ bool gp100_preset_order_move(gp100_preset_order_t *order, uint16_t from,
     return true;
 }
 
-/* The slot before this one in its song, or GP100_USER_PRESETS. */
-static uint16_t slot_before(const gp100_preset_order_t *order, uint16_t slot)
+/* Only songs of different presets that exist stay. */
+static void drop_bad_scenes(gp100_preset_order_t *order)
 {
-    uint16_t i = 0u;
-    while (i < GP100_USER_PRESETS && order->next[i] != slot + 1u) ++i;
-    return i;
-}
-
-/* Only links that make songs of up to GP100_SONG_SCENES presets stay. */
-static void drop_bad_links(gp100_preset_order_t *order)
-{
-    bool linked[GP100_USER_PRESETS] = {false}, seen[GP100_USER_PRESETS] = {false};
     for (uint16_t i = 0u; i < GP100_USER_PRESETS; ++i) {
-        const uint8_t link = order->next[i];
-        if (link == 0u) continue;
-        if (link > GP100_USER_PRESETS || linked[link - 1u]) order->next[i] = 0u;
-        else linked[link - 1u] = true;
-    }
-    for (uint16_t i = 0u; i < GP100_USER_PRESETS; ++i) {
-        if (linked[i]) continue;
-        uint16_t slot = i;
-        seen[slot] = true;
-        for (unsigned n = 1u; order->next[slot] != 0u; ++n) {
-            if (n % GP100_SONG_SCENES == 0u) {                  /* too long: the rest is a song of its own */
-                const uint16_t rest = order->next[slot] - 1u;
-                order->next[slot] = 0u;
-                slot = rest;
-            } else {
-                slot = order->next[slot] - 1u;
-            }
-            seen[slot] = true;
+        uint8_t *scenes = order->scenes[i];
+        unsigned kept = 0u;
+        for (unsigned j = 0u; j < GP100_SONG_SCENES - 1u; ++j) {
+            const uint8_t scene = scenes[j];
+            scenes[j] = 0u;
+            if (scene != 0u && scene <= GP100_USER_PRESETS && scene != i + 1u && (kept == 0u || scenes[0] != scene)) scenes[kept++] = scene;
         }
     }
-    for (uint16_t i = 0u; i < GP100_USER_PRESETS; ++i)
-        if (!seen[i]) order->next[i] = 0u;                      /* a ring */
 }
 
-uint16_t gp100_preset_order_song(const gp100_preset_order_t *order, uint16_t position, uint8_t positions[GP100_SONG_SCENES])
+static bool has_scene(const gp100_preset_order_t *order, uint16_t home, uint16_t slot)
 {
-    uint16_t slot = order->slots[position], count = 0u;
-    for (unsigned i = 1u; i < GP100_SONG_SCENES; ++i) {
-        const uint16_t before = slot_before(order, slot);
-        if (before == GP100_USER_PRESETS) break;
-        slot = before;
+    for (unsigned i = 0u; i < GP100_SONG_SCENES - 1u; ++i)
+        if (order->scenes[home][i] == slot + 1u) return true;
+    return false;
+}
+
+uint16_t gp100_preset_order_song(const gp100_preset_order_t *order, uint16_t position, uint16_t home, uint8_t positions[GP100_SONG_SCENES])
+{
+    const uint16_t slot = order->slots[position];
+    uint16_t first = slot, count = 1u;
+    if (home < GP100_USER_PRESETS && has_scene(order, order->slots[home], slot)) {
+        first = order->slots[home];
+    } else if (order->scenes[slot][0] == 0u) {
+        uint16_t i = 0u;
+        while (i < GP100_USER_PRESETS && !has_scene(order, order->slots[i], slot)) ++i;
+        if (i < GP100_USER_PRESETS) first = order->slots[i];
     }
-    positions[count++] = (uint8_t)gp100_preset_order_position(order, slot);
-    while (count < GP100_SONG_SCENES && order->next[slot] != 0u) {
-        slot = order->next[slot] - 1u;
-        positions[count++] = (uint8_t)gp100_preset_order_position(order, slot);
+    positions[0] = (uint8_t)gp100_preset_order_position(order, first);
+    while (count < GP100_SONG_SCENES && order->scenes[first][count - 1u] != 0u) {
+        positions[count] = (uint8_t)gp100_preset_order_position(order, order->scenes[first][count - 1u] - 1u);
+        ++count;
     }
     return count;
 }
 
+bool gp100_preset_order_song_valid(const uint8_t positions[GP100_SONG_SCENES])
+{
+    for (uint16_t i = 0u; i < GP100_SONG_SCENES; ++i) {
+        if (positions[i] == GP100_NO_SCENE) return i != 0u;
+        if (positions[i] >= GP100_USER_PRESETS) return false;
+        for (uint16_t j = 0u; j < i; ++j)
+            if (positions[i] == positions[j]) return false;
+    }
+    return true;
+}
+
 bool gp100_preset_order_set_song(gp100_preset_order_t *order, const uint8_t positions[GP100_SONG_SCENES])
 {
-    uint16_t count = 0u;
-    while (count < GP100_SONG_SCENES && positions[count] != GP100_NO_SCENE) {
-        if (positions[count] >= GP100_USER_PRESETS) return false;
-        for (uint16_t i = 0u; i < count; ++i)
-            if (positions[i] == positions[count]) return false;
-        ++count;
-    }
-    if (count == 0u) return false;
-    for (uint16_t i = 0u; i < count; ++i) {                     /* out of the old song; the others there stay together */
-        const uint8_t slot = order->slots[positions[i]];
-        const uint16_t before = slot_before(order, slot);
-        if (before < GP100_USER_PRESETS) order->next[before] = order->next[slot];
-        order->next[slot] = 0u;
-    }
-    for (uint16_t i = 1u; i < count; ++i) order->next[order->slots[positions[i - 1u]]] = (uint8_t)(order->slots[positions[i]] + 1u);
+    if (!gp100_preset_order_song_valid(positions)) return false;
+    uint8_t *scenes = order->scenes[order->slots[positions[0]]];
+    memset(scenes, 0, GP100_SONG_SCENES - 1u);
+    for (uint16_t i = 1u; i < GP100_SONG_SCENES && positions[i] != GP100_NO_SCENE; ++i) scenes[i - 1u] = (uint8_t)(order->slots[positions[i]] + 1u);
     return true;
 }
 
@@ -128,12 +115,10 @@ uint16_t gp100_preset_order_songs(const gp100_preset_order_t *order, uint16_t sk
 {
     uint16_t found = 0u;
     for (uint16_t position = 0u; position < GP100_USER_PRESETS; ++position) {
-        const uint8_t slot = order->slots[position];
-        if (order->next[slot] == 0u || slot_before(order, slot) < GP100_USER_PRESETS) continue;
+        if (order->scenes[order->slots[position]][0] == 0u) continue;
         if (found >= skip && found - skip < room) {
-            uint8_t *song = songs[found - skip];
-            memset(song, GP100_NO_SCENE, GP100_SONG_SCENES);
-            (void)gp100_preset_order_song(order, position, song);
+            memset(songs[found - skip], GP100_NO_SCENE, GP100_SONG_SCENES);
+            (void)gp100_preset_order_song(order, position, GP100_USER_PRESETS, songs[found - skip]);
         }
         ++found;
     }
@@ -186,10 +171,10 @@ void gp100_preset_order_load(const uint8_t *region, gp100_preset_order_t *order)
     for (size_t i = 0u; i < GP100_USER_PRESETS; ++i) {
         order->slots[i] = latest != NULL && i < count ? latest[i] : (uint8_t)i;
     }
-    memset(order->next, 0, sizeof(order->next));
+    memset(order->scenes, 0, sizeof(order->scenes));
     if (latest != NULL && count == sizeof(*order)) {
-        memcpy(order->next, latest + GP100_USER_PRESETS, sizeof(order->next));
-        drop_bad_links(order);
+        memcpy(order->scenes, latest + GP100_USER_PRESETS, sizeof(order->scenes));
+        drop_bad_scenes(order);
     }
 }
 
@@ -212,7 +197,7 @@ bool gp100_preset_order_save(const uint8_t *region,
     }
     uint32_t tag = PRESET_ORDER_SCENES_TAG;
     bool scenes = false;
-    for (size_t i = 0u; i < GP100_USER_PRESETS; ++i) scenes = scenes || order->next[i] != 0u;
+    for (size_t i = 0u; i < GP100_USER_PRESETS; ++i) scenes = scenes || order->scenes[i][0] != 0u;
     count = sizeof(*order);
     if (!scenes) {
         tag = PRESET_ORDER_LONG_TAG;

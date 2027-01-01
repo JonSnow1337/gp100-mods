@@ -235,12 +235,7 @@ static uint16_t stepped_value(uint16_t value,
 
 uint16_t gp100_play_adjacent_preset(uint16_t position, bool increase)
 {
-    const uint16_t start = gp100_play_shown_preset(position);
-    uint16_t next = start;
-    do {
-        next = (uint16_t)((next + (increase ? 1u : GP100_USER_PRESETS - 1u)) % GP100_USER_PRESETS);
-    } while (next != start && gp100_play_shown_preset(next) != next);
-    return next;
+    return (uint16_t)((position + (increase ? 1u : GP100_USER_PRESETS - 1u)) % GP100_USER_PRESETS);
 }
 
 gp100_play_action_result_t gp100_play_adjust(
@@ -318,6 +313,9 @@ gp100_play_action_result_t gp100_play_adjust(
     }
 }
 
+static uint16_t s_songHome = GP100_USER_PRESETS;      /* whose song SCENE mode goes through; GP100_USER_PRESETS = not known */
+static uint16_t s_sceneAt = GP100_USER_PRESETS;       /* the preset that played there last */
+
 gp100_play_action_result_t gp100_play_footswitch(
     const gp100_settings_record_t *settings,
     gp100_preset_record_t *preset,
@@ -342,6 +340,7 @@ gp100_play_action_result_t gp100_play_footswitch(
             uint16_t at = 0u;
             while (at < count && song[at] != *logical_preset) ++at;
             *logical_preset = song[(at + (footswitch != 0u ? 1u : count - 1u)) % count];
+            s_sceneAt = *logical_preset;
             return GP100_PLAY_ACTION_SELECT_PRESET;
         }
     }
@@ -395,16 +394,24 @@ void gp100_play_set_song_reader(gp100_play_song_reader_t reader)
 
 uint16_t gp100_play_song(uint16_t position, uint8_t positions[GP100_SONG_SCENES])
 {
-    const uint16_t count = s_songReader != NULL ? s_songReader(position, positions) : 0u;
-    if (count != 0u) return count;
-    positions[0] = (uint8_t)position;
-    return 1u;
+    const uint16_t count = s_songReader != NULL ? s_songReader(position, s_songHome, positions) : 0u;
+    if (count == 0u) {
+        positions[0] = (uint8_t)position;
+        return 1u;
+    }
+    s_songHome = positions[0];
+    s_sceneAt = position;
+    return count;
 }
 
-uint16_t gp100_play_shown_preset(uint16_t position)
+void gp100_play_forget_song(void)
 {
-    uint8_t song[GP100_SONG_SCENES];
-    return gp100_play_song(position, song) > 1u ? song[0] : position;
+    s_songHome = GP100_USER_PRESETS;
+}
+
+void gp100_play_outside_scenes(uint16_t position)
+{
+    if (position != s_sceneAt) gp100_play_forget_song();
 }
 
 static bool s_leftHoldTapTempo;

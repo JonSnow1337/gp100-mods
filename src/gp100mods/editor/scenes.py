@@ -1,9 +1,9 @@
-"""Scenes (issue #60): up to three presets that the footswitches go through. They can be anywhere in the list: the pedal keeps a link from one to
-the next (storage/preset_order.c), so nothing else moves for a scene. Here a song is a tuple of positions, the one of its own preset first."""
+"""Scenes (issue #60): shortcuts from a preset to one or two others, which the footswitches go through with it. They stay normal presets, and one
+can be a scene of several. The pedal keeps them with the order (storage/preset_order.c, the same rules). Here a song is a tuple of positions: the
+preset with the shortcuts, then its scenes."""
 from .model import moved_position
 
 MOST = 3                                       # presets of a song, the first one with them
-PAGE = 40                                      # songs in one reply
 NONE = 0xFF
 
 
@@ -15,15 +15,20 @@ def to_bytes(song) -> bytes:
     return bytes(song).ljust(MOST, bytes([NONE]))
 
 
-def song(songs, position: int) -> list:
-    """The positions of the song that this preset belongs to; [position] = it has no scenes."""
-    return list(next((s for s in songs if position in s), (position,)))
+def song(songs, position: int, home=None) -> list:
+    """The song around this preset: that of `home` if the preset is in it, else its own, else the first one it is a scene of. [position] = none."""
+    found = [s for s in songs if position in s]
+    return list(next((s for s in found if s[0] == home), None) or next((s for s in found if s[0] == position), None) or (found or [(position,)])[0])
 
 
-def joined(songs, together) -> list:
-    """These presets become one song, in this order. Each leaves the one it was in; the others there stay together."""
-    rest = (tuple(p for p in s if p not in together) for s in songs)
-    return sorted(s for s in (*rest, tuple(together)) if len(s) > 1)
+def written(songs, new) -> list:
+    """The first preset of `new` has the others as its scenes, or none."""
+    return sorted([s for s in songs if s[0] != new[0]] + ([tuple(new)] if len(new) > 1 else []))
+
+
+def without(songs, position: int) -> list:
+    """What to write when this preset is deleted."""
+    return [s[:1] if s[0] == position else tuple(p for p in s if p != position) for s in songs if position in s]
 
 
 def moved(songs, moves) -> list:
@@ -31,9 +36,3 @@ def moved(songs, moves) -> list:
     for source, target in moves:
         songs = [tuple(moved_position(p, source, target) for p in s) for s in songs]
     return sorted(songs)
-
-
-def swap(a: int, b: int) -> list:
-    """The moves that let two presets change places; all others stay where they are."""
-    a, b = sorted((a, b))
-    return [(b, a)] + ([(a + 1, b)] if b > a + 1 else [])

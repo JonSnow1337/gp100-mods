@@ -29,41 +29,42 @@ static bool link(uint8_t a, uint8_t b, uint8_t c)
     return gp100_preset_order_set_song(&order, song);
 }
 
-static bool song_is(uint16_t position, uint16_t count, uint8_t a, uint8_t b, uint8_t c)
+static bool song_is(uint16_t position, uint16_t home, uint16_t count, uint8_t a, uint8_t b, uint8_t c)
 {
     const uint8_t want[GP100_SONG_SCENES] = {a, b, c};
     uint8_t song[GP100_SONG_SCENES];
-    return gp100_preset_order_song(&order, position, song) == count && memcmp(song, want, count) == 0;
+    return gp100_preset_order_song(&order, position, home, song) == count && memcmp(song, want, count) == 0;
 }
 
 static int test_songs(void)
 {
+    enum { any = GP100_USER_PRESETS };
     plain_order();
-    CHECK(song_is(0u, 1u, 0u, 0u, 0u) && song_is(197u, 1u, 197u, 0u, 0u) && gp100_preset_order_songs(&order, 0u, NULL, 0u) == 0u);
-    /* Scenes can be anywhere, also in front, and keep the order they were given. */
-    CHECK(link(4u, 197u, 2u));
-    CHECK(song_is(4u, 3u, 4u, 197u, 2u) && song_is(197u, 3u, 4u, 197u, 2u) && song_is(2u, 3u, 4u, 197u, 2u) && song_is(3u, 1u, 3u, 0u, 0u));
-    for (uint16_t i = 0u; i < GP100_USER_PRESETS; ++i) CHECK(order.slots[i] == i);      /* nothing else moved */
-    /* A preset that joins another song leaves its own; the others there stay together. */
-    CHECK(link(0u, 197u, GP100_NO_SCENE));
-    CHECK(song_is(0u, 2u, 0u, 197u, 0u) && song_is(4u, 2u, 4u, 2u, 0u));
-    CHECK(link(4u, GP100_NO_SCENE, GP100_NO_SCENE) && song_is(4u, 1u, 4u, 0u, 0u) && song_is(2u, 1u, 2u, 0u, 0u));
-    CHECK(!link(GP100_USER_PRESETS, 1u, GP100_NO_SCENE) && !link(3u, 3u, GP100_NO_SCENE) && !link(GP100_NO_SCENE, 1u, 2u));
-    /* A song stays together when its presets or others move. */
-    CHECK(gp100_preset_order_move(&order, 0u, 5u) && song_is(5u, 2u, 5u, 197u, 0u));
-    CHECK(gp100_preset_order_move(&order, 197u, 0u) && song_is(0u, 2u, 6u, 0u, 0u));
+    CHECK(song_is(0u, any, 1u, 0u, 0u, 0u) && song_is(197u, any, 1u, 197u, 0u, 0u) && gp100_preset_order_songs(&order, 0u, NULL, 0u) == 0u);
+    /* Scenes can be anywhere, and keep the order they were given. */
+    CHECK(link(197u, 1u, 39u));
+    CHECK(song_is(197u, any, 3u, 197u, 1u, 39u) && song_is(1u, any, 3u, 197u, 1u, 39u) && song_is(39u, any, 3u, 197u, 1u, 39u) && song_is(2u, any, 1u, 2u, 0u, 0u));
+    /* One preset in several songs: the one asked for, else its own, else the first. */
+    CHECK(link(5u, 39u, GP100_NO_SCENE) && link(1u, 39u, 7u));
+    CHECK(song_is(39u, 5u, 2u, 5u, 39u, 0u) && song_is(39u, 197u, 3u, 197u, 1u, 39u) && song_is(39u, any, 3u, 1u, 39u, 7u) && song_is(39u, 2u, 3u, 1u, 39u, 7u));
+    CHECK(song_is(1u, any, 3u, 1u, 39u, 7u) && song_is(1u, 197u, 3u, 197u, 1u, 39u));
+    for (uint16_t i = 0u; i < GP100_USER_PRESETS; ++i) CHECK(order.slots[i] == i);      /* nothing moved */
+    CHECK(link(1u, GP100_NO_SCENE, GP100_NO_SCENE) && song_is(7u, any, 1u, 7u, 0u, 0u) && song_is(39u, any, 2u, 5u, 39u, 0u));
+    CHECK(!link(GP100_USER_PRESETS, 1u, GP100_NO_SCENE) && !link(3u, 3u, GP100_NO_SCENE) && !link(3u, 4u, 4u) && !link(GP100_NO_SCENE, 1u, 2u));
+    /* The shortcuts lead to the same presets when those move. */
+    CHECK(gp100_preset_order_move(&order, 39u, 0u) && song_is(0u, any, 2u, 6u, 0u, 0u) && song_is(197u, any, 3u, 197u, 2u, 0u));
     /* The list for the computer, in pages. */
     plain_order();
-    for (uint8_t i = 0u; i < 50u; ++i) CHECK(link(i, (uint8_t)(197u - i), GP100_NO_SCENE));
+    for (uint8_t i = 0u; i < 50u; ++i) CHECK(link(i, 197u, GP100_NO_SCENE));
     uint8_t songs[40][GP100_SONG_SCENES];
-    CHECK(gp100_preset_order_songs(&order, 0u, songs, 40u) == 50u && songs[39][0] == 39u && songs[39][1] == 158u && songs[39][2] == GP100_NO_SCENE);
-    CHECK(gp100_preset_order_songs(&order, 40u, songs, 40u) == 50u && songs[0][0] == 40u && songs[9][1] == 148u);
+    CHECK(gp100_preset_order_songs(&order, 0u, songs, 40u) == 50u && songs[39][0] == 39u && songs[39][1] == 197u && songs[39][2] == GP100_NO_SCENE);
+    CHECK(gp100_preset_order_songs(&order, 40u, songs, 40u) == 50u && songs[0][0] == 40u && songs[9][0] == 49u);
     return 0;
 }
 
-static uint16_t reader(uint16_t position, uint8_t positions[GP100_SONG_SCENES])
+static uint16_t reader(uint16_t position, uint16_t home, uint8_t positions[GP100_SONG_SCENES])
 {
-    return gp100_preset_order_song(&order, position, positions);
+    return gp100_preset_order_song(&order, position, home, positions);
 }
 
 static gp100_settings_record_t settings;
@@ -85,6 +86,7 @@ static int prepare(gp100_footswitch_mode_t mode)
     plain_order();
     (void)link(5u, 197u, 196u);                              /* a song of three, all others stand alone */
     gp100_play_set_song_reader(reader);
+    gp100_play_forget_song();
     return 0;
 }
 
@@ -101,10 +103,21 @@ static int test_footswitches(void)
     at = 8u;
     CHECK(gp100_play_footswitch(&settings, &preset, &at, 1u) == GP100_PLAY_ACTION_SELECT_PRESET && at == 9u);
     CHECK(gp100_play_footswitch(&settings, &preset, &at, 0u) == GP100_PLAY_ACTION_SELECT_PRESET && at == 8u);
-    /* Presets go by without the scenes, and on from the song when a scene plays. */
-    CHECK(gp100_play_adjacent_preset(0u, false) == 195u && gp100_play_adjacent_preset(195u, true) == 0u);
-    CHECK(gp100_play_adjacent_preset(196u, true) == 6u && gp100_play_adjacent_preset(196u, false) == 4u);
-    CHECK(gp100_play_shown_preset(196u) == 5u && gp100_play_shown_preset(8u) == 8u);
+    /* Presets go by one after the other, scenes too. */
+    CHECK(gp100_play_adjacent_preset(0u, false) == 197u && gp100_play_adjacent_preset(197u, true) == 0u && gp100_play_adjacent_preset(196u, true) == 197u);
+    /* 196 is also a scene of 2: the footswitches stay in the song they are in, also after a look at Patch mode ... */
+    CHECK(link(2u, 196u, GP100_NO_SCENE));
+    gp100_play_forget_song();
+    at = 5u;
+    for (unsigned i = 0u; i < 2u; ++i) CHECK(gp100_play_footswitch(&settings, &preset, &at, 1u) == GP100_PLAY_ACTION_SELECT_PRESET);
+    CHECK(at == 196u);
+    uint8_t song[GP100_SONG_SCENES];
+    gp100_play_outside_scenes(196u);
+    CHECK(gp100_play_song(196u, song) == 3u && song[0] == 5u);
+    /* ... and not when another preset played there. */
+    gp100_play_outside_scenes(195u);
+    CHECK(gp100_play_song(196u, song) == 2u && song[0] == 2u);
+    gp100_play_forget_song();
     /* Without a reader every preset stands alone. */
     gp100_play_set_song_reader(NULL);
     at = 5u;

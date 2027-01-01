@@ -106,15 +106,13 @@ static bool render_play(
                 context->load_preset_name(song[i], snapshot.scene_names[i]);
             }
         }
+    } else {
+        gp100_play_outside_scenes(runtime->ui.logical_preset);
     }
     snapshot.io_warning = io_warning(&runtime->settings);
     snapshot.save_notice = runtime->ui.save.notice;
     snapshot.save_failed = runtime->ui.save.failed;
     snapshot.save_destination = runtime->ui.save.destination;
-    if (built) {                                                /* a scene shows the number of its song */
-        snapshot.logical_preset = gp100_play_shown_preset(runtime->ui.logical_preset);
-        if (snapshot.save_destination == runtime->ui.logical_preset) snapshot.save_destination = snapshot.logical_preset;
-    }
     snapshot.unsaved_warning = runtime->ui.unsaved_warning && runtime->preset_modified;
     snapshot.usb_shed = runtime->ui.usb_shed;
     snapshot.usb_notice = runtime->ui.usb_notice && runtime->ui.usb_shed != 0u && !runtime->ui.lock_notice;
@@ -164,7 +162,7 @@ static bool render_looper(
     gp100_looper_screen_snapshot_t snapshot = {
         .engine = &runtime->looper,
         .preset_name = preset_name,
-        .logical_preset_index = gp100_play_shown_preset(runtime->ui.logical_preset),
+        .logical_preset_index = runtime->ui.logical_preset,
         .clear_feedback = runtime->ui.looper_clear_feedback,
     };
 
@@ -213,7 +211,7 @@ static bool render_edit(
             mode == GP100_FOOTSWITCH_MODE_MOMENTARY ||
             mode == GP100_FOOTSWITCH_MODE_SCENE) &&
            gp100_edit_screen_snapshot_from_preset(
-               &snapshot, gp100_play_shown_preset(runtime->ui.logical_preset),
+               &snapshot, runtime->ui.logical_preset,
                &runtime->preset, (gp100_footswitch_mode_t)mode,
                runtime->ui.edit.selected_position,
                runtime->ui.edit.page_index,
@@ -315,7 +313,7 @@ static bool render_screen(
     case GP100_UI_MODE_EDIT:
         return gp100_patch_is_native(&runtime->preset)
             ? gp100_patch_editor_render(&runtime->ui.patch_editor, runtime->ui.mode,
-                                        &runtime->preset, gp100_play_shown_preset(runtime->ui.logical_preset),
+                                        &runtime->preset, runtime->ui.logical_preset,
                                         runtime->preset_modified, canvas, &renderer->edit)
             : render_edit(renderer, canvas, runtime);
     case GP100_UI_MODE_GLOBAL:

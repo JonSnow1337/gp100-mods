@@ -354,6 +354,7 @@ static bool GP100_ApplicationStorePresetOrder(const gp100_preset_order_t *next)
     /* The same preset plays on, maybe under another number. */
     const uint8_t playing = s_presetOrder.slots[s_runtime.ui.logical_preset];
     s_presetOrder = *next;
+    gp100_play_forget_song();
     s_runtime.ui.logical_preset = gp100_preset_order_position(&s_presetOrder, playing);
     (void)gp100_settings_set_i16(&s_runtime.settings, GP100_SETTINGS_CURRENT_PRESET,
                                  (int16_t)s_runtime.ui.logical_preset);
@@ -361,13 +362,13 @@ static bool GP100_ApplicationStorePresetOrder(const gp100_preset_order_t *next)
     return true;
 }
 
-static uint16_t GP100_PlaySong(uint16_t position, uint8_t positions[GP100_SONG_SCENES])
+static uint16_t GP100_PlaySong(uint16_t position, uint16_t home, uint8_t positions[GP100_SONG_SCENES])
 {
     if (position >= GP100_USER_PRESETS)
     {
         return 0u;
     }
-    return gp100_preset_order_song(&s_presetOrder, position, positions);
+    return gp100_preset_order_song(&s_presetOrder, position, home, positions);
 }
 
 static uint16_t GP100_ReadScenes(uint16_t skip, uint8_t (*songs)[GP100_SONG_SCENES], uint16_t room)
