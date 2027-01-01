@@ -339,7 +339,7 @@ int main(void)
     }
     /* The picture in the middle, the name under it. */
     if (ui_count(pixels, 57, 20, 46, 46, GP100_UI_FOREGROUND) < 40 ||
-        ui_count(pixels, 20, 71, 120, 11, GP100_UI_FOREGROUND) < 20) {
+        ui_count(pixels, 20, 49, 120, 11, GP100_UI_FOREGROUND) < 20) {
         return 9;
     }
     controller.view = GP100_GLOBAL_VIEW_MENU;

@@ -298,13 +298,13 @@ static int start_overdubbed_loop(gp100_footswitch_mode_t mode, bool dub_still_ru
     CHECK(open_looper(mode) == 0);
     SEND(button(MINUS, GP100_BUTTON_PRESS));
     SEND(button(MINUS, GP100_BUTTON_RELEASE));
-    CHECK(play(1000000, take_blocks) && looper.state == GP100_LOOPER_RECORDING && !gp100_looper_screen_plus_undoes(&looper));
+    CHECK(play(1000000, take_blocks) && looper.state == GP100_LOOPER_RECORDING && !gp100_looper_screen_hold_undoes(&looper));
     SEND(button(MINUS, GP100_BUTTON_PRESS));
     SEND(button(MINUS, GP100_BUTTON_RELEASE));
-    CHECK(play(0, 150) && looper.state == GP100_LOOPER_PLAYING && !gp100_looper_screen_plus_undoes(&looper));
+    CHECK(play(0, 150) && looper.state == GP100_LOOPER_PLAYING && !gp100_looper_screen_hold_undoes(&looper));
     SEND(button(MINUS, GP100_BUTTON_PRESS));
     SEND(button(MINUS, GP100_BUTTON_RELEASE));
-    CHECK(play(3000000, 250) && looper.state == GP100_LOOPER_OVERDUBBING && gp100_looper_screen_plus_undoes(&looper));
+    CHECK(play(3000000, 250) && looper.state == GP100_LOOPER_OVERDUBBING && gp100_looper_screen_hold_undoes(&looper));
     if (!dub_still_runs) {
         SEND(button(MINUS, GP100_BUTTON_PRESS));
         SEND(button(MINUS, GP100_BUTTON_RELEASE));
@@ -313,63 +313,128 @@ static int start_overdubbed_loop(gp100_footswitch_mode_t mode, bool dub_still_ru
     return 0;
 }
 
-/* Looper: after an overdub + takes it back first, then stops, whatever the footswitches do on the Play screen. */
-static int test_looper_undo_in_every_mode(void)
+static int hold(gp100_button_id_t footswitch)
+{
+    SEND(button(footswitch, GP100_BUTTON_PRESS));
+    SEND(button(footswitch, GP100_BUTTON_HOLD));
+    SEND(button(footswitch, GP100_BUTTON_RELEASE));
+    return 0;
+}
+
+/* The loudest block of one pass through the loop: a single block may fall on the fade where the loop starts again. */
+static int32_t loudest(void)
+{
+    int32_t most = 0;
+    for (int n = 0; n < take_blocks; ++n) {
+        if (!play(0, 1)) return -1;
+        if (block[0] > most) most = block[0];
+    }
+    return most;
+}
+
+static bool only_the_first_take(void)
+{
+    const int32_t level = loudest();
+    return level > 800000 && level < 1200000;
+}
+
+#define OVERDUB_HEARD (loudest() > 2500000)
+#define FIRST_TAKE_HEARD only_the_first_take()
+
+/* Looper, footswitch +: a tap stops and keeps the overdub, a hold takes it back or brings it back, whatever the
+ * footswitches do on the Play screen and whether the overdub still runs. */
+static int test_looper_tap_stops_hold_undoes_in_every_mode(void)
 {
     static const gp100_footswitch_mode_t modes[] = {
         GP100_FOOTSWITCH_MODE_PATCH, GP100_FOOTSWITCH_MODE_STOMP, GP100_FOOTSWITCH_MODE_MOMENTARY};
 
     for (size_t i = 0u; i < 6u; ++i) {
-        CHECK(start_overdubbed_loop(modes[i % 3u], i >= 3u) == 0);
+        const bool dubbing = i >= 3u;
+        const gp100_looper_state_t runs = dubbing ? GP100_LOOPER_OVERDUBBING : GP100_LOOPER_PLAYING;
+
+        CHECK(start_overdubbed_loop(modes[i % 3u], dubbing) == 0);
+        SEND(button(PLUS, GP100_BUTTON_PRESS));                  /* nothing yet: it may become a hold */
+        CHECK(looper.state == runs);
+        SEND(button(PLUS, GP100_BUTTON_RELEASE));
+        CHECK(looper.state == GP100_LOOPER_STOPPED && !looper.undo_done && play(0, 50));
+        CHECK(press(MINUS) == 0 && play(0, 250) && looper.state == GP100_LOOPER_PLAYING && OVERDUB_HEARD);
+
         SEND(button(PLUS, GP100_BUTTON_PRESS));
-        SEND(button(PLUS, GP100_BUTTON_RELEASE));
-        CHECK(looper.state == GP100_LOOPER_PLAYING && !gp100_looper_screen_plus_undoes(&looper));
-        CHECK(play(0, 250) && looper.state == GP100_LOOPER_PLAYING && looper.undo_done);
-        CHECK(block[0] > 800000 && block[0] < 1200000);          /* the first take alone */
-        SEND(button(PLUS, GP100_BUTTON_DOUBLE_PRESS));           /* nothing left to undo: STOP */
-        SEND(button(PLUS, GP100_BUTTON_RELEASE));
-        CHECK(looper.state == GP100_LOOPER_STOPPED && looper.undo_done && play(0, 50));
-        SEND(button(MINUS, GP100_BUTTON_PRESS));                 /* plays again; a new overdub can be undone again */
-        CHECK(play(0, 50) && !gp100_looper_screen_plus_undoes(&looper));
-        SEND(button(MINUS, GP100_BUTTON_PRESS));
-        CHECK(play(3000000, 50) && gp100_looper_screen_plus_undoes(&looper));
+        SEND(button(PLUS, GP100_BUTTON_HOLD));                   /* undo */
+        CHECK(play(0, 250) && looper.state == GP100_LOOPER_PLAYING && looper.undo_done && FIRST_TAKE_HEARD);
+        SEND(button(PLUS, GP100_BUTTON_RELEASE));                /* the end of a hold is no tap */
+        CHECK(looper.state == GP100_LOOPER_PLAYING);
+        CHECK(hold(PLUS) == 0 && play(0, 250) && looper.state == GP100_LOOPER_PLAYING && !looper.undo_done);
+        CHECK(OVERDUB_HEARD);                                    /* redone */
+        CHECK(hold(PLUS) == 0 && play(0, 100) && press(PLUS) == 0);
+        CHECK(looper.state == GP100_LOOPER_STOPPED && looper.undo_done);  /* a tap keeps it undone */
+
         CHECK(on(GP100_EFFECT_PRE_FX) && on(GP100_EFFECT_DISTORTION) && ui.logical_preset == 0u);
         CHECK(mode_setting() == (int16_t)modes[i % 3u] && ui.mode == GP100_UI_MODE_LOOPER);
     }
+
+    /* A hold while the overdub still runs ends it and takes it back; the loop plays on. */
+    CHECK(start_overdubbed_loop(GP100_FOOTSWITCH_MODE_PATCH, true) == 0);
+    CHECK(hold(PLUS) == 0 && play(0, 250) && looper.state == GP100_LOOPER_PLAYING && looper.undo_done && FIRST_TAKE_HEARD);
+
+    /* A quick second tap comes as a double press: a tap as well. */
+    CHECK(start_overdubbed_loop(GP100_FOOTSWITCH_MODE_PATCH, false) == 0);
+    SEND(button(PLUS, GP100_BUTTON_DOUBLE_PRESS));
+    SEND(button(PLUS, GP100_BUTTON_RELEASE));
+    CHECK(looper.state == GP100_LOOPER_STOPPED && !looper.undo_done);
     return 0;
 }
 
-static int test_looper_undo_and_the_other_presses(void)
+/* Holding + clears only a loop that had stopped before the foot came down. */
+static int test_looper_hold_clears_only_a_stopped_loop(void)
 {
-    /* Both footswitches with + down first: leaves, and the overdub stays. */
+    /* The first take: + stops at once, and holding it on keeps the take. */
+    CHECK(open_looper(GP100_FOOTSWITCH_MODE_PATCH) == 0);
+    CHECK(press(MINUS) == 0 && play(1000000, 100) && looper.state == GP100_LOOPER_RECORDING);
+    SEND(button(PLUS, GP100_BUTTON_PRESS));
+    CHECK(looper.state == GP100_LOOPER_STOPPED && play(0, 50));
+    SEND(button(PLUS, GP100_BUTTON_HOLD));
+    SEND(button(PLUS, GP100_BUTTON_RELEASE));
+    CHECK(looper.state == GP100_LOOPER_STOPPED && looper.recorded_samples != 0u);
+    CHECK(hold(PLUS) == 0 && looper.state == GP100_LOOPER_IDLE && looper.recorded_samples == 0u);
+
+    /* A loop without an overdub, playing: the same. */
+    CHECK(open_looper(GP100_FOOTSWITCH_MODE_STOMP) == 0);
+    CHECK(press(MINUS) == 0 && play(1000000, 100) && press(MINUS) == 0 && play(0, 150));
+    CHECK(looper.state == GP100_LOOPER_PLAYING && !gp100_looper_screen_hold_undoes(&looper));
+    CHECK(hold(PLUS) == 0 && looper.state == GP100_LOOPER_STOPPED && looper.recorded_samples != 0u);
+    CHECK(hold(PLUS) == 0 && looper.state == GP100_LOOPER_IDLE && looper.recorded_samples == 0u);
+
+    /* With an overdub: stopped, a hold clears instead of undoing. */
+    CHECK(start_overdubbed_loop(GP100_FOOTSWITCH_MODE_PATCH, false) == 0);
+    CHECK(press(PLUS) == 0 && looper.state == GP100_LOOPER_STOPPED && play(0, 50));
+    CHECK(hold(PLUS) == 0 && looper.state == GP100_LOOPER_IDLE && looper.recorded_samples == 0u);
+    CHECK(!gp100_looper_screen_hold_undoes(&looper));
+    return 0;
+}
+
+static int test_looper_both_footswitches_leave_the_loop_alone(void)
+{
+    /* + down first, then both: leaves the Looper; the loop runs on with its overdub. */
     CHECK(start_overdubbed_loop(GP100_FOOTSWITCH_MODE_MOMENTARY, false) == 0);
     SEND(button(PLUS, GP100_BUTTON_PRESS));
-    CHECK(play(0, 20) && looper.undo_done);
+    CHECK(play(0, 20) && looper.state == GP100_LOOPER_PLAYING);
     SEND(UINT32_C(0x40010000));
     SEND(PAIR_TUNER);
-    CHECK(ui.mode == GP100_UI_MODE_PLAY && play(0, 250) && !looper.undo_done && block[0] > 2500000);
+    CHECK(ui.mode == GP100_UI_MODE_PLAY && play(0, 250) && looper.state == GP100_LOOPER_PLAYING);
+    CHECK(!looper.undo_done && OVERDUB_HEARD);
     CHECK(on(GP100_EFFECT_PRE_FX) && on(GP100_EFFECT_DISTORTION));
 
     /* Leaving after a real undo does not bring the overdub back. */
     CHECK(start_overdubbed_loop(GP100_FOOTSWITCH_MODE_STOMP, false) == 0);
-    SEND(button(PLUS, GP100_BUTTON_PRESS));
-    SEND(button(PLUS, GP100_BUTTON_RELEASE));
-    CHECK(play(0, 20));
+    CHECK(hold(PLUS) == 0 && play(0, 20));
     SEND(UINT32_C(0x40010000));
     SEND(PAIR_TUNER);
     CHECK(ui.mode == GP100_UI_MODE_PLAY && play(0, 20) && looper.undo_done);
-
-    /* Holding + still clears. */
-    CHECK(start_overdubbed_loop(GP100_FOOTSWITCH_MODE_PATCH, false) == 0);
-    SEND(button(PLUS, GP100_BUTTON_PRESS));
-    CHECK(play(0, 350));
-    SEND(button(PLUS, GP100_BUTTON_HOLD));
-    SEND(button(PLUS, GP100_BUTTON_RELEASE));
-    CHECK(looper.state == GP100_LOOPER_IDLE && looper.recorded_samples == 0u && !gp100_looper_screen_plus_undoes(&looper));
     return 0;
 }
 
-/* Is "UNDO" (in the accent colour) or "STOP" written over the right footswitch? */
+/* What is written over the right footswitch: 1 = "Hold: undo", 2 = "Hold: redo", 0 = neither. */
 static int right_footswitch_says_undo(void)
 {
     static uint16_t pixels[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT];
@@ -382,21 +447,22 @@ static int right_footswitch_says_undo(void)
         !gp100_looper_screen_render(&canvas, &snapshot, &theme)) {
         return -1;
     }
-    return ui_count(pixels, 81, 66, 2, 10, GP100_UI_ACCENT) == 10;
+    if (ui_says(pixels, &gp100_smooth_small, 127, 73, 54, SMOOTH_CENTER, "Hold: undo", GP100_UI_FOREGROUND)) return 1;
+    return ui_says(pixels, &gp100_smooth_small, 127, 73, 54, SMOOTH_CENTER, "Hold: redo", GP100_UI_FOREGROUND) ? 2 : 0;
 }
 
 static int test_looper_undo_before_the_effects(void)
 {
     loop_position = GP100_LOOPER_PRE_EFFECTS;
     CHECK(start_overdubbed_loop(GP100_FOOTSWITCH_MODE_PATCH, false) == 0);
-    CHECK(press(PLUS) == 0);
+    CHECK(hold(PLUS) == 0);
     CHECK(play(0, 250) && looper.state == GP100_LOOPER_PLAYING && looper.undo_done);
-    CHECK(block[0] > 800000 && block[0] < 1200000);
+    CHECK(FIRST_TAKE_HEARD);
     loop_position = GP100_LOOPER_POST_EFFECTS;
     return 0;
 }
 
-static int test_looper_too_long_for_undo_keeps_stop(void)
+static int test_looper_too_long_for_undo_stops_at_once(void)
 {
     const size_t half = sizeof(loop_storage) / sizeof(loop_storage[0]) / 2u;
 
@@ -404,8 +470,12 @@ static int test_looper_too_long_for_undo_keeps_stop(void)
     CHECK(open_looper(GP100_FOOTSWITCH_MODE_PATCH) == 0);
     CHECK(press(MINUS) == 0 && play(1000000, take_blocks) && press(MINUS) == 0 && play(0, 150));
     CHECK(looper.recorded_samples > half && press(MINUS) == 0 && play(3000000, 100) && looper.state == GP100_LOOPER_OVERDUBBING);
-    CHECK(!gp100_looper_screen_plus_undoes(&looper) && right_footswitch_says_undo() == 0);
-    CHECK(press(PLUS) == 0 && play(0, 50) && looper.state == GP100_LOOPER_STOPPED && !looper.undo_done);
+    CHECK(!gp100_looper_screen_hold_undoes(&looper) && right_footswitch_says_undo() == 0);
+    SEND(button(PLUS, GP100_BUTTON_PRESS));
+    CHECK(looper.state == GP100_LOOPER_STOPPED);
+    SEND(button(PLUS, GP100_BUTTON_HOLD));                       /* nothing to undo, and no clear either */
+    SEND(button(PLUS, GP100_BUTTON_RELEASE));
+    CHECK(looper.state == GP100_LOOPER_STOPPED && looper.recorded_samples > half && !looper.undo_done);
     take_blocks = 100;
     return 0;
 }
@@ -415,10 +485,11 @@ static int test_looper_undo_after_recording_goes_on_with_an_overdub(void)
     CHECK(open_looper(GP100_FOOTSWITCH_MODE_STOMP) == 0);
     CHECK(gp100_settings_set_i16(&settings, GP100_SETTINGS_LOOPER_DUB_AFTER_REC, 1));
     CHECK(press(MINUS) == 0 && play(1000000, 100) && press(MINUS) == 0);
+    CHECK(play(1000000, 10));                                    /* the take's last block is still being played */
     CHECK(play(3000000, 120) && looper.state == GP100_LOOPER_OVERDUBBING);
-    CHECK(gp100_looper_screen_plus_undoes(&looper) && right_footswitch_says_undo() == 1);
-    CHECK(press(PLUS) == 0 && play(0, 250) && looper.state == GP100_LOOPER_PLAYING && looper.undo_done);
-    CHECK(block[0] > 800000 && block[0] < 1200000 && right_footswitch_says_undo() == 0);
+    CHECK(gp100_looper_screen_hold_undoes(&looper) && right_footswitch_says_undo() == 1);
+    CHECK(hold(PLUS) == 0 && play(0, 250) && looper.state == GP100_LOOPER_PLAYING && looper.undo_done);
+    CHECK(FIRST_TAKE_HEARD && right_footswitch_says_undo() == 2);
     return 0;
 }
 
@@ -440,7 +511,7 @@ static int test_looper_undo_leaves_the_drums_and_the_menu(void)
     CHECK(play(1000000, 100) && press(MINUS) == 0 && play(0, 300) && looper.state == GP100_LOOPER_PLAYING);
     CHECK(press(MINUS) == 0 && play(3000000, 100) && looper.state == GP100_LOOPER_OVERDUBBING);
     (void)gp100_looper_screen_follow_drums(&looper, &settings, &seen, &drums);
-    CHECK(press(PLUS) == 0 && play(0, 20));
+    CHECK(hold(PLUS) == 0 && play(0, 20));
     (void)gp100_looper_screen_follow_drums(&looper, &settings, &seen, &drums);
     CHECK(drums && looper.state == GP100_LOOPER_PLAYING);
 
@@ -449,7 +520,7 @@ static int test_looper_undo_leaves_the_drums_and_the_menu(void)
     SEND(button(GP100_BUTTON_EDIT, GP100_BUTTON_PRESS));
     SEND(button(GP100_BUTTON_EDIT, GP100_BUTTON_RELEASE));
     CHECK(ui.loop_drums_menu.open);
-    CHECK(press(PLUS) == 0 && play(0, 20) && looper.undo_done && looper.state == GP100_LOOPER_PLAYING && ui.loop_drums_menu.open);
+    CHECK(hold(PLUS) == 0 && play(0, 20) && looper.undo_done && looper.state == GP100_LOOPER_PLAYING && ui.loop_drums_menu.open);
     return 0;
 }
 
@@ -459,12 +530,12 @@ static int test_looper_undo_from_the_app_and_the_footswitch(void)
 
     CHECK(start_overdubbed_loop(GP100_FOOTSWITCH_MODE_PATCH, false) == 0);
     CHECK(right_footswitch_says_undo() == 1);
-    CHECK(press(PLUS) == 0 && play(0, 100) && looper.undo_done && right_footswitch_says_undo() == 0);
+    CHECK(hold(PLUS) == 0 && play(0, 100) && looper.undo_done && right_footswitch_says_undo() == 2);
     CHECK(gp100_looper_screen_press(&looper, &settings, GP100_LOOPER_BUTTON_UNDO, &cleared));      /* the app: Redo */
-    CHECK(play(0, 100) && !looper.undo_done && block[0] > 2500000 && right_footswitch_says_undo() == 1);
+    CHECK(play(0, 100) && !looper.undo_done && OVERDUB_HEARD && right_footswitch_says_undo() == 1);
     CHECK(gp100_looper_screen_press(&looper, &settings, GP100_LOOPER_BUTTON_UNDO, &cleared));      /* the app: Undo */
-    CHECK(play(0, 100) && looper.undo_done && right_footswitch_says_undo() == 0);
-    CHECK(press(PLUS) == 0 && looper.state == GP100_LOOPER_STOPPED);                               /* nothing to undo: STOP */
+    CHECK(play(0, 100) && looper.undo_done && right_footswitch_says_undo() == 2);
+    CHECK(hold(PLUS) == 0 && play(0, 100) && !looper.undo_done);                                   /* the foot: Redo */
     return 0;
 }
 
@@ -474,8 +545,9 @@ int main(void)
            test_hold_never_leaves_momentary() || test_edit_pressed_while_held() ||
            test_preset_changed_while_held() || test_other_screens_and_tap_tempo() ||
            test_the_other_two_modes_are_as_before() || test_global_menu_and_record() || test_every_screen_draws() ||
-           test_looper_undo_in_every_mode() || test_looper_undo_and_the_other_presses() ||
-           test_looper_undo_before_the_effects() || test_looper_too_long_for_undo_keeps_stop() ||
+           test_looper_tap_stops_hold_undoes_in_every_mode() || test_looper_hold_clears_only_a_stopped_loop() ||
+           test_looper_both_footswitches_leave_the_loop_alone() ||
+           test_looper_undo_before_the_effects() || test_looper_too_long_for_undo_stops_at_once() ||
            test_looper_undo_after_recording_goes_on_with_an_overdub() || test_looper_undo_leaves_the_drums_and_the_menu() ||
            test_looper_undo_from_the_app_and_the_footswitch();
 }

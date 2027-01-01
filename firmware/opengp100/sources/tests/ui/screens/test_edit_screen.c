@@ -112,6 +112,32 @@ static int test_knob_turn(void)
     return up == down && up < 300 ? 0 : 2;
 }
 
+/* Changes one card and says which part of the chain's row looks different: only its own place. */
+static bool card_shows_only_at(gp100_display_canvas_t *canvas, const gp100_edit_screen_theme_t *theme,
+                               const gp100_edit_screen_snapshot_t *snapshot, size_t position, int left, int right)
+{
+    static uint16_t before[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT];
+    gp100_edit_screen_snapshot_t changed = *snapshot;
+
+    if (!gp100_edit_screen_render(canvas, snapshot, theme)) return false;
+    memcpy(before, canvas->pixels, sizeof(before));
+    changed.cards[position].present = false;
+    if (!gp100_edit_screen_render(canvas, &changed, theme)) return false;
+    return ui_changed(canvas->pixels, before, left, 18, right - left, 28) > 60 &&
+           ui_changed(canvas->pixels, before, 0, 18, left, 28) == 0 &&
+           ui_changed(canvas->pixels, before, right, 18, (int)GP100_UI_LOGICAL_WIDTH - right, 28) == 0;
+}
+
+static bool chain_places(gp100_display_canvas_t *canvas, const gp100_edit_screen_theme_t *theme,
+                         const gp100_edit_screen_snapshot_t *snapshot)
+{
+    gp100_edit_screen_snapshot_t second = *snapshot;
+    second.selected_position = 1u;
+    /* The first selected: it is in the middle, the second right of it. With the second selected, the first is at its left. */
+    return snapshot->selected_position == 0u && card_shows_only_at(canvas, theme, snapshot, 1u, 113, 143) &&
+           card_shows_only_at(canvas, theme, &second, 0u, 17, 47);
+}
+
 int main(void)
 {
     uint16_t pixels[GP100_UI_LOGICAL_WIDTH *
@@ -193,9 +219,7 @@ int main(void)
         return 5;
     }
     /* The selected effect is the large picture in the middle, the next one stands at its right, none at its left. */
-    if (theme.chain_selection_rgb565 != GP100_UI_RGB565(255, 76, 76) ||
-        ui_count(pixels, 53, 18, 54, 50, GP100_UI_RGB565(16, 20, 25)) < 40 ||
-        ui_count(pixels, 14, 42, 22, 9, GP100_UI_RGB565(16, 20, 25)) != 0) {
+    if (theme.chain_selection_rgb565 != GP100_UI_RGB565(255, 76, 76) || !chain_places(&canvas, &theme, &snapshot)) {
         return 6;
     }
     if (!gp100_edit_screen_snapshot_from_preset(

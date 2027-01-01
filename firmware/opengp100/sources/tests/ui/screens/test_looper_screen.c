@@ -1,6 +1,7 @@
 #include "tests/ui/ui_test.h"
 #include "ui/ui_palette.h"
 #include "ui/screens/looper_screen.h"
+#include "ui/render/ui_kit.h"
 
 #include <string.h>
 
@@ -11,9 +12,91 @@ static const gp100_bitmap_font_t empty_font = {
     5u,
 };
 
+/* The two cards say what a press of each footswitch does now; NULL = nothing. */
+static bool cards_say(const gp100_display_canvas_t *canvas, const gp100_looper_screen_snapshot_t *snapshot,
+                      const gp100_looper_screen_theme_t *theme, const char *minus, const char *plus, const char *hold)
+{
+    gp100_display_canvas_t copy = *canvas;
+    if (!gp100_looper_screen_render(&copy, snapshot, theme)) return false;
+    const gp100_kit_t k = gp100_kit_over(&copy);
+    const uint16_t *pixels = canvas->pixels;
+    if (!ui_says(pixels, GP100_KIT_VALUE, 50, 67, 52, SMOOTH_CENTER, minus, k.fg)) return false;
+    if (plus == NULL) {                                   /* an empty card: one color beside the ring */
+        return ui_count(pixels, 100, 63, 54, 16, pixels[71 * 160 + 120]) == 54 * 16;
+    }
+    if (hold != NULL) {                                   /* two small lines */
+        return ui_says(pixels, GP100_KIT_SMALL, 127, 63, 54, SMOOTH_CENTER, plus, k.fg) &&
+               ui_says(pixels, GP100_KIT_SMALL, 127, 73, 54, SMOOTH_CENTER, hold, k.fg);
+    }
+    if (strcmp(plus, "Hold: clear") == 0) return ui_says(pixels, GP100_KIT_SMALL, 129, 68, 54, SMOOTH_CENTER, plus, k.fg);
+    return ui_says(pixels, GP100_KIT_VALUE, 128, 67, 52, SMOOTH_CENTER, plus, k.fg);
+}
+
+/* Every state of the Looper, in the dark theme and in a light one. */
+static int test_cards(void)
+{
+    static int32_t storage[1000];
+    static uint16_t pixels[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT];
+    gp100_display_canvas_t canvas;
+    gp100_looper_engine_t engine;
+    gp100_looper_screen_theme_t theme;
+    gp100_looper_screen_snapshot_t snapshot = {.engine = &engine, .preset_name = "It's GP-100"};
+    const uint16_t background = gp100_ui_colors[GP100_UI_COLOR_BACKGROUND], foreground = gp100_ui_colors[GP100_UI_COLOR_FOREGROUND];
+
+    if (!gp100_looper_init(&engine, storage, sizeof(storage) / sizeof(storage[0]), GP100_LOOPER_PRE_EFFECTS, 90u, 80u) ||
+        !gp100_display_canvas_init(&canvas, pixels, GP100_UI_LOGICAL_WIDTH, GP100_UI_LOGICAL_HEIGHT, GP100_UI_LOGICAL_WIDTH) ||
+        !gp100_looper_screen_default_theme(&theme, &empty_font, NULL)) {
+        return 60;
+    }
+    for (int light = 0; light < 2; ++light) {
+        if (light != 0) {
+            gp100_ui_colors[GP100_UI_COLOR_BACKGROUND] = GP100_UI_RGB565(248, 244, 232);
+            gp100_ui_colors[GP100_UI_COLOR_FOREGROUND] = GP100_UI_RGB565(20, 20, 28);
+        }
+        engine.state = GP100_LOOPER_IDLE;
+        engine.recorded_samples = 0u;
+        engine.undo_ready = false;
+        engine.count_in_wait = false;
+        snapshot.menu.value[GP100_LOOP_DRUMS_ROW_AFTER_REC] = 0u;
+        if (!cards_say(&canvas, &snapshot, &theme, "REC", NULL, NULL)) return 61;
+        engine.state = GP100_LOOPER_RECORDING;
+        engine.recorded_samples = 400u;
+        if (!cards_say(&canvas, &snapshot, &theme, "PLAY", "STOP", NULL)) return 62;
+        snapshot.menu.value[GP100_LOOP_DRUMS_ROW_AFTER_REC] = 1u;
+        if (!cards_say(&canvas, &snapshot, &theme, "DUB", "STOP", NULL)) return 63;
+        engine.state = GP100_LOOPER_PLAYING;
+        if (!cards_say(&canvas, &snapshot, &theme, "DUB", "STOP", NULL)) return 64;
+        engine.state = GP100_LOOPER_OVERDUBBING;                /* a loop too long to undo */
+        if (!cards_say(&canvas, &snapshot, &theme, "PLAY", "STOP", NULL)) return 65;
+        engine.undo_ready = true;
+        engine.undo_done = engine.undo_requested = false;
+        if (!cards_say(&canvas, &snapshot, &theme, "PLAY", "STOP", "Hold: undo")) return 66;
+        engine.state = GP100_LOOPER_PLAYING;
+        if (!cards_say(&canvas, &snapshot, &theme, "DUB", "STOP", "Hold: undo")) return 67;
+        engine.undo_requested = true;                           /* asked for: the card says Redo at once */
+        if (!cards_say(&canvas, &snapshot, &theme, "DUB", "STOP", "Hold: redo")) return 68;
+        engine.undo_requested = false;                          /* and stays when it is done */
+        engine.undo_done = true;
+        if (!cards_say(&canvas, &snapshot, &theme, "DUB", "STOP", "Hold: redo")) return 71;
+        engine.undo_requested = true;                           /* asked back */
+        if (!cards_say(&canvas, &snapshot, &theme, "DUB", "STOP", "Hold: undo")) return 72;
+        engine.state = GP100_LOOPER_STOPPED;
+        if (!cards_say(&canvas, &snapshot, &theme, "PLAY", "Hold: clear", NULL)) return 69;
+        engine.count_in_wait = true;
+        if (!cards_say(&canvas, &snapshot, &theme, "CANCEL", "CANCEL", NULL)) return 70;
+    }
+    gp100_ui_colors[GP100_UI_COLOR_BACKGROUND] = background;
+    gp100_ui_colors[GP100_UI_COLOR_FOREGROUND] = foreground;
+    return 0;
+}
+
 int main(void)
 {
     static int32_t storage[1000];
+    const int cards = test_cards();
+    if (cards != 0) {
+        return cards;
+    }
     uint16_t pixels[GP100_UI_LOGICAL_WIDTH *
                     GP100_UI_LOGICAL_HEIGHT];
     gp100_display_canvas_t canvas;
@@ -171,13 +254,30 @@ int main(void)
         engine.state != GP100_LOOPER_STOPPED) {
         return 11;
     }
+    /* That press began while the loop ran: holding it does not clear. */
     event.code = gp100_button_event_code(
         GP100_BUTTON_FOOTSWITCH_PLUS, GP100_BUTTON_HOLD);
     if (gp100_looper_screen_handle_event(
             &engine, &settings, &preset_index, &drum_enabled, &menu,
             &event, &pair_release_guard, &clear_feedback, &next_mode) !=
+            GP100_LOOPER_EVENT_UNHANDLED ||
+        clear_feedback || engine.state != GP100_LOOPER_STOPPED || engine.recorded_samples == 0u) {
+        return 12;
+    }
+    /* A new press on the stopped loop, held, clears it. */
+    event.code = gp100_button_event_code(GP100_BUTTON_FOOTSWITCH_PLUS, GP100_BUTTON_PRESS);
+    if (gp100_looper_screen_handle_event(
+            &engine, &settings, &preset_index, &drum_enabled, &menu,
+            &event, &pair_release_guard, &clear_feedback, &next_mode) !=
+            GP100_LOOPER_EVENT_ENGINE_ACTION || engine.state != GP100_LOOPER_STOPPED) {
+        return 12;
+    }
+    event.code = gp100_button_event_code(GP100_BUTTON_FOOTSWITCH_PLUS, GP100_BUTTON_HOLD);
+    if (gp100_looper_screen_handle_event(
+            &engine, &settings, &preset_index, &drum_enabled, &menu,
+            &event, &pair_release_guard, &clear_feedback, &next_mode) !=
             GP100_LOOPER_EVENT_ENGINE_ACTION ||
-        !clear_feedback || engine.state != GP100_LOOPER_IDLE) {
+        !clear_feedback || engine.state != GP100_LOOPER_IDLE || engine.recorded_samples != 0u) {
         return 12;
     }
     event.code = gp100_button_event_code(

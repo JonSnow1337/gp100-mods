@@ -87,7 +87,7 @@ int main(void)
         !gp100_expression_settings_snapshot_from_preset(
             &snapshot, &preset, GP100_EXPRESSION_CALIBRATE) ||
         !gp100_expression_settings_render(&canvas, &snapshot, &theme) ||
-        ui_count(pixels, 57, 20, 46, 46, GP100_UI_MODE_CHAIN_COLOR) < 100) {
+        ui_count(pixels, 57, 8, 46, 42, GP100_UI_MODE_CHAIN_COLOR) < 40) {
         return 7;
     }
     gp100_expression_calibration_init(&calibration);

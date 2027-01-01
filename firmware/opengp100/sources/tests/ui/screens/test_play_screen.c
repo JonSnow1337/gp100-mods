@@ -3,6 +3,7 @@
 #include "assets/ui/development_font.h"
 #include "ui/render/effect_art.h"
 #include "ui/screens/play_screen.h"
+#include "ui/render/ui_kit.h"
 
 #include <string.h>
 
@@ -19,7 +20,7 @@ static void write_u16(uint8_t *bytes, size_t offset, uint16_t value)
 /* The frame of a footswitch's side: its upright line at the left edge. */
 static bool framed(const gp100_display_canvas_t *canvas, int side, uint16_t color)
 {
-    return ui_count(canvas->pixels, side == 0 ? 3 : 81, 45, 2, 30, color) == 30;
+    return ui_count(canvas->pixels, side == 0 ? 3 : 81, 60, 2, 18, color) >= 15;
 }
 
 static bool test_stomp_frames(gp100_display_canvas_t *canvas,
@@ -119,6 +120,118 @@ static bool test_expression_icon(gp100_display_canvas_t *canvas,
     return ui_changed(canvas->pixels, enabled, 5, 15, 19, 18) > 100 && ui_changed(canvas->pixels, without, 5, 15, 19, 18) > 50;
 }
 
+/* As ui_says, for a text that takes a smaller font when it is too wide. */
+static bool kit_says(const uint16_t *pixels, const gp100_smooth_font_t *font, int y, int width, const char *text, uint16_t color)
+{
+    static uint16_t again[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT];
+    gp100_display_canvas_t canvas;
+    memcpy(again, pixels, sizeof(again));
+    if (!gp100_display_canvas_init(&canvas, again, GP100_UI_LOGICAL_WIDTH, GP100_UI_LOGICAL_HEIGHT, GP100_UI_LOGICAL_WIDTH)) return false;
+    const gp100_kit_t k = gp100_kit_over(&canvas);
+    (void)gp100_kit_text(&k, font, 80, y, text, width, SMOOTH_CENTER, color);
+    return memcmp(again, pixels, sizeof(again)) == 0;
+}
+
+/* Stomp and Momentary mode: the preset number large in the middle, the name under it, a box per footswitch. */
+static bool test_stomp_layout(gp100_display_canvas_t *canvas, const gp100_play_screen_theme_t *theme)
+{
+    static uint16_t other[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT];
+    const uint16_t *pixels = canvas->pixels;
+    const uint16_t accent = GP100_UI_ACCENT, ink = GP100_UI_FOREGROUND;
+    gp100_play_screen_snapshot_t s = {.native = true, .footswitch_mode = GP100_FOOTSWITCH_MODE_STOMP,
+                                      .master_volume = 50u, .tempo_bpm = 120u, .preset_volume = 50u};
+    strcpy(s.preset_name, "Foxy Blues");
+#define DRAW() do { if (!gp100_play_screen_render(canvas, &s, theme)) return false; } while (0)
+#define SAYS(font, x, y, width, text, color) ui_says(pixels, font, x, y, width, SMOOTH_CENTER, text, color)
+    DRAW();
+    if (!SAYS(GP100_KIT_HUGE, 80, 3, 100, "P01", accent) || !SAYS(GP100_KIT_BIG, 80, 30, 154, "Foxy Blues", ink) ||
+        !SAYS(GP100_KIT_TEXT, 49, 65, 50, "Empty", gp100_kit_over(canvas).muted)) {
+        return false;
+    }
+    memcpy(other, pixels, sizeof(other));
+    s.footswitch_mode = GP100_FOOTSWITCH_MODE_MOMENTARY;       /* looks the same */
+    DRAW();
+    if (memcmp(other, pixels, sizeof(other)) != 0) return false;
+
+    strcpy(s.preset_name, "WWWWWWWWWWWW");                      /* too wide for the large letters */
+    DRAW();
+    if (!kit_says(pixels, GP100_KIT_MEDIUM, 32, 154, "WWWWWWWWWWWW", ink) ||
+        gp100_smooth_width(GP100_KIT_BIG, "WWWWWWWWWWWW") <= 155) {
+        return false;
+    }
+    strcpy(s.preset_name, "Foxy Blues");
+
+    s.io_warning = "Input gain changed";                        /* a warning: the name goes up for it */
+    DRAW();
+    if (!SAYS(GP100_KIT_TEXT, 80, 45, 150, "Input gain changed", accent) || !SAYS(GP100_KIT_BIG, 80, 28, 154, "Foxy Blues", ink))
+        return false;
+    s.unavailable_effects = true;                               /* this one is said first */
+    DRAW();
+    if (!SAYS(GP100_KIT_TEXT, 80, 45, 150, "Unavailable FX", accent)) return false;
+    s.io_warning = NULL;
+    s.unavailable_effects = false;
+
+    /* The knob mark: drawn on the picture, and different at the second value. */
+    s.stomp_count[0] = 1u;
+    s.stomp_effects[0][0] = (gp100_play_effect_t){.family = GP100_EFFECT_PRE_FX, .enabled = true};
+    DRAW();
+    memcpy(other, pixels, sizeof(other));
+    s.stomp_effects[0][0].knob = true;
+    DRAW();
+    if (ui_changed(pixels, other, 3, 53, 76, 30) < 20 || ui_changed(pixels, other, 81, 53, 76, 30) != 0) return false;
+    memcpy(other, pixels, sizeof(other));
+    s.stomp_effects[0][0].knob_second = true;
+    DRAW();
+    if (ui_changed(pixels, other, 3, 53, 76, 30) < 10) return false;
+
+    /* The corners: each mark only changes its own place, with no words for the lock or unsaved edits. */
+    s.stomp_count[0] = 0u;
+    DRAW();
+    memcpy(other, pixels, sizeof(other));
+    const struct { bool *flag; int x, y, width, height; } marks[] = {
+        {&s.locked, 0, 0, 22, 14}, {&s.preset_modified, 0, 0, 22, 14}, {&s.drum_enabled, 136, 13, 24, 15}
+    };
+    for (size_t i = 0u; i < sizeof(marks) / sizeof(marks[0]); ++i) {
+        *marks[i].flag = true;
+        DRAW();
+        const int inside = ui_changed(pixels, other, marks[i].x, marks[i].y, marks[i].width, marks[i].height);
+        if (inside < 8 || ui_changed(pixels, other, 0, 0, 160, 128) != inside) return false;
+        *marks[i].flag = false;
+    }
+    s.usb_shed = 2u;
+    DRAW();
+    const gp100_kit_t k = gp100_kit_over(canvas);
+    if (ui_count(pixels, 100, 1, 60, 12, gp100_kit_ink(&k, GP100_UI_DANGER)) < 100) return false;
+    s.usb_shed = 0u;
+
+    /* A preset of the original firmware: the groups' names in each box. */
+    s.native = false;
+    for (size_t sw = 0u; sw < GP100_PLAY_STOMP_SWITCH_COUNT; ++sw)
+        for (size_t i = 0u; i < GP100_PLAY_STOMP_ASSIGNMENTS_PER_SWITCH; ++i) s.stomp_family[sw][i] = GP100_PLAY_UNASSIGNED_FAMILY;
+    s.stomp_family[0][0] = GP100_EFFECT_DISTORTION;
+    s.stomp_family[1][2] = GP100_EFFECT_DELAY;
+    DRAW();
+    const uint16_t muted = gp100_kit_over(canvas).muted;
+    return SAYS(GP100_KIT_SMALL, 18, 72, 24, "DST", muted) && SAYS(GP100_KIT_SMALL, 142, 72, 24, "DLY", muted);
+#undef SAYS
+#undef DRAW
+}
+
+static bool test_stomp_layout_in_both_themes(gp100_display_canvas_t *canvas, const gp100_play_screen_theme_t *theme)
+{
+    const uint16_t background = GP100_UI_BACKGROUND, foreground = GP100_UI_FOREGROUND, accent = GP100_UI_ACCENT;
+    if (!test_stomp_layout(canvas, theme)) return false;
+    /* Dark text on a light screen. The accent is dark enough to be used as it is. */
+    gp100_ui_colors[GP100_UI_COLOR_BACKGROUND] = GP100_UI_RGB565(248, 244, 232);
+    gp100_ui_colors[GP100_UI_COLOR_FOREGROUND] = GP100_UI_RGB565(24, 28, 32);
+    gp100_ui_colors[GP100_UI_COLOR_ACCENT] = GP100_UI_RGB565(104, 44, 0);
+    const bool light = test_stomp_layout(canvas, theme);
+    gp100_ui_colors[GP100_UI_COLOR_BACKGROUND] = background;
+    gp100_ui_colors[GP100_UI_COLOR_FOREGROUND] = foreground;
+    gp100_ui_colors[GP100_UI_COLOR_ACCENT] = accent;
+    return light;
+}
+
 int main(void)
 {
     uint16_t pixels[GP100_UI_LOGICAL_WIDTH *
@@ -216,6 +329,9 @@ int main(void)
         ui_count(pixels, 13, 86, 28, 26, GP100_UI_ACCENT) < 40 || ui_count(pixels, 13, 86, 28, 26, GP100_UI_TRACK) < 40 ||
         ui_count(pixels, 66, 86, 28, 26, GP100_UI_ACCENT) < 20 || ui_count(pixels, 119, 86, 28, 26, GP100_UI_ACCENT) < 40) {
         return 6;
+    }
+    if (!test_stomp_layout_in_both_themes(&canvas, &theme)) {
+        return 50;
     }
     snapshot.footswitch_mode = GP100_FOOTSWITCH_MODE_STOMP;
     if (!test_stomp_frames(&canvas, &theme, snapshot) ||

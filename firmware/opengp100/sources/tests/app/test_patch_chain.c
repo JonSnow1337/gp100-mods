@@ -1002,16 +1002,16 @@ static void test_stomp_thumbnails(void)
     const uint16_t left = gp100_effect_art_accent(GP100_EFFECT_PRE_FX, 0u, theme.effect_rgb565[GP100_EFFECT_PRE_FX]);
     const uint16_t right = gp100_effect_art_accent(GP100_EFFECT_AMPLIFIER, 0u, theme.effect_rgb565[GP100_EFFECT_AMPLIFIER]);
     assert(gp100_play_screen_render(&canvas, &screen, &theme));
-    assert(ui_count(pixels, 3, 45, 2, 30, left) == 30 && ui_count(pixels, 81, 45, 2, 30, right) == 30);
-    assert(ui_count(pixels, 3, 38, 76, 44, GP100_UI_ACCENT) == 20 && ui_count(pixels, 25, 38, 26, 44, GP100_UI_ACCENT) == 20);
+    assert(ui_count(pixels, 3, 60, 2, 18, left) >= 15 && ui_count(pixels, 81, 60, 2, 18, right) >= 15);
+    assert(ui_count(pixels, 3, 53, 76, 30, GP100_UI_ACCENT) == 18 && ui_count(pixels, 25, 53, 26, 30, GP100_UI_ACCENT) == 18);
 
     assert(gp100_play_footswitch(&settings, &preset, &logical_preset, 0u) ==
            GP100_PLAY_ACTION_PRESET_CHANGED);
     assert(gp100_play_screen_snapshot_from_records(
         &screen, logical_preset, &preset, &settings, false, false));
     assert(gp100_play_screen_render(&canvas, &screen, &theme));
-    assert(ui_count(pixels, 3, 45, 2, 30, left) == 0 && ui_count(pixels, 81, 45, 2, 30, right) == 30);
-    assert(ui_count(pixels, 3, 38, 76, 44, GP100_UI_ACCENT) == 20 && ui_count(pixels, 52, 38, 26, 44, GP100_UI_ACCENT) == 20);
+    assert(ui_count(pixels, 3, 60, 2, 18, left) == 0 && ui_count(pixels, 81, 60, 2, 18, right) >= 15);
+    assert(ui_count(pixels, 3, 53, 76, 30, GP100_UI_ACCENT) == 18 && ui_count(pixels, 52, 53, 26, 30, GP100_UI_ACCENT) == 18);
 
     empty_patch(&preset);
     for (size_t i = 0u; i < GP100_PATCH_V1_BLOCKS; ++i) {
@@ -1025,21 +1025,29 @@ static void test_stomp_thumbnails(void)
         &screen, logical_preset, &preset, &settings, false, false));
     assert(screen.stomp_count[0] == 8u && screen.stomp_count[1] == 8u);
     assert(gp100_play_screen_render(&canvas, &screen, &theme));
-    assert(ui_count(pixels, 3, 38, 76, 44, GP100_UI_ACCENT) == 8 * 9 && ui_count(pixels, 81, 38, 76, 44, GP100_UI_ACCENT) == 8 * 9);
+    assert(ui_count(pixels, 3, 53, 76, 30, GP100_UI_ACCENT) == 8 * 8 && ui_count(pixels, 81, 53, 76, 30, GP100_UI_ACCENT) == 8 * 8);
 
-    /* More than two rows: seven pedals and "+N" in the eighth place, nothing below the frame. */
+    /* More than two rows: fewer pedals and "+N" in the last places, nothing below the box. From nine on seven pedals
+     * are shown, with a two-digit "+N" six. */
     for (size_t i = GP100_PATCH_V1_BLOCKS; i < GP100_PATCH_MAX_BLOCKS; ++i) {
         gp100_patch_block_t block;
         assert(gp100_patch_insert(&preset, i, GP100_EFFECT_PRE_FX, 3u) == GP100_PATCH_OK);
         assert(gp100_patch_block_at(&preset, i, &block));
         block.footswitches = 3u;
         assert(gp100_patch_update(&preset, &block));
+        if (i == GP100_PATCH_V1_BLOCKS) {               /* nine effects */
+            assert(gp100_play_screen_snapshot_from_records(
+                &screen, logical_preset, &preset, &settings, false, false));
+            assert(gp100_play_screen_render(&canvas, &screen, &theme));
+            assert(ui_count(pixels, 3, 53, 76, 30, GP100_UI_ACCENT) == 7 * 8);
+        }
     }
     assert(gp100_play_screen_snapshot_from_records(
         &screen, logical_preset, &preset, &settings, false, false));
     assert(screen.stomp_count[0] == GP100_PATCH_MAX_BLOCKS);
     assert(gp100_play_screen_render(&canvas, &screen, &theme));
-    assert(ui_count(pixels, 3, 38, 76, 44, GP100_UI_ACCENT) == 7 * 9);   /* the eighth pedal is gone */
+    assert(ui_count(pixels, 3, 53, 76, 30, GP100_UI_ACCENT) == 6 * 8);
+    assert(ui_count(pixels, 3, 83, 76, 1, GP100_UI_ACCENT) == 0);
 }
 
 static void test_limits(void)
@@ -1762,17 +1770,22 @@ static void test_mode_names(void)
     assert(gp100_display_canvas_init(&canvas, pixels, GP100_UI_LOGICAL_WIDTH,
                                      GP100_UI_LOGICAL_HEIGHT, GP100_UI_LOGICAL_WIDTH));
     assert(gp100_firmware_renderer_init_with_fonts(&renderer, gp100_development_font_10x14(), font, font));
-    /* The name of the mode is top right, each in its own color. */
-    const struct { gp100_ui_mode_t mode; uint16_t color; } chips[] = {
-        {GP100_UI_MODE_PLAY, GP100_UI_MODE_PLAY_COLOR}, {GP100_UI_MODE_EDIT, GP100_UI_MODE_EDIT_COLOR},
-        {GP100_UI_MODE_CONSTRUCT, GP100_UI_MODE_CHAIN_COLOR}, {GP100_UI_MODE_SAVE, GP100_UI_MODE_SAVE_COLOR},
-        {GP100_UI_MODE_GLOBAL, GP100_UI_MODE_GLOBAL_COLOR}, {GP100_UI_MODE_TUNER, GP100_UI_MODE_TUNER_COLOR},
-        {GP100_UI_MODE_DRUM, GP100_UI_MODE_DRUM_COLOR}, {GP100_UI_MODE_LOOPER, GP100_UI_MODE_LOOPER_COLOR}
+    /* The editor says top right where you are, each in its own color. The other screens have no such name:
+     * they only have to draw. */
+    const struct { gp100_ui_mode_t mode; uint16_t color; const char *label; } chips[] = {
+        {GP100_UI_MODE_EDIT, GP100_UI_MODE_EDIT_COLOR, "EDIT"}, {GP100_UI_MODE_CONSTRUCT, GP100_UI_MODE_CHAIN_COLOR, "CHAIN"}
     };
     for (size_t i = 0u; i < sizeof(chips) / sizeof(chips[0]); ++i) {
         assert(gp100_ui_runtime_set_mode(&runtime->ui, chips[i].mode, &runtime->preset, &runtime->settings));
         assert(gp100_firmware_renderer_render(&renderer, &canvas, runtime, NULL));
-        assert(ui_count(pixels, 110, 2, 48, 11, chips[i].color) > 0);
+        assert(ui_count(pixels, 110, 2, 48, 11, chips[i].color) > 10);
+        assert(strcmp(gp100_patch_editor_mode_label(&runtime->ui.patch_editor, chips[i].mode), chips[i].label) == 0);
+    }
+    const gp100_ui_mode_t others[] = {GP100_UI_MODE_PLAY, GP100_UI_MODE_SAVE, GP100_UI_MODE_GLOBAL,
+                                      GP100_UI_MODE_TUNER, GP100_UI_MODE_DRUM, GP100_UI_MODE_LOOPER};
+    for (size_t i = 0u; i < sizeof(others) / sizeof(others[0]); ++i) {
+        assert(gp100_ui_runtime_set_mode(&runtime->ui, others[i], &runtime->preset, &runtime->settings));
+        assert(gp100_firmware_renderer_render(&renderer, &canvas, runtime, NULL));
     }
     /* The picker is purple; the name tells the state. */
     assert(gp100_ui_runtime_set_mode(&runtime->ui, GP100_UI_MODE_EDIT, &runtime->preset, &runtime->settings));
@@ -2170,7 +2183,7 @@ static void test_expression_assignment(void)
     assert(gp100_edit_screen_default_theme(&theme, NULL, font, font));
     assert(gp100_patch_editor_render(&runtime->ui.patch_editor, runtime->ui.mode,
         &runtime->preset, 0u, true, &canvas, &theme));
-    assert(ui_count(pixels, 111, 18, 20, 10, GP100_UI_FOREGROUND) > 8);      /* EXP beside the picture */
+    assert(ui_count(pixels, 38, 45, 20, 11, GP100_UI_FOREGROUND) > 8);       /* EXP left of the picture */
 
     knob(&fixture, GP100_ENCODER_QUICK_3, false);
     assert(gp100_patch_block_at(&runtime->preset, 0u, &second));

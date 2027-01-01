@@ -38,7 +38,7 @@ static void test_knobs(void)
             const gp100_kit_knob_t knobs[3] = {{GP100_KIT_NONE, NULL, NULL, 0.0f, 0u}, {GP100_KIT_DIAL, "Gain", "40", ratio[step], 0u},
                                                {GP100_KIT_NONE, NULL, NULL, 0.0f, 0u}};
             gp100_kit_knobs(&k, knobs, GP100_UI_ACCENT, low != 0 ? 99 : 81, low != 0 ? 15 : 14, low != 0 ? 116 : 99);
-            const int now = ui_count(pixels, 60, 80, 40, 36, GP100_UI_ACCENT);
+            const int now = ui_count(pixels, 60, 62, 40, 54, GP100_UI_ACCENT);   /* the whole ring, high or low */
             assert(step == 0 ? now == 0 : step == 4 ? now == lit : now > lit);
             assert(ui_count(pixels, 0, 0, 50, 128, k.bg) == 50 * 128 && ui_count(pixels, 110, 0, 50, 128, k.bg) == 50 * 128);
             lit = now;
@@ -48,7 +48,7 @@ static void test_knobs(void)
     const gp100_kit_knob_t knobs[3] = {{GP100_KIT_SWITCH, "On", "ON", 1.0f, 0u}, {GP100_KIT_SWITCH, "Off", "OFF", 0.0f, 0u},
                                        {GP100_KIT_CHOICE, "Mode", "A very long word here", 0.0f, 0u}};
     gp100_kit_knobs(&k, knobs, GP100_UI_ACCENT, GP100_KIT_KNOBS);
-    assert(ui_count(pixels, 10, 84, 34, 18, GP100_UI_ACCENT) > 100 && ui_count(pixels, 63, 84, 34, 18, GP100_UI_ACCENT) == 0);
+    assert(ui_count(pixels, 10, 72, 34, 20, GP100_UI_ACCENT) > 100 && ui_count(pixels, 63, 72, 34, 20, GP100_UI_ACCENT) == 0);
 }
 
 static void test_hint(void)

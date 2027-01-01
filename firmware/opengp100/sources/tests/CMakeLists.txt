@@ -320,6 +320,23 @@ gp100_add_test(ui_live_runtime ui/test_ui_live_runtime.c)
 gp100_add_test(ui_momentary ui/test_ui_momentary.c)
 gp100_add_test(ui_kit ui/render/test_ui_kit.c)
 
+# Every screen in every theme of the app: no cut, off-screen or unreadable text. The linker hands it every text.
+if(NOT APPLE)
+    set(GP100_THEMES "${CMAKE_CURRENT_BINARY_DIR}/themes/themes.h")
+    add_custom_command(
+        OUTPUT "${GP100_THEMES}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/themes"
+        COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/theme_header.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../../.." "${GP100_THEMES}"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/theme_header.py"
+                "${CMAKE_CURRENT_SOURCE_DIR}/../../../../src/gp100mods/screen_themes.py"
+        VERBATIM)
+    gp100_add_test(all_screens ui/test_all_screens.c)
+    target_sources(gp100_all_screens_test PRIVATE "${GP100_THEMES}")
+    target_include_directories(gp100_all_screens_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/themes")
+    target_link_options(gp100_all_screens_test PRIVATE "-Wl,--wrap=gp100_smooth_text")
+endif()
+
 gp100_add_test(development_font ui/render/test_development_font.c)
 gp100_add_test(display_framebuffer ui/render/test_display_framebuffer.c)
 gp100_add_test(display_canvas ui/render/test_display_canvas.c)

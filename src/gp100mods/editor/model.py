@@ -153,8 +153,11 @@ def measured(value: float, unit: str, decimals: int = 0, gap: str = "") -> str:
     """A time or a frequency like the pedal writes it: 350ms, 1.5s, 750Hz, 1.25kHz (gp100_format_measure in the firmware). `unit`: "ms" or "Hz"."""
     if abs(round(value, decimals)) < 1000:
         return f"{value:.{decimals}f}{gap}{unit}"
-    number = f"{value / 1000:.{3 if unit == 'ms' else 2}f}".rstrip("0").rstrip(".")
-    return f"{number}{gap}{'s' if unit == 'ms' else 'kHz'}"
+    thousandths = int(abs(value) + .5)
+    if unit == "Hz":
+        thousandths = (thousandths + 5) // 10 * 10        # two decimals, a half goes up (Python's own rounding would not always)
+    number = f"{thousandths // 1000}.{thousandths % 1000:03d}".rstrip("0").rstrip(".")
+    return f"{'-' if value < 0 else ''}{number}{gap}{'s' if unit == 'ms' else 'kHz'}"
 
 
 def _param(p: dict) -> Param:

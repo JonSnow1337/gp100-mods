@@ -76,11 +76,11 @@ static bool shows(const char *title)
 
     if (!gp100_display_canvas_init(&canvas, pixels, GP100_UI_LOGICAL_WIDTH, GP100_UI_LOGICAL_HEIGHT, GP100_UI_LOGICAL_WIDTH) ||
         !gp100_display_canvas_init(&want, expected, GP100_UI_LOGICAL_WIDTH, GP100_UI_LOGICAL_HEIGHT, GP100_UI_LOGICAL_WIDTH) ||
-        !gp100_test_drive_render(&canvas) || gp100_smooth_width(&gp100_smooth_medium, title) > 152) {
+        !gp100_test_drive_render(&canvas) || gp100_smooth_width(&gp100_smooth_value, title) > 152) {
         return false;
     }
     (void)gp100_display_fill_rect(&want, 0, 0, GP100_UI_LOGICAL_WIDTH, TITLE_ROWS, ink);
-    (void)gp100_smooth_text(&want, &gp100_smooth_medium, 80, 3, title, 152, SMOOTH_CENTER, GP100_UI_RGB565(255, 222, 90));
+    (void)gp100_smooth_text(&want, &gp100_smooth_value, 80, 4, title, 152, SMOOTH_CENTER, GP100_UI_RGB565(255, 222, 90));
     return memcmp(pixels, expected, TITLE_ROWS * GP100_UI_LOGICAL_WIDTH * sizeof(uint16_t)) == 0;
 }
 

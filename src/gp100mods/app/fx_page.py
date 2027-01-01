@@ -586,7 +586,8 @@ class KnobRow(_ControlRow):
 
     def _fmt(self, v):
         if self.unit_text in ("ms", "Hz") and abs(v) >= 1000:
-            return measured(v, self.unit_text, gap=" ")
+            number, unit = measured(v, self.unit_text, gap=" ").rsplit(" ", 1)
+            return f"{number} {tr(unit)}"
         return f"{v:.2f}".rstrip("0").rstrip(".") + (f" {tr(self.unit_text)}" if self.unit_text else "")
 
     def current(self):
