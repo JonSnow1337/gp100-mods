@@ -277,13 +277,13 @@ class FakeOg:
     def raw_exchange(self, address, cls, payload, reply=True):
         import zlib
         self._cab_setup()
-        self._memory_setup()
         self.calls.append((address, cls, bytes(payload)))
         if any(b > 0x7F for b in payload):
             raise AssertionError("a SysEx payload byte above 0x7F")
         if address >> 8 == (P.BASE + 0x200) >> 8 and self.protocol >= P.LOOPS_PROTOCOL:
             return self._loop_store(address, cls, bytes(payload))
         if address == 0x12002106 and cls == 0x12:
+            self._memory_setup()                       # 40 MB, and fakes stay in memory: only for a test that dumps
             return self._memory_read(payload)
         if address == P.SETTINGS_SNAPSHOT and cls == P.READ:
             data = bytearray(128)
