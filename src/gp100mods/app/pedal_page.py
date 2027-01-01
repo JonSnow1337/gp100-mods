@@ -100,6 +100,8 @@ class PedalPage(QWidget):
         modes = self.rows["stomp"].choice.buttons
         self.momentary = modes[2]
         self.momentary_hint = FOOT_TIPS[2]
+        self.scene_mode = modes[3]
+        self.editor.scenesKnown.connect(self._enable)
         for mode in (0, 1):
             hover_hint(modes[mode], FOOT_TIPS[mode])
         self.foot = QWidget()
@@ -284,6 +286,10 @@ class PedalPage(QWidget):
         has_momentary = self.editor.protocol >= MOMENTARY_PROTOCOL
         self.momentary.setEnabled(has_momentary)
         hover_hint(self.momentary, self.momentary_hint if has_momentary else self.momentary_hint + "<br><br>" +
+                   tr("This pedal's firmware does not have this yet. Update it on Firmware → Update pedal."))
+        has_scenes = self.editor.scenes is not None
+        self.scene_mode.setEnabled(has_scenes)
+        hover_hint(self.scene_mode, FOOT_TIPS[3] if has_scenes else FOOT_TIPS[3] + "<br><br>" +
                    tr("This pedal's firmware does not have this yet. Update it on Firmware → Update pedal."))
         self.reset_part.setEnabled(free)
         for w in (self.usb.picker, self.usb.advanced):

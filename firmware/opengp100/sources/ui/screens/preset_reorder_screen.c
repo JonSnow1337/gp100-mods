@@ -36,12 +36,14 @@ bool gp100_preset_reorder_render(gp100_display_canvas_t *canvas,
         const bool picked = selected && state->moving;
         const int y = list_top + row * row_height, shift = picked ? 6 : 0;
         const uint16_t color = picked ? k.bg : selected ? k.fg : k.muted;
+        uint16_t song, scenes;
         char code[GP100_PRESET_CODE_SIZE];
         char name[GP100_PRESET_NAME_SIZE + 1u] = "Empty";
 
         if (load_name != NULL) {
             load_name(source, name);
         }
+        gp100_play_song(source, &song, &scenes);
         if (!gp100_play_screen_patch_code(position, code)) {
             return false;
         }
@@ -50,7 +52,7 @@ bool gp100_preset_reorder_render(gp100_display_canvas_t *canvas,
             if (!picked) gp100_round_box(canvas, 5.0f, (float)y, 150.0f, (float)row_height, 5.0f, 1.3f, accent, 255u);
         }
         (void)gp100_smooth_text(canvas, GP100_KIT_TEXT, 12 + shift, y + 6, code, 34, SMOOTH_LEFT, color);
-        (void)gp100_smooth_text(canvas, GP100_KIT_TEXT, 46 + shift, y + 6, name, 102, SMOOTH_LEFT, color);
+        (void)gp100_smooth_text(canvas, GP100_KIT_TEXT, (source == song ? 46 : 56) + shift, y + 6, name, source == song ? 102 : 92, SMOOTH_LEFT, color);
     }
     if (state->save_failed) gp100_kit_warning(&k, "Save failed");
     else gp100_kit_hint(&k, state->moving ? "[PARA] drop  [EXIT] cancel" : "[PARA] pick up  [EXIT] back");

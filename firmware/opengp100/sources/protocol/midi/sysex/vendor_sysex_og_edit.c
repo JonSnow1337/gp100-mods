@@ -34,6 +34,8 @@ _Static_assert(OG_ADDRESS_IS_7BIT(GP100_OG_EDIT_SET_CALIBRATION), "SET_CALIBRATI
 _Static_assert(OG_ADDRESS_IS_7BIT(GP100_OG_EDIT_READ_LOOPER), "READ_LOOPER: an address byte must be below 0x80");
 _Static_assert(OG_ADDRESS_IS_7BIT(GP100_OG_EDIT_LOOPER_BUTTON), "LOOPER_BUTTON: an address byte must be below 0x80");
 _Static_assert(OG_ADDRESS_IS_7BIT(GP100_OG_EDIT_MOVE_PRESET), "MOVE_PRESET: an address byte must be below 0x80");
+_Static_assert(OG_ADDRESS_IS_7BIT(GP100_OG_EDIT_READ_SCENES), "READ_SCENES: an address byte must be below 0x80");
+_Static_assert(OG_ADDRESS_IS_7BIT(GP100_OG_EDIT_SET_SCENES), "SET_SCENES: an address byte must be below 0x80");
 _Static_assert(OG_ADDRESS_IS_7BIT(GP100_OG_EDIT_CABINET_DELETE), "CABINET_DELETE: an address byte must be below 0x80");
 _Static_assert(OG_ADDRESS_IS_7BIT(GP100_OG_EDIT_CAPTURE_DELETE), "CAPTURE_DELETE: an address byte must be below 0x80");
 
@@ -122,6 +124,9 @@ static bool s_calibration_pending;
 static uint8_t s_move[2];
 static bool s_move_pending;
 static gp100_og_edit_pedal_reader_t s_pedal_reader;
+static uint8_t s_scenes[GP100_SCENE_MARK_BYTES];
+static bool s_scenes_pending;
+static gp100_og_edit_scenes_reader_t s_scenes_reader;
 
 bool gp100_og_edit_take_calibration(gp100_expression_calibration_values_t *values)
 {
@@ -142,6 +147,21 @@ bool gp100_og_edit_take_preset_move(uint8_t *from, uint8_t *to)
     *to = s_move[1];
     s_move_pending = false;
     return true;
+}
+
+bool gp100_og_edit_take_scenes(uint8_t marks[GP100_SCENE_MARK_BYTES])
+{
+    if (!s_scenes_pending) {
+        return false;
+    }
+    memcpy(marks, s_scenes, sizeof(s_scenes));
+    s_scenes_pending = false;
+    return true;
+}
+
+void gp100_og_edit_set_scenes_reader(gp100_og_edit_scenes_reader_t reader)
+{
+    s_scenes_reader = reader;
 }
 
 void gp100_og_edit_set_pedal_reader(gp100_og_edit_pedal_reader_t reader)
@@ -575,7 +595,7 @@ static const struct {
     [GP100_OG_EDIT_SETTING_USB_RECORD_LEVEL] = {GP100_SETTINGS_USB_RECORD_LEVEL_DB, -20, 20},
     [GP100_OG_EDIT_SETTING_USB_MONITOR_LEVEL] = {GP100_SETTINGS_USB_MONITOR_LEVEL_DB, -20, 6},
     [GP100_OG_EDIT_SETTING_INPUT_LEVEL] = {GP100_SETTINGS_INPUT_LEVEL_DB, -20, 20},
-    [GP100_OG_EDIT_SETTING_FOOTSWITCH_MODE] = {GP100_SETTINGS_FOOTSWITCH_MODE, 0, 2},
+    [GP100_OG_EDIT_SETTING_FOOTSWITCH_MODE] = {GP100_SETTINGS_FOOTSWITCH_MODE, 0, 3},
     [GP100_OG_EDIT_SETTING_TAP_PRE] = {GP100_SETTINGS_TAP_SYNC_PRE, 0, 1},
     [GP100_OG_EDIT_SETTING_TAP_MODULATION] = {GP100_SETTINGS_TAP_SYNC_MODULATION, 0, 1},
     [GP100_OG_EDIT_SETTING_TAP_DELAY] = {GP100_SETTINGS_TAP_SYNC_DELAY, 0, 1},
@@ -716,6 +736,15 @@ gp100_og_edit_result_t gp100_og_edit_handle(
             return reply(address, out, 2u + 8u * GP100_EFFECT_FAMILY_COUNT, response, capacity, length)
                 ? GP100_OG_EDIT_RESPONSE : GP100_OG_EDIT_UNHANDLED;
         }
+        if (address == GP100_OG_EDIT_READ_SCENES) {
+            if (s_scenes_reader == NULL || raw_length != 0u) {
+                return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
+            }
+            out[0] = GP100_OG_EDIT_OK;
+            s_scenes_reader(&out[1]);
+            return reply(address, out, 1u + GP100_SCENE_MARK_BYTES, response, capacity, length)
+                ? GP100_OG_EDIT_RESPONSE : GP100_OG_EDIT_UNHANDLED;
+        }
         if (address == GP100_OG_EDIT_READ_PEDAL) {
             uint16_t values[5];
             if (s_pedal_reader == NULL || raw_length != 0u) {
@@ -782,6 +811,14 @@ gp100_og_edit_result_t gp100_og_edit_handle(
         s_move[0] = raw[0];
         s_move[1] = raw[1];
         s_move_pending = raw[0] != raw[1];
+        return done(address, GP100_OG_EDIT_OK, response, capacity, length);
+    }
+    if (address == GP100_OG_EDIT_SET_SCENES) {
+        if (raw_length != GP100_SCENE_MARK_BYTES || s_scenes_pending) {
+            return done(address, GP100_OG_EDIT_BAD_REQUEST, response, capacity, length);
+        }
+        memcpy(s_scenes, raw, sizeof(s_scenes));
+        s_scenes_pending = true;
         return done(address, GP100_OG_EDIT_OK, response, capacity, length);
     }
     if (address == GP100_OG_EDIT_SET_USB_AUDIO) {

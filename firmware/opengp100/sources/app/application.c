@@ -336,30 +336,42 @@ static bool GP100_ApplicationWritePreset(uint32_t address,
     return saved;
 }
 
-static bool GP100_ApplicationCommitPresetOrder(const gp100_preset_reorder_t *move)
+static bool GP100_ApplicationStorePresetOrder(const gp100_preset_order_t *next)
 {
-    gp100_preset_order_t next = s_presetOrder;
-    if (!s_persistenceConfigured || !gp100_preset_order_move(&next, move->from, move->cursor) ||
-        !GP100_AudioTransportBeginFlashWrite())
+    if (!s_persistenceConfigured || !GP100_AudioTransportBeginFlashWrite())
     {
         return false;
     }
     const bool saved = gp100_preset_order_save(
         GP100_FlashPointer(GP100_PRESET_ORDER_BASE, GP100_PRESET_ORDER_BYTES),
-        &s_flashHooks, &next);
+        &s_flashHooks, next);
     GP100_AudioTransportEndFlashWrite();
     if (!saved)
     {
         return false;
     }
 
-    s_presetOrder = next;
-    s_runtime.ui.logical_preset = gp100_preset_order_move_position(
-        s_runtime.ui.logical_preset, move->from, move->cursor);
+    /* The same preset plays on, maybe under another number. */
+    const uint8_t playing = s_presetOrder.slots[s_runtime.ui.logical_preset];
+    s_presetOrder = *next;
+    s_runtime.ui.logical_preset = gp100_preset_order_position(&s_presetOrder, playing);
     (void)gp100_settings_set_i16(&s_runtime.settings, GP100_SETTINGS_CURRENT_PRESET,
                                  (int16_t)s_runtime.ui.logical_preset);
     gp100_settings_update_crc(&s_runtime.settings);
     return true;
+}
+
+static void GP100_PlaySong(uint16_t position, uint16_t *first, uint16_t *count)
+{
+    if (position < GP100_USER_PRESETS)
+    {
+        gp100_preset_order_song(&s_presetOrder, position, first, count);
+    }
+}
+
+static void GP100_ReadScenes(uint8_t marks[GP100_SCENE_MARK_BYTES])
+{
+    gp100_preset_order_scene_marks(&s_presetOrder, marks);
 }
 
 static bool GP100_ApplicationSaveSysExPreset(uint16_t userIndex)
@@ -1025,6 +1037,7 @@ static void GP100_ApplicationServiceCalibrationAndOrder(void)
     gp100_expression_calibration_values_t values;
     uint8_t from;
     uint8_t to;
+    uint8_t marks[GP100_SCENE_MARK_BYTES];
 
     if (gp100_og_edit_take_calibration(&values) && GP100_ApplicationSaveCalibration(&values))
     {
@@ -1032,13 +1045,28 @@ static void GP100_ApplicationServiceCalibrationAndOrder(void)
     }
     if (gp100_og_edit_take_preset_move(&from, &to))
     {
-        const gp100_preset_reorder_t move = {.cursor = to, .from = from, .moving = true};
+        gp100_preset_order_t next = s_presetOrder;
         /* Somebody carries a preset on the pedal right now: the positions there would not be right any more. */
-        if (!s_runtime.ui.global.reorder.moving && GP100_ApplicationCommitPresetOrder(&move))
+        if (!s_runtime.ui.global.reorder.moving && gp100_preset_order_move(&next, from, to) &&
+            GP100_ApplicationStorePresetOrder(&next))
         {
             ++s_status.sysex_writes;
             GP100_ApplicationQueueSettings();
             s_sysexUiUpdates |= GP100_UI_UPDATE_REDRAW;      /* the number of the preset that plays */
+        }
+        else
+        {
+            ++s_status.persistence_errors;
+        }
+    }
+    if (gp100_og_edit_take_scenes(marks))
+    {
+        gp100_preset_order_t next = s_presetOrder;
+        gp100_preset_order_set_scene_marks(&next, marks);
+        if (!s_runtime.ui.global.reorder.moving && GP100_ApplicationStorePresetOrder(&next))
+        {
+            ++s_status.sysex_writes;
+            s_sysexUiUpdates |= GP100_UI_UPDATE_REDRAW;
         }
         else
         {
@@ -1116,6 +1144,8 @@ bool GP100_ApplicationInitialize(void)
     gp100_og_edit_set_usb_audio_handler(GP100_ApplicationSetUsbAudioAllowed);
     gp100_og_edit_set_input_handler(GP100_AudioBindingSetComputerInput);
     gp100_og_edit_set_pedal_reader(GP100_ApplicationReadPedal);
+    gp100_og_edit_set_scenes_reader(GP100_ReadScenes);
+    gp100_play_set_song_reader(GP100_PlaySong);
     gp100_og_edit_set_capture_reader(GP100_CaptureSlotReader);
     gp100_fx_slots_set_reader(GP100_FxSlotReader);
     gp100_og_edit_set_fx_usage_reader(GP100_FxSlotUsage);
@@ -2325,7 +2355,14 @@ static bool GP100_ApplicationHandleEvent(const gp100_event_t *event)
     if ((result.live.ui_updates & GP100_UI_UPDATE_PRESET_ORDER_COMMIT) != 0u)
     {
         gp100_preset_reorder_t *move = &s_runtime.ui.global.reorder;
-        move->save_failed = !GP100_ApplicationCommitPresetOrder(move);
+        gp100_preset_order_t next = s_presetOrder;
+        uint16_t landed = move->cursor;
+        move->save_failed = !gp100_preset_order_move_song(&next, move->from, move->cursor, &landed) ||
+                            !GP100_ApplicationStorePresetOrder(&next);
+        if (!move->save_failed)
+        {
+            move->cursor = landed;
+        }
         move->moving = move->save_failed;
         if (move->save_failed)
         {

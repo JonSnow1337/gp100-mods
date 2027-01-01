@@ -2,6 +2,7 @@
 #define GP100_PLAY_SCREEN_H
 
 #include "ui/render/display_text.h"
+#include "storage/preset_order.h"
 #include "storage/preset_record.h"
 #include "storage/patch_chain.h"
 #include "storage/settings_record.h"
@@ -78,6 +79,9 @@ typedef struct gp100_play_screen_snapshot {
     uint16_t stomp_family[GP100_PLAY_STOMP_SWITCH_COUNT]
                           [GP100_PLAY_STOMP_ASSIGNMENTS_PER_SWITCH];
     bool effect_enabled[GP100_EFFECT_FAMILY_COUNT];
+    uint16_t scene;            /* SCENE mode: which of the song's presets plays, how many it has, and their names */
+    uint16_t scene_count;
+    char scene_names[GP100_SONG_SCENES][GP100_PRESET_NAME_SIZE + 1u];
     bool native;
     bool unavailable_effects;
     uint8_t stomp_count[GP100_PLAY_STOMP_SWITCH_COUNT];
@@ -143,6 +147,11 @@ gp100_play_action_result_t gp100_play_adjust(
     bool increase,
     uint8_t detent_count);
 
+/* Which presets are the scenes of one song; without a reader every preset stands alone. */
+typedef void (*gp100_play_song_reader_t)(uint16_t position, uint16_t *first, uint16_t *count);
+void gp100_play_set_song_reader(gp100_play_song_reader_t reader);
+void gp100_play_song(uint16_t position, uint16_t *first, uint16_t *count);
+
 /* Handle a short release of footswitch - (0) or + (1). */
 gp100_play_action_result_t gp100_play_footswitch(
     const gp100_settings_record_t *settings,
@@ -154,7 +163,8 @@ gp100_play_action_result_t gp100_play_footswitch(
  * Default false: either footswitch hold toggles PATCH/STOMP. */
 void gp100_play_set_left_hold_tap_tempo(bool enabled);
 
-/* Handle HOLD: left toggles Tap Tempo if enabled above, otherwise either switch toggles PATCH/STOMP. */
+/* Handle HOLD: left toggles Tap Tempo if enabled above, otherwise either switch toggles PATCH/STOMP. In SCENE
+ * a hold goes to PATCH, and the next one back to SCENE. */
 gp100_play_action_result_t gp100_play_footswitch_hold(
     gp100_settings_record_t *settings,
     bool *tap_tempo_enabled,

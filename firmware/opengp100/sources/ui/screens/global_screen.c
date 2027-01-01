@@ -440,7 +440,7 @@ bool gp100_global_adjust_panel_setting(
             return false;
         }
         adjusted = adjust_integer_setting(
-            settings, GP100_SETTINGS_FOOTSWITCH_MODE, GP100_FOOTSWITCH_MODE_PATCH, GP100_FOOTSWITCH_MODE_MOMENTARY, increase);
+            settings, GP100_SETTINGS_FOOTSWITCH_MODE, GP100_FOOTSWITCH_MODE_PATCH, GP100_FOOTSWITCH_MODE_SCENE, increase);
         break;
     case GP100_GLOBAL_EDITING:
         if (page_index != 0u || control != 1u) {
@@ -1324,10 +1324,11 @@ bool gp100_global_screen_snapshot_from_settings(
         if (!read_setting(settings, GP100_SETTINGS_FOOTSWITCH_MODE,
                           &value) ||
             !set_control(&next.controls[1], "Mode",
+                         value == GP100_FOOTSWITCH_MODE_SCENE ? "SCENE" :
                          value == GP100_FOOTSWITCH_MODE_MOMENTARY ? "MOMENTARY" :
                          value == GP100_FOOTSWITCH_MODE_STOMP
                              ? "STOMP" : "PATCH",
-                         (float)value, 0.0f, 2.0f)) return false;
+                         (float)value, 0.0f, 3.0f)) return false;
         break;
     case GP100_GLOBAL_EQ:
         if (!fill_global_eq(&next, settings)) return false;

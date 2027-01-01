@@ -167,6 +167,16 @@ static void play_screens(void)
             PLAY("Play, Stomp with unavailable effects", q);
         }
     }
+    for (uint16_t count = 2u; count <= GP100_SONG_SCENES; ++count) {
+        gp100_play_screen_snapshot_t q = p;
+        q.footswitch_mode = GP100_FOOTSWITCH_MODE_SCENE;
+        q.scene_count = count;
+        q.scene = (uint16_t)(count - 1u);
+        for (uint16_t i = 0u; i < count; ++i) strcpy(q.scene_names[i], i == 0u ? "Clean" : "Clean 2");
+        PLAY("Play, Scene", q);
+        q.io_warning = "Input gain changed";
+        PLAY("Play, Scene with a warning", q);
+    }
     gp100_play_screen_snapshot_t both = w;      /* changed outputs and effects off for USB audio: two tags */
     both.footswitch_mode = GP100_FOOTSWITCH_MODE_STOMP;
     both.io_warning = "Input gain changed";

@@ -499,7 +499,7 @@ static void expect_order(const gp100_preset_order_t *expected)
 {
     gp100_preset_order_t actual;
     gp100_preset_order_load(at(GP100_PRESET_ORDER_BASE), &actual);
-    assert(memcmp(actual.slots, expected->slots, sizeof(actual.slots)) == 0);
+    assert(memcmp(&actual, expected, sizeof(actual)) == 0);
 }
 
 static void cut_order_save(const gp100_preset_order_t *previous,
@@ -690,6 +690,23 @@ static void test_preset_order(void)
     last.slots[0] = last.slots[1];
     assert(!gp100_preset_order_save(at(GP100_PRESET_ORDER_BASE), &hooks, &last));
     expect_order(&original);
+    expect_settings(&settings);
+
+    /* OGR3: scenes. Written only with a mark; without one the record is again what an older version reads. */
+    const uint8_t marks[GP100_SCENE_MARK_BYTES] = {0x06u}, none[GP100_SCENE_MARK_BYTES] = {0};
+    gp100_preset_order_t song = original;
+    gp100_preset_order_set_scene_marks(&song, marks);
+    cut_order_save(&original, &song, 1u);
+    gp100_preset_order_t moved_song = song;
+    uint16_t landed;
+    assert(gp100_preset_order_move_song(&moved_song, 0u, 150u, &landed) && landed == 148u);
+    cut_order_save(&song, &moved_song, 1u);
+    gp100_preset_order_t unmarked = moved_song;
+    gp100_preset_order_set_scene_marks(&unmarked, none);
+    cut_order_save(&moved_song, &unmarked, 1u);
+    assert(gp100_flash_commit_read(at(GP100_PRESET_ORDER_BASE), GP100_USER_PRESETS, UINT32_C(0x3252474f), &generation) ||
+           gp100_flash_commit_read(at(GP100_PRESET_ORDER_BASE) + GP100_FLASH_SECTOR_SIZE, GP100_USER_PRESETS, UINT32_C(0x3252474f), &generation));
+    cut_order_save(&unmarked, &original, 1u);
     expect_settings(&settings);
 }
 

@@ -511,11 +511,13 @@ MIME = "application/x-gp100-block"
 FOOTSWITCH_NAMES = (tr("None"), "−", "+", tr("Both"), tr("Toe"))
 FOOTSWITCH_TAGS = ((), ("−",), ("+",), ("−", "+"), ("TOE",))
 # what the footswitches do, by the value of the pedal's setting ("stomp" in protocol.SETTINGS)
-FOOT_MODES = (tr("Change presets"), tr("Switch effects"), tr("Momentary"))
+FOOT_MODES = (tr("Change presets"), tr("Switch effects"), tr("Momentary"), tr("Switch scenes"))
 FOOT_TIPS = (tr("− and + go to the previous and next preset. The pedal calls this PATCH."),
              tr("− and + switch the effects you gave them on and off: tap for on, tap again for off. The pedal calls this STOMP."),
              tr("Like Switch effects, but you can also hold: the effects switch while your foot is down and switch back "
-                "when you let go. A short tap leaves them switched. The pedal calls this MOMENTARY."))
+                "when you let go. A short tap leaves them switched. The pedal calls this MOMENTARY."),
+             tr("− and + go through the scenes of the song that plays. Hold one to change presets, hold again to come back. "
+                "The pedal calls this SCENE."))
 
 
 def _footswitch_tags(p: QPainter, value: int):

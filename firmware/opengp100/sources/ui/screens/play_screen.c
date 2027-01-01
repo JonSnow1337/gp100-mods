@@ -36,7 +36,9 @@ static bool snapshot_is_valid(
         !name_is_terminated(snapshot->preset_name) ||
         (snapshot->footswitch_mode != GP100_FOOTSWITCH_MODE_PATCH &&
          snapshot->footswitch_mode != GP100_FOOTSWITCH_MODE_STOMP &&
-         snapshot->footswitch_mode != GP100_FOOTSWITCH_MODE_MOMENTARY) ||
+         snapshot->footswitch_mode != GP100_FOOTSWITCH_MODE_MOMENTARY &&
+         snapshot->footswitch_mode != GP100_FOOTSWITCH_MODE_SCENE) ||
+        snapshot->scene_count > GP100_SONG_SCENES ||
         (snapshot->expression_active &&
          (unsigned)snapshot->expression_pedal.family >= GP100_EFFECT_FAMILY_COUNT &&
          snapshot->expression_pedal.algorithm != GP100_PATCH_UNKNOWN_ALGORITHM) ||
@@ -104,7 +106,8 @@ bool gp100_play_screen_snapshot_from_records(
             settings, GP100_SETTINGS_FOOTSWITCH_MODE, &setting) ||
         (setting != GP100_FOOTSWITCH_MODE_PATCH &&
          setting != GP100_FOOTSWITCH_MODE_STOMP &&
-         setting != GP100_FOOTSWITCH_MODE_MOMENTARY)) {
+         setting != GP100_FOOTSWITCH_MODE_MOMENTARY &&
+         setting != GP100_FOOTSWITCH_MODE_SCENE)) {
         return false;
     }
     next.footswitch_mode = (gp100_footswitch_mode_t)setting;
@@ -331,7 +334,16 @@ gp100_play_action_result_t gp100_play_footswitch(
             settings, GP100_SETTINGS_FOOTSWITCH_MODE, &mode)) {
         return GP100_PLAY_ACTION_INVALID;
     }
-    if (mode == GP100_FOOTSWITCH_MODE_PATCH) {
+    if (mode == GP100_FOOTSWITCH_MODE_SCENE) {
+        uint16_t first, count;
+        gp100_play_song(*logical_preset, &first, &count);
+        if (count > 1u) {
+            *logical_preset = (uint16_t)(first + (*logical_preset - first + (footswitch != 0u ? 1u : count - 1u)) % count);
+            return GP100_PLAY_ACTION_SELECT_PRESET;
+        }
+    }
+    /* In SCENE mode a preset without scenes is left as in PATCH mode. */
+    if (mode == GP100_FOOTSWITCH_MODE_PATCH || mode == GP100_FOOTSWITCH_MODE_SCENE) {
         *logical_preset = adjacent_preset(
             *logical_preset, footswitch != 0u);
         return GP100_PLAY_ACTION_SELECT_PRESET;
@@ -371,7 +383,24 @@ gp100_play_action_result_t gp100_play_footswitch(
     return GP100_PLAY_ACTION_PRESET_CHANGED;
 }
 
+static gp100_play_song_reader_t s_songReader;
+
+void gp100_play_set_song_reader(gp100_play_song_reader_t reader)
+{
+    s_songReader = reader;
+}
+
+void gp100_play_song(uint16_t position, uint16_t *first, uint16_t *count)
+{
+    *first = position;
+    *count = 1u;
+    if (s_songReader != NULL) {
+        s_songReader(position, first, count);
+    }
+}
+
 static bool s_leftHoldTapTempo;
+static bool s_patchFromScene;      /* PATCH was reached by a hold in SCENE: the next hold goes back there */
 
 void gp100_play_set_left_hold_tap_tempo(bool enabled)
 {
@@ -412,19 +441,23 @@ gp100_play_action_result_t gp100_play_footswitch_hold(
             settings, GP100_SETTINGS_FOOTSWITCH_MODE, &mode) ||
         (mode != GP100_FOOTSWITCH_MODE_PATCH &&
          mode != GP100_FOOTSWITCH_MODE_STOMP &&
-         mode != GP100_FOOTSWITCH_MODE_MOMENTARY)) {
+         mode != GP100_FOOTSWITCH_MODE_MOMENTARY &&
+         mode != GP100_FOOTSWITCH_MODE_SCENE)) {
         return GP100_PLAY_ACTION_INVALID;
     }
     if (mode == GP100_FOOTSWITCH_MODE_MOMENTARY) {
         return GP100_PLAY_ACTION_UNCHANGED;     /* holding is how Momentary is played: it never leaves the mode */
     }
+    const bool back = mode == GP100_FOOTSWITCH_MODE_PATCH && s_patchFromScene;
     if (!gp100_settings_set_i16(
             settings, GP100_SETTINGS_FOOTSWITCH_MODE,
-            mode == GP100_FOOTSWITCH_MODE_PATCH
+            back ? GP100_FOOTSWITCH_MODE_SCENE
+            : mode == GP100_FOOTSWITCH_MODE_PATCH
                 ? GP100_FOOTSWITCH_MODE_STOMP
                 : GP100_FOOTSWITCH_MODE_PATCH)) {
         return GP100_PLAY_ACTION_INVALID;
     }
+    s_patchFromScene = mode == GP100_FOOTSWITCH_MODE_SCENE;
     gp100_settings_update_crc(settings);
     return GP100_PLAY_ACTION_SETTINGS_CHANGED;
 }
@@ -823,8 +856,8 @@ static void draw_stock_side(const gp100_kit_t *k, const gp100_play_screen_snapsh
     }
 }
 
-static void draw_stomp_mode(const gp100_kit_t *k, const gp100_play_screen_snapshot_t *snapshot, const char *code,
-                            const gp100_play_screen_theme_t *theme)
+/* Above the boxes of the footswitches: the number and the name of the preset. */
+static void draw_headline(const gp100_kit_t *k, const gp100_play_screen_snapshot_t *snapshot, const char *code)
 {
     /* As in Patch mode: the number large in the middle, a little to the left when there is a tag in the corner. Names that
      * are too wide for the large letters get smaller ones; a warning below (see draw_chain_lights) needs the name higher up. */
@@ -835,10 +868,34 @@ static void draw_stomp_mode(const gp100_kit_t *k, const gp100_play_screen_snapsh
     (void)gp100_smooth_text(k->c, GP100_KIT_HUGE, tag ? both ? 72 : 75 : 80, 3, code, 100, SMOOTH_CENTER, gp100_kit_ink(k, GP100_UI_ACCENT));
     (void)gp100_kit_text(k, wide ? GP100_KIT_MEDIUM : GP100_KIT_BIG, 80, (warning ? 28 : 30) + (wide ? 2 : 0),
                          snapshot->preset_name, 154, SMOOTH_CENTER, k->fg);
+}
+
+static void draw_stomp_mode(const gp100_kit_t *k, const gp100_play_screen_snapshot_t *snapshot, const char *code,
+                            const gp100_play_screen_theme_t *theme)
+{
+    draw_headline(k, snapshot, code);
     for (size_t sw = 0u; sw < GP100_PLAY_STOMP_SWITCH_COUNT; ++sw) {
         const int left = sw == 0u ? 3 : 81;
         if (snapshot->native) draw_stomp_side(k, snapshot, sw, left, theme);
         else draw_stock_side(k, snapshot, sw, left, theme);
+    }
+}
+
+/* The scenes of the song side by side, the one that plays filled. */
+static void draw_scene_mode(const gp100_kit_t *k, const gp100_play_screen_snapshot_t *snapshot, const char *code)
+{
+    enum { kGap = 2, kRow = 2 * kBoxWidth + kGap };
+    const int count = snapshot->scene_count, width = (kRow - kGap * (count - 1)) / count;
+    draw_headline(k, snapshot, code);
+    for (int i = 0; i < count; ++i) {
+        const bool playing = i == (int)snapshot->scene;
+        const int x = 3 + i * (width + kGap);
+        const char number[2] = {(char)('1' + i), '\0'};
+        gp100_round_box(k->c, (float)x, kBoxTop, (float)width, kBoxHeight, 6.0f, 0.0f,
+                        playing ? gp100_kit_ink(k, GP100_UI_ACCENT) : gp100_mix(k->bg, k->panel, 200u), 255u);
+        (void)gp100_smooth_text(k->c, GP100_KIT_MEDIUM, x + width / 2, kBoxTop + 2, number, width, SMOOTH_CENTER, playing ? k->bg : k->fg);
+        (void)gp100_smooth_text(k->c, GP100_KIT_TEXT, x + width / 2, kBoxTop + 17, snapshot->scene_names[i], width - 4, SMOOTH_CENTER,
+                                playing ? k->bg : k->muted);
     }
 }
 
@@ -935,7 +992,10 @@ bool gp100_play_screen_render(
     }
     const gp100_kit_t k = gp100_kit_begin(canvas);
     const uint16_t accent = gp100_kit_ink(&k, GP100_UI_ACCENT);
-    const bool patch = snapshot->footswitch_mode == GP100_FOOTSWITCH_MODE_PATCH;
+    const bool scenes = snapshot->footswitch_mode == GP100_FOOTSWITCH_MODE_SCENE && snapshot->scene_count > 1u;
+    /* A preset without scenes looks the same in Scene mode as in Patch mode. */
+    const bool patch = !scenes && (snapshot->footswitch_mode == GP100_FOOTSWITCH_MODE_PATCH ||
+                                   snapshot->footswitch_mode == GP100_FOOTSWITCH_MODE_SCENE);
     if (patch) gp100_kit_glow(&k, 80, 38, 84, 44, GP100_UI_ACCENT, k.light ? 90u : 70u);
     else gp100_kit_glow(&k, 80, 24, 100, 34, GP100_UI_ACCENT, k.light ? 80u : 60u);
     int x = 4;
@@ -950,6 +1010,8 @@ bool gp100_play_screen_render(
     gp100_kit_tags(&k, NULL, snapshot->io_warning != NULL, snapshot->usb_shed, !patch);
     if (patch) {
         draw_patch_mode(&k, snapshot, code);
+    } else if (scenes) {
+        draw_scene_mode(&k, snapshot, code);
     } else {
         draw_stomp_mode(&k, snapshot, code, theme);
     }

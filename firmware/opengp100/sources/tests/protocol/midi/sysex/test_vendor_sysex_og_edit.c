@@ -701,6 +701,41 @@ static void test_pedal_and_order(void)
     assert(gp100_og_edit_take_preset_move(&from, &to) && from == 3u && to == 0u && !gp100_og_edit_take_preset_move(&from, &to));
 }
 
+static uint8_t g_marks[GP100_SCENE_MARK_BYTES];
+static void fake_scenes(uint8_t marks[GP100_SCENE_MARK_BYTES]) { memcpy(marks, g_marks, sizeof(g_marks)); }
+
+/* Scenes (protocol 16): all marks are read and written at once; the main loop stores them. */
+static void test_scenes(void)
+{
+    static gp100_firmware_runtime_t rt;
+    uint8_t reply[256], marks[GP100_SCENE_MARK_BYTES] = {0x06u}, taken[GP100_SCENE_MARK_BYTES];
+    size_t len = 0u;
+    gp100_sysex_live_result_t res;
+
+    init(&rt);
+    gp100_og_edit_set_scenes_reader(NULL);
+    assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_READ_SCENES, NULL, 0u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+    assert(len == 1u && reply[0] == GP100_OG_EDIT_BAD_REQUEST);
+    gp100_og_edit_set_scenes_reader(fake_scenes);
+    memset(g_marks, 0, sizeof(g_marks));
+    g_marks[0] = 0x82u;
+    g_marks[GP100_SCENE_MARK_BYTES - 1u] = 0x20u;                  /* position 197 */
+    assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_READ_SCENES, NULL, 0u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+    assert(len == 1u + sizeof(g_marks) && reply[0] == GP100_OG_EDIT_OK && memcmp(reply + 1, g_marks, sizeof(g_marks)) == 0);
+    assert(send(&rt, NULL, 0x11, GP100_OG_EDIT_READ_SCENES, marks, 1u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+    assert(reply[0] == GP100_OG_EDIT_BAD_REQUEST);
+
+    assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_SCENES, marks, sizeof(marks) - 1u, reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+    assert(reply[0] == GP100_OG_EDIT_BAD_REQUEST && !gp100_og_edit_take_scenes(taken));
+    assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_SCENES, marks, sizeof(marks), reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+    assert(reply[0] == GP100_OG_EDIT_OK && !res.preset_changed && !res.settings_changed);
+    assert(send(&rt, NULL, 0x12, GP100_OG_EDIT_SET_SCENES, marks, sizeof(marks), reply, &len, &res) == GP100_SYSEX_LIVE_RESPONSE);
+    assert(reply[0] == GP100_OG_EDIT_BAD_REQUEST);                  /* the first one is not stored yet */
+    assert(gp100_og_edit_take_scenes(taken) && memcmp(taken, marks, sizeof(marks)) == 0 && !gp100_og_edit_take_scenes(taken));
+    assert(write_setting(&rt, GP100_OG_EDIT_SETTING_FOOTSWITCH_MODE, 3, read_setting(&rt, GP100_OG_EDIT_SETTING_FOOTSWITCH_MODE) != 3) == 3);
+    gp100_og_edit_set_scenes_reader(NULL);
+}
+
 /* The Looper from the computer (protocol 15). */
 static uint8_t press(gp100_firmware_runtime_t *rt, uint8_t button, bool changes)
 {
@@ -1233,6 +1268,7 @@ int main(void)
     }
     test_settings();
     test_pedal_and_order();
+    test_scenes();
     test_looper();
     test_outputs();
     test_tuner();

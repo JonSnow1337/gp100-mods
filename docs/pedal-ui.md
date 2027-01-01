@@ -16,6 +16,8 @@ The pedal also has a built-in guide: hold **GLOBAL** on any screen to see help f
 * The three knobs under the screen are **Q1, Q2, Q3**. The dials and switches above them on screen say what each does. The bottom line lists the buttons.
 * **EXIT** goes back one step and never keeps a change. **PARA** turn moves, **PARA** press confirms.
 * **Hold a footswitch** to switch between PATCH and STOMP. In MOMENTARY (**GLOBAL > Footswitch Mode**) a hold switches the effects while your foot is down, and the mode stays.
+* **Scenes:** up to three presets below each other can be one song (the app's Editor links them: right click on a preset, **Add scene**). In the footswitch mode SCENE
+  **-** and **+** go through them. Hold a footswitch to change presets, hold again to come back. A preset without scenes works as in PATCH.
 * **Hold PARA** switches between Edit and Signal Chain. In Play it locks the knobs and buttons (footswitches and the expression pedal keep working). Hold PARA again to unlock.
 * A **dot** next to the preset name (in Play: **Unsaved**) means unsaved edits. Turning PARA in Play then shows **Unsaved changes**: turn again to continue (edits are lost) or press SAVE.
   The footswitches never ask. You can switch the warning off in **GLOBAL > Editing**.

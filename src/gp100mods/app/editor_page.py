@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QAbstractButton, QAbstractItemView, QApplication,
                                QMessageBox, QPushButton, QScrollArea, QSizePolicy, QSpinBox, QLineEdit, QVBoxLayout, QWidget)
 
 from gp100mods import finding
-from gp100mods.editor import model, preset_file
+from gp100mods.editor import model, preset_file, scenes
 from gp100mods.editor.history import History, copy, key
 from gp100mods.editor.protocol import CAPTURE_PROTOCOL, EXPRESSION_PROTOCOL, FX_SLOT_PROTOCOL, INPUT_PROTOCOL, KNOB_SWITCH_PROTOCOL, LIMITS_PROTOCOL, OUT_VOLUME, OUTPUTS_PROTOCOL, MIDI_SWITCH_PROTOCOL, MOMENTARY_PROTOCOL, PEDAL_VOLUME_PROTOCOL, PHONES, REMOTE_PROTOCOL, SAVED_LIMITS_PROTOCOL, SETTINGS_PROTOCOL, TUNER_PROTOCOL, USB_AUDIO_PROTOCOL
 from gp100mods.i18n import tr, trn
@@ -35,6 +35,7 @@ from .editor_worker import NO_PEDAL, EditorWorker, real_connector
 from .power import PowerCard, PowerLine
 from .pedal_presets import PedalPresets
 from .preset_marks import Nameless, PresetMarks, clean_tag
+from .scene_row import SceneRow
 from .search_field import Nothing, SearchField
 from .settings_dialog import AUTO, DEFAULT_MODE, FULLPOWER, FirstRunDialog
 from .widgets import NoWheelComboBox, Menu, PEDAL_TEXT_HINT, Card, ElideButton, ElideComboBox, TwoPartRow, app_settings, ask_save_path, label, pedal_name_box
@@ -103,7 +104,12 @@ class EditorPage(QWidget):
     _expression = Signal(int, object)
     _looper = Signal(int, object)
     _loops = Signal(str, object)
+    scenesKnown = Signal()
     _movePresets = Signal(list, list)
+    _moveSongs = Signal(list, list, object)
+    _setScenes = Signal(object)
+    _addScene = Signal(int, int, str, str, object, int, object)
+    _copyEffect = Signal(int, object, object, int, int)
     _factoryReset = Signal()
     _sync = Signal()
     _move = Signal(int, int, int)
@@ -170,6 +176,7 @@ class EditorPage(QWidget):
         self.connected_ok = False
         self.selected = 0
         self.names = []
+        self.scenes = None                  # positions of the presets that are a scene of the one above; None = the firmware has none
         self.pending_inserts = 0
         self.pending = {}                   # (block id, parameter index) -> value: knob changes that are not sent yet
         self.sent = {}                      # the same key -> how many sent changes the pedal has not answered yet
@@ -233,7 +240,8 @@ class EditorPage(QWidget):
                           (self._addBlocks, self.worker.add_blocks), (self._loadPatch, self.worker.load_patch), (self._applyPatch, self.worker.apply_patch), (self._sync, self.worker.sync), (self._stop, self.worker.stop),
                           (self._setPedalVolume, self.worker.set_pedal_volume), (self._setVolumeBefore, self.worker.set_volume_before),
                           (self._expression, self.worker.expression), (self._looper, self.worker.looper), (self._loops, self.worker.loops),
-                          (self._movePresets, self.worker.move_presets), (self._factoryReset, self.worker.factory_reset),
+                          (self._movePresets, self.worker.move_presets), (self._moveSongs, self.worker.move_songs), (self._setScenes, self.worker.set_scenes),
+                          (self._addScene, self.worker.add_scene), (self._copyEffect, self.worker.copy_effect), (self._factoryReset, self.worker.factory_reset),
                           (self._move, self.worker.move_block), (self._newPatch, self.worker.new_patch),
                           (self._setExpression, self.worker.set_expression), (self._setFields, self.worker.set_fields),
                           (self._setFootswitch, self.worker.set_footswitch), (self._setMidiSwitch, self.worker.set_midi_switch), (self._setKnobSwitch, self.worker.set_knob_switch), (self._loadCaptures, self.worker.load_captures), (self._loadDiagnostics, self.worker.load_diagnostics), (self._setLimits, self.worker.set_dsp_limits), (self._pollState, self.worker.poll_state), (self._pollPedal, self.worker.poll_pedal), (self._setPedalOnKnobs, self.worker.set_pedal_on_knobs),
@@ -268,6 +276,9 @@ class EditorPage(QWidget):
         w.patchLoaded.connect(self._on_patch)
         w.insertFinished.connect(self._insert_finished)
         w.namesLoaded.connect(self._on_names)
+        w.scenesLoaded.connect(self._on_scenes)
+        w.sceneAdded.connect(self._on_scene_added)
+        w.effectCopied.connect(self._on_effect_copied)
         w.slotNameLoaded.connect(self._on_slot_name)
         w.applied.connect(self._on_applied)
         w.refused.connect(self._on_refused)
@@ -559,6 +570,10 @@ class EditorPage(QWidget):
         line.setObjectName("divider")
         chain_card.body.addWidget(line)
         self.fs_overview.hide()                             # until an effect is on a footswitch
+        self.scene_row = SceneRow()
+        self.scene_row.chosen.connect(self._choose_scene)
+        self.scene_row.addAsked.connect(lambda: self._add_scene(self.position))
+        chain_card.body.addWidget(self.scene_row)
         chain_card.body.addWidget(self.fs_overview)
         chain_card.body.addWidget(under_chain)
         chain_card.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Fixed)
@@ -644,6 +659,12 @@ class EditorPage(QWidget):
         self.fs_btn.setToolTip(tr("Choose which footswitch switches this effect on and off (in the pedal's STOMP mode)"))
         self.fs_btn.clicked.connect(self._footswitch_button)
         self.fs_btn.setProperty("quiet", True)
+        self.to_scenes_btn = QPushButton(tr("Copy to the other scenes"))
+        self.to_scenes_btn.setToolTip(tr("Put this effect with its knobs into the other scenes of this song, and save them"))
+        self.to_scenes_btn.setProperty("quiet", True)
+        self.to_scenes_btn.clicked.connect(self._copy_to_scenes)
+        self.to_scenes_btn.hide()
+        top.addWidget(self.to_scenes_btn)
         top.addWidget(self.fs_btn)
         self.panel.body.addLayout(top)
         self.knob_grid = KnobGrid()
@@ -997,6 +1018,7 @@ class EditorPage(QWidget):
         self.firmware_version = hello.get("firmware") or ""
         self.notices = hello.get("notices", False)
         self.foot_sent = False
+        self.scenes = None
         self._show_foot_mode(hello.get("settings", {}).get("stomp"))
         self.computer.set_recording(hello.get("settings", {}))
         self.redraw = self.reconnected = True
@@ -1580,6 +1602,104 @@ class EditorPage(QWidget):
         self.nameless.follow(names)
         self._fill_presets()
 
+    # ---- scenes
+    def _on_scenes(self, marks):
+        self.scenes = marks
+        self._fill_presets()
+        self.scenesKnown.emit()
+
+    def _song(self, slot) -> list:
+        return scenes.song(self.scenes or (), slot)
+
+    def _show_scenes(self):
+        group = self._song(self.position) if self.names and self.position < len(self.names) else []
+        self.scene_row.show_song(group, [self._preset_name(i) for i in group], self.position)
+        self.to_scenes_btn.setVisible(len(group) > 1)
+
+    def _choose_scene(self, slot):
+        if slot != self.position:
+            self.preset_list.setCurrentRow(slot)              # like a click in the list, with its question about unsaved changes
+
+    def _save_first(self, then):
+        """The pedal has to leave this preset: with unsaved changes they are saved before, if the player wants that."""
+        if not self._has_changes():
+            then()
+            return
+        box = QMessageBox(QMessageBox.Question, tr("Unsaved changes"), tr("This preset has changes that are not saved. Save it first?"),
+                          QMessageBox.Save | QMessageBox.Cancel, self)
+        if box.exec() == QMessageBox.Save:
+            self.save_and(then)
+
+    def _add_scene(self, slot):
+        """A copy of this preset behind the last scene of its song. It plays then, to be changed."""
+        group = self._song(slot)
+        empty = [i for i in range(len(self.names)) if self._is_empty(i)]
+        if not (self.connected_ok and self.scenes is not None and len(group) < scenes.MOST) or self._is_empty(slot):
+            return
+        if not empty:
+            self._say(tr("A scene needs an empty slot, and there is none."), bad=True)
+            return
+        old = self._preset_name(slot)
+
+        def go():
+            if self._preset_name(slot) != old:
+                return
+            base = self._preset_name(group[0]).strip()
+            name = f"{base[:9].rstrip()} {len(group) + 1}"
+            self._through_presets(tr("Adding a scene…"))
+            last = group[-1]
+            self._addScene.emit(self.position, slot, old, name, [i for i in empty if i > last] + [i for i in empty if i < last], last + 1,
+                                self.scenes)
+        self._save_first(go)
+
+    def _on_scene_added(self, slot):
+        self._say(tr("Scene added in slot {slot}. Change what you like, give it a name and save.", slot=f"{slot + 1:02d}"))
+
+    def _link_scene(self, slot):
+        self._setScenes.emit(self.scenes | {slot})
+
+    def _unlink_scene(self, slot):
+        """It goes behind its song, so that the others stay together."""
+        last = self._song(slot)[-1]
+        after = {model.moved_position(i, slot, last) for i in self.scenes if i != slot}
+        self._moveSongs.emit([(slot, last)] if slot != last else [], [slot], after)
+
+    def _fill_scene_menu(self, menu, slot):
+        if self.scenes is None:
+            return
+        group, here = self._song(slot), self.connected_ok and not self._is_empty(slot)
+        add = menu.addAction(tr("Add scene"), lambda: self._add_scene(slot))
+        add.setToolTip(tr("A copy of this preset that belongs to it: the footswitches go from one to the other"))
+        add.setEnabled(here and len(group) < scenes.MOST)
+        if slot != group[0]:
+            menu.addAction(tr("Make it a preset of its own"), lambda: self._unlink_scene(slot)).setEnabled(self.connected_ok)
+        elif slot > 0:
+            above = self._song(slot - 1)
+            link = menu.addAction(tr("Make it a scene of the preset above"), lambda: self._link_scene(slot))
+            link.setEnabled(here and not self._is_empty(slot - 1) and len(above) + len(group) <= scenes.MOST)
+        menu.addSeparator()
+
+    def _copy_to_scenes(self):
+        if not self.patch or self.selected >= len(self.patch.blocks) or self.patch.blocks[self.selected].effect is None:
+            return
+        position, wanted = self.selected, self.patch.blocks[self.selected].id
+        others = [i for i in self._song(self.position) if i != self.position]
+
+        def go():
+            block = next((b for b in self.patch.blocks if b.id == wanted), None) if self.patch else None
+            if block is None:
+                return
+            alike = [b.id for b in self.patch.blocks if (b.family, b.algorithm_id) == (block.family, block.algorithm_id)]
+            self._through_presets(tr("Copying…"))
+            self._copyEffect.emit(self.position, others, block.rested(), position, alike.index(wanted))
+        self._save_first(go)
+
+    def _on_effect_copied(self, n, error):
+        if error:
+            self._say(error, bad=True)
+        else:
+            self._say(trn(n, "Copied to {n} other scene.", "Copied to {n} other scenes."))
+
     def _on_failed(self, message):
         if self.dumping:
             self._dump_error = message                       # shown on the Pedal settings page
@@ -1608,6 +1728,9 @@ class EditorPage(QWidget):
     def _on_preset_deleted(self, slot, name):
         self.nameless.note(slot, False)
         self.labels.renamed(slot, "")
+        if self.scenes and scenes.without(self.scenes, slot) != self.scenes:
+            self.scenes = scenes.without(self.scenes, slot)
+            self._setScenes.emit(self.scenes)
         self._fill_presets()
         number = f"{slot + 1:02d}"
         self._say(tr("Deleted \u201c{name}\u201d. Slot {slot} is empty now.", name=name, slot=number) if name
@@ -1618,12 +1741,18 @@ class EditorPage(QWidget):
         """The presets of these rows go to `start` and the slots after it."""
         if not (self.connected_ok and self.protocol >= REMOTE_PROTOCOL and self.names and self.preset_list.may_move):
             return
+        marks = self.scenes
+        if marks:
+            rows, start, marks = scenes.plan(len(self.names), marks, rows, start)
         moves = model.moves_together(len(self.names), rows, start)
         if moves:
             self.preset_list.may_move = False                # until the pedal has the new order: the numbers are not right before
             if len(moves) > 3:
                 self._say(tr("Moving the presets…"))
-            self._movePresets.emit(moves, rows)
+            if marks:
+                self._moveSongs.emit(moves, rows, marks)
+            else:
+                self._movePresets.emit(moves, rows)
 
     def _ask_slot(self, slot):
         rows = self.preset_list.together(slot)
@@ -1651,6 +1780,8 @@ class EditorPage(QWidget):
             self.nameless.moved(source, target)
             self.position = model.moved_position(self.position, source, target)
             now = [model.moved_position(row, source, target) for row in now]
+        if self.scenes:
+            self.scenes = scenes.moved(self.scenes, moves)
         self.slot_badge.setText(f"P{self.position + 1:02d}")
         self.spectrum.set_preset(self.position, self.patch.name if self.patch else "")
         self._position_seen(self.position)
@@ -1755,12 +1886,14 @@ class EditorPage(QWidget):
             name, empty = self._preset_name(i), self._is_empty(i)
             tags = "" if empty else " ".join("#" + t for t in self.labels.tags(i))
             gap = f" {STAR} " if self.labels.star(i) and not empty else "    "
-            self.preset_list.item(i).setText(f"{i + 1:02d}{gap}{tr('Empty') if empty else tr('(no name)') if model.is_empty_name(name) else name}")
+            branch = "      └  " if self._song(i)[0] != i else ""
+            self.preset_list.item(i).setText(f"{branch}{i + 1:02d}{gap}{tr('Empty') if empty else tr('(no name)') if model.is_empty_name(name) else name}")
             self.preset_list.item(i).setToolTip(tags)
             self.preset_list.item(i).setForeground(QColor(C["empty"] if empty else C["text"]))
         if 0 <= self.position < self.preset_list.count() and self.preset_list.currentRow() != self.position:
             self._show_current()                            # scrolls to it: only when the preset really changed
         self.preset_list.blockSignals(False)
+        self._show_scenes()
         self._filter_presets()
 
     def _filter_presets(self, _text=None):
@@ -2387,6 +2520,8 @@ class EditorPage(QWidget):
             chosen = self._chosen_presets(slot)
             self._fill_mark_menu(menu, slot, name, chosen)
             menu.addSeparator()
+            if len(chosen) == 1:
+                self._fill_scene_menu(menu, slot)
             n = len(chosen)
             here = self.connected_ok and not self._is_empty(slot)
             free = sum(self._is_empty(i) for i in range(len(self.names)))
@@ -3088,7 +3223,7 @@ class EditorPage(QWidget):
                     act.setChecked(bool(s) and s.footswitch == value)
                     act.triggered.connect(lambda on, b=block, p=p, v=value: self._switch_chosen(b, p, v if on else 0))
             menu.addSeparator()
-        if self.foot_mode == 0:
+        if self.foot_mode in (0, 3):
             menu.heading(tr("The footswitches change presets now"))
             menu.addAction(tr("Let them switch effects"), lambda: self._set_foot_mode(1))
         elif self.foot_mode is None:
@@ -3243,9 +3378,9 @@ class EditorPage(QWidget):
             self._show_foot_mode(settings.get("stomp"))
 
     def _show_foot_mode(self, mode):
-        self.foot_mode = mode if self.protocol >= SETTINGS_PROTOCOL and mode in (0, 1, 2) else None
+        self.foot_mode = mode if self.protocol >= SETTINGS_PROTOCOL and mode in range(len(FOOT_MODES)) else None
         self.foot_btn.setVisible(self.foot_mode is not None)
-        self.fs_overview.set_works(self.foot_mode != 0)
+        self.fs_overview.set_works(self.foot_mode not in (0, 3))
         if self.foot_mode is not None:
             self.foot_btn.setText(tr("Footswitches: {what} ▾", what=FOOT_MODES[self.foot_mode]))
 
@@ -3258,7 +3393,7 @@ class EditorPage(QWidget):
             act.setCheckable(True)
             act.setChecked(mode == self.foot_mode)
             act.setToolTip(tip)
-            if mode == 2 and self.protocol < MOMENTARY_PROTOCOL:
+            if mode == 2 and self.protocol < MOMENTARY_PROTOCOL or mode == 3 and self.scenes is None:
                 act.setEnabled(False)
                 act.setToolTip(self.TOO_OLD)
             act.triggered.connect(lambda _checked=False, m=mode: self._set_foot_mode(m))

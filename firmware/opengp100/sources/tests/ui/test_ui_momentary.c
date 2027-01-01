@@ -200,16 +200,17 @@ static int test_the_other_two_modes_are_as_before(void)
 
 static int test_global_menu_and_record(void)
 {
-    static const char *const name[] = {"PATCH", "STOMP", "MOMENTARY"};
+    static const char *const name[] = {"PATCH", "STOMP", "MOMENTARY", "SCENE"};
     gp100_global_screen_snapshot_t snapshot;
 
     CHECK(start(GP100_FOOTSWITCH_MODE_PATCH, true) == 0);
-    for (int step = 1; step <= 3; ++step) {                      /* stops at Momentary */
+    for (int step = 1; step <= 4; ++step) {                      /* stops at Scene */
         (void)gp100_global_adjust_panel_setting(&settings, GP100_GLOBAL_FOOTSWITCH_MODE, 0u, 1u, true);
-        CHECK(mode_setting() == (step < 2 ? step : 2));
+        CHECK(mode_setting() == (step < 3 ? step : 3));
         CHECK(gp100_global_screen_snapshot_from_settings(&snapshot, &settings, GP100_GLOBAL_FOOTSWITCH_MODE, 0u, "x"));
         CHECK(strcmp(snapshot.controls[1].value, name[mode_setting()]) == 0);
     }
+    CHECK(gp100_global_adjust_panel_setting(&settings, GP100_GLOBAL_FOOTSWITCH_MODE, 0u, 1u, false));   /* back from Scene */
     (void)gp100_settings_normalize(&settings, 0u);
     CHECK(mode_setting() == GP100_FOOTSWITCH_MODE_MOMENTARY);    /* kept at start-up */
     for (int step = 1; step >= 0; --step) {

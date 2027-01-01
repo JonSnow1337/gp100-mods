@@ -184,7 +184,7 @@ static bool footswitch_mode(
     if (!gp100_settings_get_i16(
             settings, GP100_SETTINGS_FOOTSWITCH_MODE, &value) ||
         value < GP100_FOOTSWITCH_MODE_PATCH ||
-        value > GP100_FOOTSWITCH_MODE_MOMENTARY) {
+        value > GP100_FOOTSWITCH_MODE_SCENE) {
         return false;
     }
     *mode = (gp100_footswitch_mode_t)value;

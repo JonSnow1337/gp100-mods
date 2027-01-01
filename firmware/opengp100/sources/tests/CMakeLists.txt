@@ -339,6 +339,7 @@ if(NOT APPLE)
     target_include_directories(gp100_all_screens_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/themes")
     target_link_options(gp100_all_screens_test PRIVATE "-Wl,--wrap=gp100_smooth_text")
 endif()
+gp100_add_test(scenes ui/test_scenes.c)
 
 gp100_add_test(development_font ui/render/test_development_font.c)
 gp100_add_test(display_framebuffer ui/render/test_display_framebuffer.c)

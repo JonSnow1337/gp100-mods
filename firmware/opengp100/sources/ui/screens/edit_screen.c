@@ -33,7 +33,7 @@ static bool copy_text(char *destination, size_t capacity, const char *source)
 
 static size_t fixed_slot_count(gp100_footswitch_mode_t mode)
 {
-    return mode != GP100_FOOTSWITCH_MODE_PATCH ? 2u : 1u;
+    return mode != GP100_FOOTSWITCH_MODE_PATCH && mode != GP100_FOOTSWITCH_MODE_SCENE ? 2u : 1u;
 }
 
 static int8_t assigned_stomp_switch(
@@ -72,7 +72,8 @@ bool gp100_edit_screen_parameter_page(
 
     if ((footswitch_mode != GP100_FOOTSWITCH_MODE_PATCH &&
          footswitch_mode != GP100_FOOTSWITCH_MODE_STOMP &&
-         footswitch_mode != GP100_FOOTSWITCH_MODE_MOMENTARY) ||
+         footswitch_mode != GP100_FOOTSWITCH_MODE_MOMENTARY &&
+         footswitch_mode != GP100_FOOTSWITCH_MODE_SCENE) ||
         parameter_index >= GP100_PARAMETERS_PER_FAMILY ||
         page_index == NULL || slot_index == NULL) {
         return false;
@@ -610,7 +611,8 @@ bool gp100_edit_screen_snapshot_from_preset(
         selected_position >= GP100_EDIT_CHAIN_SIZE ||
         (footswitch_mode != GP100_FOOTSWITCH_MODE_PATCH &&
          footswitch_mode != GP100_FOOTSWITCH_MODE_STOMP &&
-         footswitch_mode != GP100_FOOTSWITCH_MODE_MOMENTARY)) {
+         footswitch_mode != GP100_FOOTSWITCH_MODE_MOMENTARY &&
+         footswitch_mode != GP100_FOOTSWITCH_MODE_SCENE)) {
         return false;
     }
     memset(&next, 0, sizeof(next));
@@ -715,7 +717,7 @@ bool gp100_edit_screen_snapshot_from_preset(
                 slot->raw_value =
                     next.effect_enabled[next.selected_family] ? 1.0f : 0.0f;
                 slot->maximum = 1.0f;
-            } else if (footswitch_mode != GP100_FOOTSWITCH_MODE_PATCH &&
+            } else if (fixed_slot_count(footswitch_mode) == 2u &&
                        item_index == 1u) {
                 slot->kind = GP100_EDIT_SLOT_STOMP_SWITCH;
                 slot->present = true;

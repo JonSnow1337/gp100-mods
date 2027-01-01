@@ -16,7 +16,7 @@ import zlib
 
 from gp100mods.i18n import tr
 
-from . import model
+from . import model, scenes
 
 BASE = 0x4F470000
 HELLO, STATUS, READ_PATCH, READ_NAMES = BASE + 0x00, BASE + 0x01, BASE + 0x10, BASE + 0x12
@@ -68,10 +68,12 @@ MOMENTARY_PROTOCOL = V16_PROTOCOL          # ... has momentary footswitches
 MIDI_SWITCH_PROTOCOL = V16_PROTOCOL        # ... switches effects by the preset's MIDI switches
 KNOB_SWITCH_PROTOCOL = V16_PROTOCOL        # ... moves knobs to a second value with the footswitches
 LOOPS_PROTOCOL = 17                        # the first protocol that stores loops on the pedal (gp100mods.editor.loop_store)
+SCENES_PROTOCOL = 17                       # ... and that has scenes
 INPUT_S = 10                               # after so many seconds the guitar is back, unless it is asked for again
 READ, WRITE = 0x11, 0x12
 CABINET_DELETE = BASE + 0x75
 READ_PEDAL, SET_CALIBRATION, READ_LOOPER, LOOPER_BUTTON, MOVE_PRESET = (BASE + n for n in (0x5B, 0x5C, 0x5D, 0x5E, 0x63))
+READ_SCENES, SET_SCENES = BASE + 0x64, BASE + 0x65
 PROTOCOL_VERSION = 17         # the newest this app speaks; the pedal may answer 1 (knobs only), 2 (+ chain, expression),
                               # 3 (+ name, level, tempo), 4 (+ footswitches) 5 (+ save as) 6 (+ NAM captures), 7 (+ USB sound card switch), 8 (+ DSP limits),
                               # 9 (+ saved DSP limits), 10 (+ user effect slots, up to 32 effects), 11 (+ output settings), 12 (+ tuner),
@@ -79,7 +81,7 @@ PROTOCOL_VERSION = 17         # the newest this app speaks; the pedal may answer
                               # which effects the firmware has, the cabinets' new knobs, three expression links, emptying a cab slot,
                               # the firmware's version, the tuner's capo, strobe and own tunings, calibrating the expression pedal,
                               # the Looper and its settings, moving a preset), 16 (+ momentary footswitches, notices, every string
-                              # of a strum in the tuner, undo in the Looper, MIDI switches, knobs on the footswitches) or 17 (+ saved loops)
+                              # of a strum in the tuner, undo in the Looper, MIDI switches, knobs on the footswitches) or 17 (+ saved loops, scenes)
 NAME_BYTES, NAMES_MAX = 12, 8
 SWITCHED, NOT_STORED, SLOT_CHANGED = 100, 101, 102      # this app's own reasons for a PedalError; the pedal's are below 100
 # The two sets of output settings, and the numbers of the values in a set (settings_record.h: gp100_settings_get_output_values)
@@ -98,7 +100,7 @@ TUNER_NEAREST = 0xFF                       # TUNER_STRING: no string chosen, the
 # The settings of the Global menu, in the order of the firmware's gp100_og_edit_setting_t: name -> (lowest, highest value, where
 # Valeton's settings snapshot has it: older firmware can at least be read)
 SETTINGS = {"usb_left": (0, 1, 0x24), "usb_right": (0, 1, 0x26), "usb_record_db": (-20, 20, 0x2A), "usb_monitor_db": (-20, 6, 0x22),
-            "input_db": (-20, 20, 0x20), "stomp": (0, 2, 0x02), "tap_pre": (0, 1, 0x2E), "tap_mod": (0, 1, 0x3A),
+            "input_db": (-20, 20, 0x20), "stomp": (0, 3, 0x02), "tap_pre": (0, 1, 0x2E), "tap_mod": (0, 1, 0x3A),
             "tap_delay": (0, 1, 0x3C), "global_tempo": (0, 1, None), "global_bpm": (40, 250, None), "limiter": (0, 1, None),
             "limiter_threshold": (-60, 12, None), "limiter_ceiling": (-60, 0, None), "limiter_release": (1, 120, None),
             "quick_remove": (0, 1, 0x16), "no_unsaved_warning": (0, 1, 0x18),
@@ -461,6 +463,20 @@ class Client:
                 self._until(lambda: self.names(first + other, 1) == [names[other]])
             done((source, target))
         self._until(lambda: self.names(first, len(names)) == names)
+
+    def scenes(self) -> set | None:
+        """The positions of the presets that are a scene of the one above (editor/scenes.py). None = this firmware has no scenes."""
+        if self.hello(cached=True)["protocol"] < SCENES_PROTOCOL:
+            return None
+        try:
+            r = self._call(READ_SCENES, READ)
+        except (PedalError, TimeoutError):               # a 17 from before the scenes: the question is unknown to it
+            return None
+        return scenes.from_bytes(r) if len(r) == scenes.MARK_BYTES else None
+
+    def set_scenes(self, marks):
+        self._call(SET_SCENES, WRITE, scenes.to_bytes(marks))
+        self._until(lambda: self.scenes() == scenes.counted(marks, self.preset_count))
 
     def factory_reset(self):
         """Erases the player's presets, cabinets and settings; the pedal restarts. It does not answer."""

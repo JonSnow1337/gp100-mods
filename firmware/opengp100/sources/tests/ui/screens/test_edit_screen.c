@@ -193,7 +193,10 @@ int main(void)
             GP100_FOOTSWITCH_MODE_STOMP, 0u, &page, &slot) ||
         page != 0u || slot != 2u ||
         gp100_edit_screen_parameter_page(
-            (gp100_footswitch_mode_t)3, 0u, &page, &slot) ||
+            (gp100_footswitch_mode_t)4, 0u, &page, &slot) ||
+        !gp100_edit_screen_parameter_page(
+            GP100_FOOTSWITCH_MODE_SCENE, 0u, &page, &slot) ||
+        page != 0u || slot != 1u ||
         !gp100_edit_screen_parameter_page(
             GP100_FOOTSWITCH_MODE_MOMENTARY, 0u, &page, &slot) ||
         page != 0u || slot != 2u) {

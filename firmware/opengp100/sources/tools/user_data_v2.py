@@ -14,6 +14,7 @@ PRESET_COUNT = 198
 DEFAULT_ORDER = list(range(PRESET_COUNT))
 _SPLIT = (sum(count for _, count in v1.RANGES[:4]) + 1) * SECTOR_BYTES
 _STORE2_BYTES = 50 * SECTOR_BYTES
+SCENE_BYTES = 25                                # OGR3: bit n = the preset in slot n is a scene of the one above it
 _GROUPS = 25                                    # per region, four presets each
 
 
@@ -33,10 +34,14 @@ def _short(order):
 
 
 def _decode_order(old):
+    """The order, and the slots that are scenes."""
     order = v1.latest_commit(v1.read(old, v1.PRESET_ORDER, 8192), 4096,
-                             ((b"OGR1", v1.PRESET_COUNT), (b"OGR2", PRESET_COUNT)),
-                             lambda candidate: sorted(candidate) == list(range(len(candidate))))
-    return v1.DEFAULT_ORDER.copy() if order is None else _short(list(order))
+                             ((b"OGR1", v1.PRESET_COUNT), (b"OGR2", PRESET_COUNT), (b"OGR3", PRESET_COUNT + SCENE_BYTES)),
+                             lambda candidate: sorted(candidate[:PRESET_COUNT]) == list(range(min(len(candidate), PRESET_COUNT))))
+    if order is None:
+        return v1.DEFAULT_ORDER.copy(), []
+    marks = order[PRESET_COUNT:]
+    return _short(list(order[:PRESET_COUNT])), [slot for slot in range(PRESET_COUNT) if marks and marks[slot // 8] >> slot % 8 & 1]
 
 
 def decode_image(image):
@@ -50,7 +55,9 @@ def decode_image(image):
             preset = v1.decode_preset(records[offset:offset + PRESET_BYTES], slot)
             if preset is not None:
                 state["presets"].append(preset)
-    state["preset_order"] = _decode_order(old)
+    state["preset_order"], scenes = _decode_order(old)
+    if scenes:                                      # a backup without scenes stays as it was
+        state["preset_scenes"] = scenes
     return state, assets
 
 
@@ -68,7 +75,16 @@ def encode_image(state, assets):
             v1.write(old, v1.PRESET_STORE + group * 8192, data)
         else:
             new[(group - _GROUPS) * 8192:(group - _GROUPS) * 8192 + len(data)] = data
+    scenes = state.get("preset_scenes", [])
+    require(isinstance(scenes, list) and all(type(slot) is int and 0 <= slot < PRESET_COUNT for slot in scenes),
+            "Backup contains invalid scenes")
     order = _short(order)
-    if order != v1.DEFAULT_ORDER:
+    if scenes:
+        marks = bytearray(SCENE_BYTES)
+        for slot in scenes:
+            marks[slot // 8] |= 1 << slot % 8
+        full = order if len(order) == PRESET_COUNT else order + DEFAULT_ORDER[len(order):]
+        v1.write(old, v1.PRESET_ORDER, v1.committed(bytes(full) + marks, b"OGR3"))
+    elif order != v1.DEFAULT_ORDER:
         v1.write(old, v1.PRESET_ORDER, v1.committed(bytes(order), b"OGR1" if len(order) == v1.PRESET_COUNT else b"OGR2"))
     return bytes(old[:_SPLIT] + new + old[_SPLIT:])

@@ -10,7 +10,7 @@ import time
 from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
 from gp100mods import loops
-from gp100mods.editor import loop_store, loudness, model, protocol
+from gp100mods.editor import loop_store, loudness, model, protocol, scenes
 from gp100mods.editor.history import copy, key
 from gp100mods.i18n import tr
 from gp100mods.music import riff
@@ -134,7 +134,10 @@ class EditorWorker(QObject):
     loopsLoaded = Signal(object, list)    # loop_store.status() and entries(), when they changed
     loopsStage = Signal(str, int, int)    # a transfer of loops: what, done, all
     loopsDone = Signal(str, object)       # the kind of job and {"problem", "files", "ids"}
+    scenesLoaded = Signal(object)          # Client.scenes()
+    sceneAdded = Signal(int)              # where it is
     presetsMoved = Signal(list, list)     # [(from, to)] as they were stored, one after the other; the presets that were to move
+    effectCopied = Signal(int, str)       # copy_effect: into how many presets, "" or what went wrong
     failed = Signal(str)
 
     def __init__(self, connector=real_connector):
@@ -336,6 +339,7 @@ class EditorWorker(QObject):
     def refresh(self):
         if self._send_patch():
             self._run(lambda: self.namesLoaded.emit(self.client.names()))
+            self._run(self._tell_scenes)
 
     @Slot(int, object)
     def set_params(self, preset, changes):
@@ -995,6 +999,92 @@ class EditorWorker(QObject):
         for source, target in done if self._draft else ():
             self._draft.preset = model.moved_position(self._draft.preset, source, target)
         self.presetsMoved.emit(done, rows)
+        return done
+
+    def _tell_scenes(self):
+        self.scenesLoaded.emit(self.client.scenes())
+
+    @Slot(object)
+    def set_scenes(self, marks):
+        self._run(lambda: self.client.set_scenes(marks))
+        self._run(self._tell_scenes)                          # also after a refusal: what there is
+
+    @Slot(list, list, object)
+    def move_songs(self, moves, rows, marks):
+        """Moves, and then the scenes as they are to be. Were the moves cut short, each mark went with its preset."""
+        if self.move_presets(moves, rows) == [tuple(move) for move in moves]:
+            self.set_scenes(marks)
+        else:
+            self._run(self._tell_scenes)
+
+    @Slot(int, int, str, str, object, int, object)
+    def add_scene(self, back, source, expected, name, empty, place, marks):
+        """A copy of preset `source` under `name`, moved to `place` (counted with the empty slot still where it is), as a scene. Plays it then."""
+        made = []
+
+        def go():
+            for slot in empty:
+                self.client.recall(slot)
+                there = model.parse_record(self.client.read_patch())
+                if model.is_empty_name(there.name) and not there.blocks:
+                    break
+            else:
+                raise protocol.PedalError(protocol.SLOT_CHANGED)
+            self.client.recall(source)
+            if model.parse_record(self.client.read_patch()).name.strip() != expected.strip() or self.client.status()["position"] != source:
+                raise protocol.PedalError(protocol.SLOT_CHANGED)
+            self.client.save_as(slot, name)
+            self.client._until(lambda: self.client.names(slot, 1) == [name])
+            made.append(slot)
+            self.presetCopied.emit(source, slot, name)
+        error = self._many(back, go)
+        if error or not made:
+            self.failed.emit(error)
+            return
+        slot = made[0]
+        target = place - (slot < place)
+        moves = [(slot, target)] if slot != target else []
+        self.move_songs(moves, [slot], scenes.moved(set(marks) - {slot}, moves) | {target})
+        if self.client is not None:
+            self.recall(target)
+            self.sceneAdded.emit(target)
+
+    @Slot(int, object, object, int, int)
+    def copy_effect(self, back, slots, block, position, number):
+        """The effect with its knobs into these presets, which are saved. One that has it (the `number`th of its kind) gets the knobs, another amp or
+        cabinet is replaced, and else the effect goes to the same place in the chain."""
+        done = []
+
+        def go():
+            for slot in slots:
+                self.client.recall(slot)
+                patch = model.parse_record(self.client.read_patch())
+                same = [b for b in patch.blocks if (b.family, b.algorithm_id) == (block.family, block.algorithm_id)]
+                family = [i for i, b in enumerate(patch.blocks) if b.family == block.family]
+                try:
+                    if same:
+                        there = same[min(number, len(same) - 1)].id
+                    elif family and block.family in (model.AMP_FAMILY, model.CABINET_FAMILY):
+                        self.client.replace_block(family[0], block.family, block.effect.index)
+                        there = self.client.chain()[family[0]]
+                    else:
+                        at = min(position, len(patch.blocks))
+                        self.client.insert_block(at, block.family, block.effect.index)
+                        there = self.client.chain()[at]
+                    for p in sorted(block.effect.params, key=lambda p: not block.synced_by(p)):      # a Sync switch changes others: first
+                        self.client.set_param(there, p.index, block.first(p))
+                    self.client.set_enabled(there, block.enabled)
+                    if self.client.status()["position"] != slot:
+                        raise protocol.PedalError(protocol.SWITCHED)
+                    self.client.save()
+                    if not self.client.wait_saved():
+                        raise protocol.PedalError(protocol.NOT_STORED)
+                except protocol.PedalError:
+                    self.client.recall(slot)                  # nothing half done stays
+                    raise
+                done.append(slot)
+        error = self._many(back, go)
+        self.effectCopied.emit(len(done), error)
 
     @Slot()
     def factory_reset(self):

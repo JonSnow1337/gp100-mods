@@ -86,7 +86,8 @@ static const char *io_warning(const gp100_settings_record_t *settings)
 static bool render_play(
     const gp100_firmware_renderer_t *renderer,
     gp100_display_canvas_t *canvas,
-    const gp100_firmware_runtime_t *runtime)
+    const gp100_firmware_runtime_t *runtime,
+    const gp100_firmware_render_context_t *context)
 {
     gp100_play_screen_snapshot_t snapshot;
 
@@ -94,6 +95,18 @@ static bool render_play(
                &snapshot, runtime->ui.logical_preset,
                &runtime->preset, &runtime->settings,
                runtime->preset_modified, runtime->ui.drum_enabled);
+    if (built && snapshot.footswitch_mode == GP100_FOOTSWITCH_MODE_SCENE) {
+        uint16_t first;
+        gp100_play_song(runtime->ui.logical_preset, &first, &snapshot.scene_count);
+        snapshot.scene = (uint16_t)(runtime->ui.logical_preset - first);
+        for (uint16_t i = 0u; i < snapshot.scene_count; ++i) {
+            if (i == snapshot.scene) {
+                memcpy(snapshot.scene_names[i], snapshot.preset_name, sizeof(snapshot.preset_name));
+            } else if (context != NULL && context->load_preset_name != NULL) {
+                context->load_preset_name((uint16_t)(first + i), snapshot.scene_names[i]);
+            }
+        }
+    }
     snapshot.io_warning = io_warning(&runtime->settings);
     snapshot.save_notice = runtime->ui.save.notice;
     snapshot.save_failed = runtime->ui.save.failed;
@@ -193,7 +206,8 @@ static bool render_edit(
                GP100_SETTINGS_FOOTSWITCH_MODE, &mode) &&
            (mode == GP100_FOOTSWITCH_MODE_PATCH ||
             mode == GP100_FOOTSWITCH_MODE_STOMP ||
-            mode == GP100_FOOTSWITCH_MODE_MOMENTARY) &&
+            mode == GP100_FOOTSWITCH_MODE_MOMENTARY ||
+            mode == GP100_FOOTSWITCH_MODE_SCENE) &&
            gp100_edit_screen_snapshot_from_preset(
                &snapshot, runtime->ui.logical_preset,
                &runtime->preset, (gp100_footswitch_mode_t)mode,
@@ -285,7 +299,7 @@ static bool render_screen(
     }
     switch (runtime->ui.mode) {
     case GP100_UI_MODE_PLAY:
-        return render_play(renderer, canvas, runtime);
+        return render_play(renderer, canvas, runtime, context);
     case GP100_UI_MODE_TUNER:
         return gp100_tuner_screen_render(
             canvas, &runtime->ui.tuner, &renderer->tuner);

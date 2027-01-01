@@ -30,6 +30,7 @@ extern "C" {
 typedef enum gp100_footswitch_mode {
     GP100_FOOTSWITCH_MODE_PATCH = 0,
     GP100_FOOTSWITCH_MODE_STOMP = 1,
+    GP100_FOOTSWITCH_MODE_SCENE = 3,      /* -/+ go through the scenes of the song that plays (storage/preset_order.h) */
     GP100_FOOTSWITCH_MODE_MOMENTARY = 2   /* Stomp; a held footswitch switches back when let go (ui/ui_runtime.c) */
 } gp100_footswitch_mode_t;
 
