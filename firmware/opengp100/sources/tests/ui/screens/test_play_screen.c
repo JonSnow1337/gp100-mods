@@ -161,9 +161,9 @@ static bool test_stomp_layout(gp100_display_canvas_t *canvas, const gp100_play_s
     }
     strcpy(s.preset_name, "Foxy Blues");
 
-    s.io_warning = "Input gain changed";                        /* a warning: the name goes up for it */
+    s.io_warning = "Cab L+R off";                        /* a warning: the name goes up for it */
     DRAW();
-    if (!SAYS(GP100_KIT_TEXT, 80, 45, 150, "Input gain changed", accent) || !SAYS(GP100_KIT_BIG, 80, 28, 154, "Foxy Blues", ink))
+    if (!SAYS(GP100_KIT_TEXT, 80, 45, 150, "Cab L+R off", accent) || !SAYS(GP100_KIT_BIG, 80, 28, 154, "Foxy Blues", ink))
         return false;
     s.unavailable_effects = true;                               /* this one is said first */
     DRAW();

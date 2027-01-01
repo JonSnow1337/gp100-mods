@@ -32,6 +32,54 @@ static bool render_mode(gp100_firmware_renderer_t *renderer,
                renderer, canvas, runtime, context);
 }
 
+/* The picture of Play or Edit with this gain, these outputs and this cabinet setting. */
+static bool picture(gp100_firmware_renderer_t *renderer, gp100_display_canvas_t *canvas,
+                    gp100_firmware_runtime_t *runtime, gp100_ui_mode_t mode,
+                    const gp100_firmware_render_context_t *context,
+                    int16_t gain, int16_t output, int16_t no_cab, uint16_t *out)
+{
+    gp100_settings_record_t *s = &runtime->settings;
+    if (!gp100_settings_set_i16(s, GP100_SETTINGS_INPUT_LEVEL_DB, gain) ||
+        !gp100_settings_set_i16(s, GP100_SETTINGS_OUTPUT_LEFT, output) ||
+        !gp100_settings_set_i16(s, GP100_SETTINGS_OUTPUT_RIGHT, output) ||
+        !gp100_settings_set_i16(s, GP100_SETTINGS_NO_CAB_LEFT, no_cab) ||
+        !gp100_settings_set_i16(s, GP100_SETTINGS_NO_CAB_RIGHT, no_cab) ||
+        !render_mode(renderer, canvas, runtime, mode, context)) {
+        return false;
+    }
+    memcpy(out, canvas->pixels, GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT * sizeof(uint16_t));
+    return true;
+}
+
+/* The input gain is no warning; changed outputs and a cabinet that is off are, with a gain set or not. */
+static bool test_io_warning(gp100_firmware_renderer_t *renderer, gp100_display_canvas_t *canvas,
+                            gp100_firmware_runtime_t *runtime, const gp100_firmware_render_context_t *context)
+{
+    static uint16_t plain[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT], other[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT],
+                    with_gain[GP100_UI_LOGICAL_WIDTH * GP100_UI_LOGICAL_HEIGHT];
+    const gp100_ui_mode_t modes[] = {GP100_UI_MODE_PLAY, GP100_UI_MODE_EDIT};
+    const struct { int16_t output, no_cab; } warned[] = {
+        {GP100_OUTPUT_CHAIN_AND_DRUMS, 1}, {GP100_OUTPUT_DRUMS, 0}, {GP100_OUTPUT_CHAIN, 0}
+    };
+    for (size_t m = 0u; m < 2u; ++m) {
+        if (!picture(renderer, canvas, runtime, modes[m], context, 0, GP100_OUTPUT_CHAIN_AND_DRUMS, 0, plain)) return false;
+        for (int16_t gain = -6; gain <= 6; gain += 12) {
+            if (!picture(renderer, canvas, runtime, modes[m], context, gain, GP100_OUTPUT_CHAIN_AND_DRUMS, 0, other) ||
+                memcmp(plain, other, sizeof(plain)) != 0) {
+                return false;
+            }
+        }
+        for (size_t i = 0u; i < sizeof(warned) / sizeof(warned[0]); ++i) {
+            if (!picture(renderer, canvas, runtime, modes[m], context, 0, warned[i].output, warned[i].no_cab, other) ||
+                !picture(renderer, canvas, runtime, modes[m], context, 6, warned[i].output, warned[i].no_cab, with_gain) ||
+                memcmp(plain, other, sizeof(plain)) == 0 || memcmp(other, with_gain, sizeof(other)) != 0) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 int main(void)
 {
     uint16_t pixels[GP100_UI_LOGICAL_WIDTH *
@@ -78,6 +126,9 @@ int main(void)
                 &renderer, &canvas, &runtime, mode, &context)) {
             return 2 + (int)mode;
         }
+    }
+    if (!test_io_warning(&renderer, &canvas, &runtime, &context)) {
+        return 10;
     }
     if (!gp100_ui_runtime_set_mode(
             &runtime.ui, GP100_UI_MODE_GLOBAL,

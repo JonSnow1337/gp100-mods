@@ -1,5 +1,46 @@
 [
  {
+  "version": "0.6.3",
+  "date": "",
+  "app": [
+   {
+    "en": "Looper window: save the loop as a WAV file, also while it plays. Send your own WAV files to the pedal, and get, load or delete the loops saved there"
+   },
+   {
+    "en": "Scenes: choose up to two more presets that go with a preset, for example the clean and the solo sound of one song. Right click a preset > Scenes"
+   },
+   {
+    "en": "Times and frequencies from 1000 on read as s and kHz"
+   },
+   {
+    "en": "After Stop the app no longer keeps sending silence to the pedal"
+   },
+   {
+    "en": "Effects: a late answer from the pedal no longer puts back an old name, level, tempo or on/off"
+   },
+   {
+    "en": "A plain message when another program keeps the sound output for itself"
+   }
+  ],
+  "firmware": [
+   {
+    "en": "All screens are new: one large thing in the middle, dials and switches above the knobs, and easier to read"
+   },
+   {
+    "en": "Save loops on the pedal: SAVE on the Looper screen. About 2 and a half minutes fit in mono, half of that in stereo. The app's backup does not include them"
+   },
+   {
+    "en": "Scenes: a new footswitch mode in which − and + go through the presets that belong together"
+   },
+   {
+    "en": "Looper: a tap on the + footswitch always stops. Hold it to undo or redo; on a stopped loop, holding clears it"
+   },
+   {
+    "en": "A changed input gain is no longer shown as a warning"
+   }
+  ]
+ },
+ {
   "version": "0.6.2",
   "date": "2026-12-31",
   "app": [

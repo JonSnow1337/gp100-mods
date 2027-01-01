@@ -161,7 +161,7 @@ static void play_screens(void)
                 q.stomp_effects[0][i].knob_second = i % 4 == 1;
             }
             PLAY("Play, Stomp", q);
-            q.io_warning = "Input gain changed";
+            q.io_warning = "L+R drums only";
             PLAY("Play, Stomp with a warning", q);
             q.unavailable_effects = true;
             PLAY("Play, Stomp with unavailable effects", q);
@@ -174,12 +174,12 @@ static void play_screens(void)
         q.scene = (uint16_t)(count - 1u);
         for (uint16_t i = 0u; i < count; ++i) strcpy(q.scene_names[i], i == 0u ? "Clean" : "Clean 2");
         PLAY("Play, Scene", q);
-        q.io_warning = "Input gain changed";
+        q.io_warning = "L+R drums only";
         PLAY("Play, Scene with a warning", q);
     }
     gp100_play_screen_snapshot_t both = w;      /* changed outputs and effects off for USB audio: two tags */
     both.footswitch_mode = GP100_FOOTSWITCH_MODE_STOMP;
-    both.io_warning = "Input gain changed";
+    both.io_warning = "L+R drums only";
     PLAY("Play, Stomp full with both tags", both);
 
     gp100_play_screen_snapshot_t q = p;         /* a preset of the original firmware */

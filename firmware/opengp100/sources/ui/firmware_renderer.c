@@ -63,15 +63,14 @@ bool gp100_firmware_renderer_init_with_fonts(
     return true;
 }
 
-/* Prioritize missing guitar, then cabinet bypass, split routing and gain. */
+/* Prioritize missing guitar, then cabinet bypass, split routing. */
 static const char *io_warning(const gp100_settings_record_t *settings)
 {
-    int16_t left, right, cab_l, cab_r, gain;
+    int16_t left, right, cab_l, cab_r;
     if (!gp100_settings_get_i16(settings, GP100_SETTINGS_OUTPUT_LEFT, &left) ||
         !gp100_settings_get_i16(settings, GP100_SETTINGS_OUTPUT_RIGHT, &right) ||
         !gp100_settings_get_i16(settings, GP100_SETTINGS_NO_CAB_LEFT, &cab_l) ||
-        !gp100_settings_get_i16(settings, GP100_SETTINGS_NO_CAB_RIGHT, &cab_r) ||
-        !gp100_settings_get_i16(settings, GP100_SETTINGS_INPUT_LEVEL_DB, &gain)) return NULL;
+        !gp100_settings_get_i16(settings, GP100_SETTINGS_NO_CAB_RIGHT, &cab_r)) return NULL;
     if (left == GP100_OUTPUT_DRUMS && right == GP100_OUTPUT_DRUMS) return "L+R drums only";
     if (left == GP100_OUTPUT_DRUMS) return "L drums only";
     if (right == GP100_OUTPUT_DRUMS) return "R drums only";
@@ -80,7 +79,7 @@ static const char *io_warning(const gp100_settings_record_t *settings)
     if (left == GP100_OUTPUT_CHAIN && right == GP100_OUTPUT_CHAIN) return "L+R FX only";
     if (left == GP100_OUTPUT_CHAIN) return "L FX only";
     if (right == GP100_OUTPUT_CHAIN) return "R FX only";
-    return gain ? "Input gain changed" : NULL;
+    return NULL;
 }
 
 static bool render_play(
