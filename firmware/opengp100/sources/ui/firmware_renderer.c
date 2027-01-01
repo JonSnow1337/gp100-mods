@@ -175,6 +175,7 @@ static bool render_looper(
     gp100_preset_name(&runtime->preset, preset_name);
     return gp100_looper_screen_render(
                canvas, &snapshot, &renderer->looper) &&
+           (!runtime->ui.loops.open || gp100_loops_screen_draw(canvas, &runtime->ui.loops, &runtime->looper)) &&
            (!(runtime->ui.unsaved_warning && runtime->preset_modified) ||
             gp100_play_screen_draw_unsaved_warning(canvas));
 }

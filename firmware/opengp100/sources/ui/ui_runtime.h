@@ -5,6 +5,7 @@
 #include "ui/screens/edit_screen.h"
 #include "ui/screens/global_screen.h"
 #include "ui/screens/looper_screen.h"
+#include "ui/screens/loops_screen.h"
 #include "ui/screens/play_screen.h"
 #include "ui/screens/patch_editor.h"
 #include "ui/screens/save_screen.h"
@@ -40,6 +41,7 @@ typedef struct gp100_ui_runtime {
     bool drum_release_guard;
     bool drum_from_looper;        /* the Drum screen was opened from the Looper: EXIT goes back there */
     gp100_loop_drums_menu_t loop_drums_menu; /* LOOP + DRUMS menu (EDIT on the Drum and Looper screens) */
+    gp100_loops_screen_t loops;   /* the saved loops, over the Looper screen */
     uint8_t looper_drum_follow;   /* looper state + 1 last seen by the drums-follow-the-loop check */
     bool tap_tempo_enabled;
     bool tap_flash;                /* beat flash phase of the BPM block while tap tempo is on */

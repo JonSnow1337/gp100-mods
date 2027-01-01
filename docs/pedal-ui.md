@@ -57,6 +57,12 @@ Press **EDIT** in the Looper or Drum screen for the **LOOP + DRUMS** menu: tempo
 * **DRUM** in the Looper takes the drums out of the loop and back in. Hold it for the Drum screen.
 * Settings save by themselves.
 
+### Saved loops
+
+Press **SAVE** in the Looper for the list of saved loops: **PARA** saves the loop you have, or loads the chosen one; **EDIT** deletes it. The pedal is silent while it saves (some seconds).
+There is room for about 2 min 30 s recorded before the effects, or half of that after them, for all loops together. Updates and a factory reset keep them.
+In the app, **Looper** saves the loop you are playing on the computer, gets all saved loops as WAV files, and sends WAV files to the pedal.
+
 ## Tuner
 
 The tuner shows the note in a ring: left is flat, right is sharp, in tune at the top. Choose from 12 tunings (including Drop D, DADGAD, 7-string and bass); the footswitches pick the string. It listens to the guitar before the input level, so no setting changes what it shows.

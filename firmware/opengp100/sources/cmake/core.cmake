@@ -138,6 +138,9 @@ add_library(gp100_core STATIC
     audio/effects/drive/la_charger.c
     audio/effects/drive/lazaro.c
     looper/looper_engine.c
+    looper/loop_codec.c
+    storage/user_store.c
+    ui/screens/loops_screen.c
     ui/screens/looper_screen.c
     ui/screens/loop_drums_menu.c
     looper/looper_state.c

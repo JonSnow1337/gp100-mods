@@ -21,6 +21,7 @@
 extern "C" {
 #endif
 
+/* Ours, 17: the storage for loops (app/loop_storage.h). */
 /* 22: WATCH and CHANGED, the footswitch mode 2, momentary, the count-in's sounds and volume, and the settings from COUNT_IN on have the author's order.
  * The author's own firmware counts another way: his 15 has everything up to 20 here, his 16 is the footswitch mode. The app tells
  * them apart by the version at the end of HELLO, which our 15 and 16 did not have. */
@@ -33,7 +34,7 @@ extern "C" {
 /* 15: SET_INPUT */
 /* 14: 198 presets (READ_NAMES, RECALL, SAVE_AS); 99 before */
 /* 13: READ_SETTINGS and SET_SETTING: the Global menu from the computer */
-#define GP100_OG_EDIT_PROTOCOL_VERSION 16u
+#define GP100_OG_EDIT_PROTOCOL_VERSION 17u
 #define GP100_OG_EDIT_BASE UINT32_C(0x4f470000)
 #define GP100_OG_EDIT_HELLO UINT32_C(0x4f470000)        /* read */
 /* read: [OK, preset u16 le, modified, blocks or 0xff, output set that plays (protocol 11: 0 jacks, 1 phones)] */

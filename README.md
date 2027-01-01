@@ -21,7 +21,7 @@ your presets live and helps you practise.
 * **Two cabinets in one block**, with mic position, distance and room.
 * **NAM amp captures:** load your own.
 * **Your own effects:** wire them from blocks in the app.
-* **Looper and drums that work together:** count-in, sync, drums that follow the loop.
+* **Looper and drums that work together:** count-in, sync, drums that follow the loop. Save loops on the pedal, and get them as WAV files.
 * **A clearer screen** with a built-in guide (hold GLOBAL), eight color themes and a new tuner.
 
 **Trade-off:** the official GP-100 app cannot edit a pedal that runs OpenGP100. Use this app instead.

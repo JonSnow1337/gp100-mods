@@ -76,7 +76,9 @@ display-name changes.
 
 | Offset range | Contents |
 | --- | --- |
-| `0x000000–0x6BFFFF` | i.MX RT boot headers, application, cabinet impulses, and rhythm assets |
+| `0x000000–0x31FFFF` | i.MX RT boot headers, application, rhythm assets, boot animation and factory presets; an update file writes up to `0x31FAEC` |
+| `0x320000–0x67FFFF` | Saved loops (`storage/user_store.h`); updates and factory resets leave it alone |
+| `0x680000–0x6BFFFF` | Cabinet impulses and the effect builder's slots |
 | `0x6C0000–0x7FFFFF` | User amp and cabinet slots, user presets, settings, genres, expression calibration, and device identity |
 
 Program `gp100_base.bin` at `0x60000000` using a range-limited flash update.

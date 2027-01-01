@@ -25,7 +25,7 @@ RATE = 44100
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE / "native" / "audition.c"
 LIBNAME = {"win32": "gp100fxb.dll", "darwin": "libgp100fxb.dylib"}.get(sys.platform, "libgp100fxb.so")
-NEEDS = ("audio/effects/builder/fx_builder.c", "audio/effects/builder/fx_block_table.c", "audio/dsp/audio_biquad.c")
+NEEDS = ("audio/effects/builder/fx_builder.c", "audio/effects/builder/fx_block_table.c", "audio/dsp/audio_biquad.c", "looper/loop_codec.c")
 
 
 def firmware_sources() -> Path | None:
@@ -90,6 +90,9 @@ def load_library():
     lib.fxa_set_tempo.argtypes = [ctypes.c_void_p, ctypes.c_float]
     lib.fxa_set_enabled.argtypes = [ctypes.c_void_p, ctypes.c_int]
     lib.fxa_set_amp.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_float]
+    if hasattr(lib, "fxa_loop_encode"):               # a library from before saved loops has none (loops.py says so)
+        lib.fxa_loop_encode.argtypes = lib.fxa_loop_decode.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int, ctypes.c_void_p]
+        lib.fxa_loop_encode.restype = lib.fxa_loop_decode.restype = None
     lib.fxa_process.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int]
     _lib = lib
     return lib
@@ -268,8 +271,9 @@ def default_riff(seconds: float = 8.0, bpm: float = GENERATED_RIFF_BPM, seed: in
     return out.astype(np.float32)
 
 
-def load_wav(path) -> np.ndarray:
-    """A WAV file (8/16/24/32-bit PCM or 32/64-bit float, also the "extensible" kind, mono or stereo, any rate) as mono float32 at 44.1 kHz.
+def load_wav(path, channels: bool = False) -> np.ndarray:
+    """A WAV file (8/16/24/32-bit PCM or 32/64-bit float, also the "extensible" kind, mono or stereo, any rate) as mono float32 at 44.1 kHz,
+    or as it is with one column per channel.
     Read by hand: Python's wave module refuses float files ("unknown format: 3")."""
     data = Path(path).read_bytes()
     if len(data) < 12 or data[:4] not in (b"RIFF", b"RF64") or data[8:12] != b"WAVE":
@@ -309,10 +313,10 @@ def load_wav(path) -> np.ndarray:
     else:
         raise ValueError(Said("This WAV format is not supported (format {code}, {bits} bit). Use 16/24/32-bit PCM or 32-bit float.",
                               code=code, bits=bits))
-    a = np.nan_to_num(a.reshape(-1, ch).mean(axis=1))
+    a = np.nan_to_num(a.reshape(-1, ch) if channels else a.reshape(-1, ch).mean(axis=1))
     if rate != RATE and len(a) > 1:
-        t = np.arange(int(len(a) * RATE / rate)) * rate / RATE
-        a = np.interp(t, np.arange(len(a)), a).astype(np.float32)
+        t, at = np.arange(int(len(a) * RATE / rate)) * rate / RATE, np.arange(len(a))
+        a = (np.stack([np.interp(t, at, a[:, c]) for c in range(ch)], axis=1) if channels else np.interp(t, at, a)).astype(np.float32)
     return np.ascontiguousarray(a, dtype=np.float32)
 
 

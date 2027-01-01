@@ -67,18 +67,19 @@ NOTICE_PROTOCOL = V16_PROTOCOL             # ... says by itself that something w
 MOMENTARY_PROTOCOL = V16_PROTOCOL          # ... has momentary footswitches
 MIDI_SWITCH_PROTOCOL = V16_PROTOCOL        # ... switches effects by the preset's MIDI switches
 KNOB_SWITCH_PROTOCOL = V16_PROTOCOL        # ... moves knobs to a second value with the footswitches
+LOOPS_PROTOCOL = 17                        # the first protocol that stores loops on the pedal (gp100mods.editor.loop_store)
 INPUT_S = 10                               # after so many seconds the guitar is back, unless it is asked for again
 READ, WRITE = 0x11, 0x12
 CABINET_DELETE = BASE + 0x75
 READ_PEDAL, SET_CALIBRATION, READ_LOOPER, LOOPER_BUTTON, MOVE_PRESET = (BASE + n for n in (0x5B, 0x5C, 0x5D, 0x5E, 0x63))
-PROTOCOL_VERSION = 16         # the newest this app speaks; the pedal may answer 1 (knobs only), 2 (+ chain, expression),
+PROTOCOL_VERSION = 17         # the newest this app speaks; the pedal may answer 1 (knobs only), 2 (+ chain, expression),
                               # 3 (+ name, level, tempo), 4 (+ footswitches) 5 (+ save as) 6 (+ NAM captures), 7 (+ USB sound card switch), 8 (+ DSP limits),
                               # 9 (+ saved DSP limits), 10 (+ user effect slots, up to 32 effects), 11 (+ output settings), 12 (+ tuner),
                               # 13 (+ the settings of the Global menu), 14 (198 presets), 15 (+ the computer as input, the volume pedal,
                               # which effects the firmware has, the cabinets' new knobs, three expression links, emptying a cab slot,
                               # the firmware's version, the tuner's capo, strobe and own tunings, calibrating the expression pedal,
-                              # the Looper and its settings, moving a preset) or 16 (+ momentary footswitches, notices, every string
-                              # of a strum in the tuner, undo in the Looper, MIDI switches, knobs on the footswitches)
+                              # the Looper and its settings, moving a preset), 16 (+ momentary footswitches, notices, every string
+                              # of a strum in the tuner, undo in the Looper, MIDI switches, knobs on the footswitches) or 17 (+ saved loops)
 NAME_BYTES, NAMES_MAX = 12, 8
 SWITCHED, NOT_STORED, SLOT_CHANGED = 100, 101, 102      # this app's own reasons for a PedalError; the pedal's are below 100
 # The two sets of output settings, and the numbers of the values in a set (settings_record.h: gp100_settings_get_output_values)

@@ -11,7 +11,9 @@
 #include "storage/preset_store.h"
 #include "storage/preset_order.h"
 #include "storage/settings_store.h"
+#include "storage/user_store.h"
 #include "protocol/midi/sysex/vendor_sysex_user_amp.h"
+#include "ui/boot_animation.h"
 
 #include "fsl_common.h"
 #include "fsl_romapi.h"
@@ -64,6 +66,7 @@ typedef struct
 } gp100_flash_range_t;
 
 static const gp100_flash_range_t s_writableRanges[] = {
+    {GP100_USER_STORE_BASE, GP100_USER_STORE_END},
     {GP100_USER_AMP_START, GP100_USER_AMP_END},
     {GP100_FX_SLOT_BASE, GP100_FX_SLOT_END},
     {GP100_CAPTURE_STORE_BASE, GP100_CAPTURE_STORE_END},
@@ -123,8 +126,17 @@ _Static_assert(GP100_CALIBRATION_END == UINT32_C(0x007ff000),
 _Static_assert(GP100_FACTORY_RESET_SECTOR_BYTES ==
                    GP100_FLASH_SECTOR_SIZE,
                "Factory-reset and flash-update sector sizes must agree");
-/* The lowest address the firmware may ever write or erase: the user effect slots, just below the user data. */
+/* What the firmware may ever write or erase: the storage for loops, and everything from the user effect slots on (just below the user data).
+ * The cabinet bank lies between the two. */
 #define GP100_FLASH_WRITE_FLOOR GP100_FX_SLOT_BASE
+_Static_assert(GP100_USER_STORE_BASE >= GP100_BOOT_ANIM_FLASH_OFFSET + GP100_BOOT_ANIM_AREA_BYTES &&
+               GP100_USER_STORE_END == UINT32_C(0x00680000) && GP100_USER_STORE_END < GP100_FLASH_WRITE_FLOOR,
+               "The storage for loops must sit between the boot animation and the cabinet bank");
+static bool GP100_FlashStorageMayTouch(uint32_t address, uint32_t size)
+{
+    return (address >= GP100_USER_STORE_BASE && address < GP100_USER_STORE_END && size <= GP100_USER_STORE_END - address) ||
+           (address >= GP100_FLASH_WRITE_FLOOR && address < BOARD_FLASH_SIZE && size <= BOARD_FLASH_SIZE - address);
+}
 _Static_assert(GP100_FLASH_WRITE_FLOOR <= GP100_USER_DATA_START && GP100_FX_SLOT_END <= GP100_USER_DATA_START,
                "The effect slots must end where the user data begins");
 bool GP100_FlashStorageAddressAllowed(uint32_t address, size_t size)
@@ -132,9 +144,7 @@ bool GP100_FlashStorageAddressAllowed(uint32_t address, size_t size)
     uint32_t end;
     size_t index;
 
-    if (size == 0u || size > UINT32_MAX || address < GP100_FLASH_WRITE_FLOOR ||
-        address >= BOARD_FLASH_SIZE ||
-        (uint32_t)size > BOARD_FLASH_SIZE - address)
+    if (size == 0u || size > UINT32_MAX || !GP100_FlashStorageMayTouch(address, (uint32_t)size))
     {
         return false;
     }
@@ -195,8 +205,7 @@ static bool GP100_FlashStorageErasePhysical(uint32_t address)
     status_t result;
 
     if ((address & (GP100_FLASH_SECTOR_SIZE - 1u)) != 0u ||
-        address < GP100_FLASH_WRITE_FLOOR ||
-        address > BOARD_FLASH_SIZE - GP100_FLASH_SECTOR_SIZE)
+        !GP100_FlashStorageMayTouch(address, GP100_FLASH_SECTOR_SIZE))
     {
         GP100_FlashStorageReject(address);
         return false;

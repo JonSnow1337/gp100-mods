@@ -1,6 +1,7 @@
 #include "application.h"
 #include "audio_retry.h"
 #include "user_data_transfer.h"
+#include "loop_storage.h"
 #include "protocol/midi/sysex/change_notice.h"
 
 #include "board/input/analog_acquisition.h"
@@ -1193,6 +1194,7 @@ bool GP100_ApplicationInitialize(void)
     s_midiRuntime.controls.preset = &s_runtime.preset;
     s_midiRuntime.controls.settings = &s_runtime.settings;
     s_midiRuntime.controls.looper = &s_runtime.looper;
+    GP100_LoopStorageInitialize(&s_runtime, &s_flashHooks);
     s_midiRuntime.controls.effects = &s_runtime.effects;
     s_midiRuntime.controls.rhythm = &s_runtime.rhythm;
     s_midiRuntime.catalog = &s_runtime.catalog;
@@ -2504,7 +2506,7 @@ static bool GP100_ApplicationServiceMidi(void)
                 {
                     GP100_ApplicationStoreWaitingSettings();
                 }
-                bool ready = s_persistenceConfigured && !s_runtime.preset_modified &&
+                bool ready = s_persistenceConfigured && !s_runtime.preset_modified && !GP100_LoopStorageBusy() &&
                     s_settingsWriter.dirty_countdown == 0u && !s_sysexGenrePending &&
                     !s_factoryResetPending && s_maintenanceRequest == kGP100_MaintenanceNone;
                 (void)GP100_UserDataTransferHandle(
@@ -2513,6 +2515,11 @@ static bool GP100_ApplicationServiceMidi(void)
             }
             if (GP100_UserDataTransferActive())
             {
+                continue;
+            }
+            if (gp100_sysex_parse(s_midiMessage, messageLength, &request) && GP100_LoopStorageAddress(request.address))
+            {
+                GP100_LoopStorageHandle(&request, s_midiResponse, &s_midiResponseSize);
                 continue;
             }
             if (gp100_sysex_parse(s_midiMessage, messageLength, &request) &&
@@ -3046,6 +3053,19 @@ static bool GP100_ApplicationServicePass(void)
     if (GP100_UserDataTransferActive())
     {
         return sawEvent;
+    }
+    {
+        const gp100_loop_storage_updates_t loop = GP100_LoopStorageService();
+
+        if (loop.settings)
+        {
+            GP100_ApplicationQueueSettings();
+        }
+        if (loop.redraw && s_runtime.ui.mode == GP100_UI_MODE_LOOPER && s_status.display_initialized)
+        {
+            (void)GP100_ApplicationRender();
+        }
+        sawEvent = GP100_LoopStorageBusy() || loop.redraw || sawEvent;
     }
     if (GP100_ApplicationServiceUsbAudio())
     {

@@ -127,6 +127,7 @@ static void drop_saved_overdub(gp100_looper_engine_t *engine)
 
 static void clear_loop(gp100_looper_engine_t *engine)
 {
+    ++engine->revision;
     forget_undo(engine);
     engine->history_samples = 0u;
     engine->eighth_start = engine->sixteenth_start = 0u;
@@ -197,6 +198,9 @@ bool gp100_looper_set_position(
     if (engine == NULL || !position_is_valid(position)) {
         return false;
     }
+    if (engine->loading) {
+        return engine->position == position;
+    }
     if (engine->position != position) {
         request_clear(engine);  /* what still sounds fades out in the old position */
         engine->position = position;
@@ -244,6 +248,7 @@ bool gp100_looper_undo(gp100_looper_engine_t *engine)
     if (!gp100_looper_can_undo(engine)) {
         return false;
     }
+    ++engine->revision;
     engine->undo_requested = !engine->undo_requested;
     return true;
 }
@@ -486,6 +491,12 @@ bool gp100_looper_handle_event(
     if (engine == NULL || event > GP100_LOOPER_CLEAR) {
         return false;
     }
+    if (engine->loading) {
+        if (changed != NULL) {
+            *changed = false;
+        }
+        return true;
+    }
     previous = engine->state;
     engine->dub_at_end = false;
     if (engine->count_in_wait) {
@@ -511,6 +522,9 @@ bool gp100_looper_handle_event(
             *changed = false;
         }
         return true;
+    }
+    if (next == GP100_LOOPER_RECORDING || next == GP100_LOOPER_OVERDUBBING) {
+        ++engine->revision;
     }
     if (next == GP100_LOOPER_RECORDING &&
         previous == GP100_LOOPER_IDLE) {
@@ -1368,6 +1382,11 @@ bool gp100_looper_process_factory_block(
     int32_t interleaved_stereo[GP100_LOOPER_FACTORY_BLOCK_FRAMES * 2u],
     gp100_looper_process_result_t *result)
 {
+    if (engine && interleaved_stereo && result && engine->loading) {
+        memset(result, 0, sizeof(*result));
+        result->frames_processed = GP100_LOOPER_FACTORY_BLOCK_FRAMES;
+        return true;
+    }
     if (engine && engine->dub_at_end && engine->state == GP100_LOOPER_PLAYING &&
         !engine->end_samples && engine->recording_exit_blocks == 0u &&
         engine->playback_entry_blocks == 0u) {
@@ -1411,6 +1430,65 @@ bool gp100_looper_process_factory_block(
     return process_frames(
         engine, interleaved_stereo, GP100_LOOPER_FACTORY_BLOCK_FRAMES,
         true, result);
+}
+
+bool gp100_looper_readable(const gp100_looper_engine_t *engine)
+{
+    return engine != NULL && !engine->loading && engine->recorded_samples != 0u &&
+           (engine->state == GP100_LOOPER_PLAYING || engine->state == GP100_LOOPER_STOPPED) &&
+           engine->end_samples == 0u && !engine->dub_at_end && engine->recording_exit_blocks == 0u &&
+           engine->playback_mode_switch_blocks == 0u && engine->dub_gain == 0u && !engine->undo_dubbing &&
+           engine->mono_overdub_backup_samples == 0u && !engine->undo_requested && !engine->drop_dub && engine->clear_blocks == 0u;
+}
+
+void gp100_looper_read(const gp100_looper_engine_t *engine, size_t start, int32_t *samples, size_t count)
+{
+    const size_t length = engine->recorded_samples;
+
+    for (size_t i = 0u; i < count; ++i) {
+        const size_t index = start + i;
+        const size_t block = index / GP100_LOOPER_UNDO_BLOCK_WORDS;
+        /* A block that playback has not come to since the undo still waits behind the loop. */
+        const bool waits = engine->undo_swap != NULL && length <= engine->storage_capacity_samples / 2u && index < length &&
+                           (engine->undo_swap[block / 32u] >> (block % 32u) & 1u) != 0u;
+
+        samples[i] = index < length ? engine->storage[storage_index(engine, waits ? length + index : index)] : 0;
+    }
+}
+
+bool gp100_looper_load_begin(gp100_looper_engine_t *engine, gp100_looper_position_t position)
+{
+    if (engine == NULL || !position_is_valid(position) || engine->loading || engine->state != GP100_LOOPER_IDLE ||
+        engine->recorded_samples != 0u || engine->clear_blocks != 0u) {
+        return false;
+    }
+    clear_loop(engine);
+    engine->position = position;
+    engine->loading = true;
+    return true;
+}
+
+bool gp100_looper_load_write(gp100_looper_engine_t *engine, size_t start, const int32_t *samples, size_t count)
+{
+    if (!engine->loading || start > engine->storage_capacity_samples || count > engine->storage_capacity_samples - start) {
+        return false;
+    }
+    memcpy(engine->storage + start, samples, count * sizeof(*samples));
+    return true;
+}
+
+void gp100_looper_load_end(gp100_looper_engine_t *engine, size_t samples, bool seamless)
+{
+    if (!engine->loading) {
+        return;
+    }
+    if (samples != 0u && samples <= engine->storage_capacity_samples) {
+        engine->recorded_samples = samples;
+        engine->synced_loop = seamless;
+        engine->state = GP100_LOOPER_STOPPED;
+    }
+    ++engine->revision;
+    engine->loading = false;
 }
 
 double gp100_looper_capacity_seconds(

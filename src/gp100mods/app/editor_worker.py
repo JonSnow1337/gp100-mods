@@ -7,9 +7,10 @@ import errno
 import os
 import time
 
-from PySide6.QtCore import QObject, Qt, Signal, Slot
+from PySide6.QtCore import QObject, Qt, QTimer, Signal, Slot
 
-from gp100mods.editor import loudness, model, protocol
+from gp100mods import loops
+from gp100mods.editor import loop_store, loudness, model, protocol
 from gp100mods.editor.history import copy, key
 from gp100mods.i18n import tr
 from gp100mods.music import riff
@@ -22,6 +23,7 @@ from .workers import Cancelled
 MASTER_S = 0.9                 # the volume is asked for this seldom beside the preset
 WATCH_S = 2.0                  # the pedal says for 5 s what changes on it, then it has to be asked again
 PRESET_CHECK_S = 0.25
+LOOP_STEP_S = .04              # a transfer of loops lets the other commands in this often
 CHANGED_S = .4                         # after a preset change: its sound has begun and the echoes of the one before are gone
 NO_PEDAL = tr("No pedal found. Connect the powered GP-100 by USB.")
 
@@ -129,6 +131,9 @@ class EditorWorker(QObject):
     pedalStands = Signal(object)          # Client.pedal() after poll_pedal, None = it did not work
     pedalLoaded = Signal(object, int)     # Client.pedal() after a question or a calibration with this number; None = it did not work
     looperLoaded = Signal(object, int)    # Client.looper() after a question or a button with this number; None = it did not work
+    loopsLoaded = Signal(object, list)    # loop_store.status() and entries(), when they changed
+    loopsStage = Signal(str, int, int)    # a transfer of loops: what, done, all
+    loopsDone = Signal(str, object)       # the kind of job and {"problem", "files", "ids"}
     presetsMoved = Signal(list, list)     # [(from, to)] as they were stored, one after the other; the presets that were to move
     failed = Signal(str)
 
@@ -141,6 +146,8 @@ class EditorWorker(QObject):
         self._heard.connect(self._look, Qt.QueuedConnection)
         self._preset_checked = 0.0            # when the pedal last said that it still plays the preset the window shows
         self.connector, self.client, self._close = connector, None, None
+        self._loop_job = self._loops_seen = None
+        self.cancel_loops = False              # the same for a transfer of loops
         self.cancel_dump = False               # set from the window's thread; read between memory reads
 
     # -- helpers
@@ -157,7 +164,7 @@ class EditorWorker(QObject):
             except Exception:                                  # noqa: BLE001
                 pass
         self.client = self._close = self._watched = None
-        self._position = self._draft = self._polled = None
+        self._position = self._draft = self._polled = self._loops_seen = None
         self._master_told = 0.0
 
     def _run(self, fn):
@@ -845,6 +852,134 @@ class EditorWorker(QObject):
     def looper(self, number, button):
         """button: protocol.LOOP_PRESS, LOOP_STOP or LOOP_CLEAR, None to only read the Looper."""
         self._answer(self.looperLoaded, number, lambda: button is not None and self.client.looper_press(button), lambda client: client.looper())
+
+    # -- saved loops: a transfer takes seconds, so it goes on in small steps and the other commands come in between
+    @Slot(str, object)
+    def loops(self, kind, what):
+        if self.client is None or self._loop_job is not None:
+            if kind != "look":
+                self.loopsDone.emit(kind, {"problem": tr("The pedal is busy. Try again."), "files": [], "ids": []})
+            return
+        if self.client.hello(cached=True)["protocol"] < protocol.LOOPS_PROTOCOL:
+            return
+        result = {"problem": "", "files": [], "ids": []}
+        self.cancel_loops = False
+        self._loop_job = (kind, result, self.client, getattr(self, f"_loops_{kind}")(result, *what))
+        self._loop_step()
+
+    @Slot()
+    def _loop_step(self):
+        if self._loop_job is None:
+            return
+        kind, result, client, steps = self._loop_job
+        end = time.monotonic() + LOOP_STEP_S
+        try:
+            if self.client is not client:                      # the cable was pulled, maybe put back
+                raise TimeoutError
+            while time.monotonic() < end:
+                if self.cancel_loops:
+                    steps.close()
+                    result["problem"] = tr("Cancelled.")
+                    break
+                next(steps)
+            else:
+                QTimer.singleShot(0, self, self._loop_step)
+                return
+        except StopIteration:
+            pass
+        except loops.LoopError as e:
+            result["problem"] = str(e)
+        except protocol.PedalError as e:
+            result["problem"] = {loop_store.NO_ROOM: tr("There is not enough room left on the pedal."),
+                                 loop_store.REJECTED: tr("The pedal is busy, or the loop was changed meanwhile. Try again.")}.get(
+                                     e.status, tr("The pedal said: {error}.", error=e))
+        except (TimeoutError, OSError, RuntimeError) as e:
+            if self.client is client:
+                self._lost(e)
+            result["problem"] = tr("The connection was lost.")
+        except Exception:                                      # a bug: the next job must be possible all the same
+            self._loop_job = None
+            if kind != "look":
+                self.loopsDone.emit(kind, {**result, "problem": tr("Something went wrong.")})
+            raise
+        self._loop_job = None
+        if kind != "look":
+            self.loopsDone.emit(kind, result)
+
+    def _staged(self, text, steps):
+        value = None
+        while True:
+            try:
+                done, total = next(steps)
+            except StopIteration as e:
+                value = e.value
+                break
+            self.loopsStage.emit(text, done, total)
+            yield
+        return value
+
+    def _loops_look(self, _result):
+        state = loop_store.status(self.client)
+        seen = state["changes"], state["count"]
+        if seen != self._loops_seen:
+            entries = loop_store.entries(self.client)
+            self._loops_seen = seen
+            self.loopsLoaded.emit(state, entries)
+        return
+        yield                                                  # a job like the others, in one step
+
+    def _loops_current(self, result, folder, name):
+        packed, info, crc = yield from self._staged(tr("Getting the loop…"), loop_store.get_current(self.client))
+        result["files"].append(str(loops.store(folder, name, packed, info, crc)))
+
+    def _loops_get(self, result, folder, entries):
+        for entry in entries:
+            packed = yield from self._staged(tr("Getting {loop}…", loop=entry.name), loop_store.read(self.client, entry))
+            try:
+                result["files"].append(str(loops.store(folder, entry.name, packed, entry.info, entry.crc)))
+                result["ids"].append(entry.id)
+            except loops.LoopError as e:                       # the others may be all right
+                result["problem"] = f"{entry.name}: {e}"
+            yield
+
+    def _loops_send(self, result, paths):
+        for path in paths:
+            name = loops.pedal_name(path)
+            self.loopsStage.emit(tr("Reading {loop}…", loop=name), 0, 0)
+            samples, info = loops.read_file(path)
+            packed = loops.pack(samples)
+            result["ids"].append((yield from self._staged(tr("Sending {loop}…", loop=name), loop_store.send(self.client, name, packed, info))))
+
+    def _loops_delete(self, _result, ids):
+        for number, id_ in enumerate(ids, 1):
+            loop_store.delete(self.client, id_)
+            self.loopsStage.emit(tr("Deleting…"), number, len(ids))
+            yield
+
+    def _wait_for_pedal(self, text, wanted):
+        problems = {loop_store.FULL: tr("There is not enough room left on the pedal."), loop_store.CHANGED: tr("The loop was changed meanwhile. Try again."),
+                    loop_store.DAMAGED: tr("This loop is damaged, or a newer firmware made it."), loop_store.CANCELLED: tr("Cancelled.")}
+        try:
+            while True:
+                state = loop_store.status(self.client)
+                if state["job"] == loop_store.IDLE:
+                    break
+                self.loopsStage.emit(text, state["percent"], 100)
+                time.sleep(0.03)
+                yield
+        except GeneratorExit:
+            loop_store.cancel(self.client)
+            raise
+        if state["result"] != wanted:
+            raise loops.LoopError(problems.get(state["result"], tr("That did not work on the pedal. Try again.")))
+
+    def _loops_save(self, _result):
+        loop_store.save_on_pedal(self.client)
+        yield from self._wait_for_pedal(tr("The pedal saves the loop…"), loop_store.SAVED)
+
+    def _loops_load(self, _result, id_):
+        loop_store.load_into_looper(self.client, id_)
+        yield from self._wait_for_pedal(tr("The pedal loads the loop…"), loop_store.LOADED)
 
     @Slot(list, list)
     def move_presets(self, moves, rows):

@@ -13,16 +13,13 @@ static bool test_save_return_modes(gp100_preset_record_t *preset)
 {
     const gp100_ui_mode_t origin_modes[] = {
         GP100_UI_MODE_PLAY, GP100_UI_MODE_DRUM,
-        GP100_UI_MODE_EDIT, GP100_UI_MODE_GLOBAL,
-        GP100_UI_MODE_LOOPER
+        GP100_UI_MODE_EDIT, GP100_UI_MODE_GLOBAL
     };
     gp100_settings_record_t settings = {0};
     gp100_looper_engine_t looper = {0};
 
     for (size_t i = 0u; i < sizeof(origin_modes) / sizeof(origin_modes[0]); ++i) {
         const gp100_ui_mode_t origin = origin_modes[i];
-        const gp100_ui_mode_t expected =
-            origin == GP100_UI_MODE_LOOPER ? GP100_UI_MODE_PLAY : origin;
         gp100_ui_runtime_t runtime;
         gp100_event_t event = {
             .code = gp100_button_event_code(
@@ -41,8 +38,25 @@ static bool test_save_return_modes(gp100_preset_record_t *preset)
             GP100_BUTTON_EXIT, GP100_BUTTON_RELEASE);
         if (!gp100_ui_runtime_handle_event(
                 &runtime, preset, &settings, &looper, &event, &updates) ||
-            runtime.mode != expected ||
+            runtime.mode != origin ||
             (updates & GP100_UI_UPDATE_SAVE_COMMIT) != 0u) {
+            return false;
+        }
+    }
+    /* On the Looper screen SAVE is for loops: it opens their list, and EXIT closes it. */
+    {
+        gp100_ui_runtime_t runtime;
+        gp100_event_t event = {.code = gp100_button_event_code(GP100_BUTTON_SAVE, GP100_BUTTON_RELEASE)};
+        uint32_t updates;
+
+        if (!gp100_ui_runtime_init(&runtime, GP100_UI_MODE_LOOPER, 0u, false, true, preset, &settings) ||
+            !gp100_ui_runtime_handle_event(&runtime, preset, &settings, &looper, &event, &updates) ||
+            runtime.mode != GP100_UI_MODE_LOOPER || !runtime.loops.open) {
+            return false;
+        }
+        event.code = gp100_button_event_code(GP100_BUTTON_EXIT, GP100_BUTTON_RELEASE);
+        if (!gp100_ui_runtime_handle_event(&runtime, preset, &settings, &looper, &event, &updates) ||
+            runtime.mode != GP100_UI_MODE_LOOPER || runtime.loops.open) {
             return false;
         }
     }

@@ -107,6 +107,9 @@ typedef struct gp100_looper_engine {
      * starts the overdub once the take has ended and its fade has run. Any event clears it. */
     bool dub_at_end;
     bool synced_loop;
+    /* Save and load (app/loop_storage.c). */
+    bool loading;                   /* the storage is being filled: the audio callback and the events leave it alone */
+    uint32_t revision;              /* another value whenever the loop may sound different than before */
     /* Recording waits for the count-in or the drums' next beat 1 (set by the Looper screen,
      * cleared by the audio callback through gp100_looper_count_in_done). */
     bool count_in_wait;
@@ -169,6 +172,17 @@ bool gp100_looper_undo(gp100_looper_engine_t *engine);
 /* End the running overdub and take it out of the loop, as if it had never begun. The undo before it is lost. In a loop
  * too long for an undo, what was overdubbed stays. */
 bool gp100_looper_drop_overdub(gp100_looper_engine_t *engine);
+
+/* True while the loop plays or is stopped and nothing is written into it any more (an overdub fading out, an undo that waits). */
+bool gp100_looper_readable(const gp100_looper_engine_t *engine);
+/* `count` samples of the loop from sample `start` on, as they will be heard. Keep the audio interrupt off for it. */
+void gp100_looper_read(const gp100_looper_engine_t *engine, size_t start, int32_t *samples, size_t count);
+
+/* Put a loop in, from an empty looper: begin (false while the last one still fades out: try again), samples in any order, end. It is
+ * then stopped, ready to play. end with 0 samples leaves the looper empty. seamless: the end joins the beginning without a fade. */
+bool gp100_looper_load_begin(gp100_looper_engine_t *engine, gp100_looper_position_t position);
+bool gp100_looper_load_write(gp100_looper_engine_t *engine, size_t start, const int32_t *samples, size_t count);
+void gp100_looper_load_end(gp100_looper_engine_t *engine, size_t samples, bool seamless);
 
 bool gp100_looper_set_levels(
     gp100_looper_engine_t *engine,

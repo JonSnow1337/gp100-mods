@@ -1071,7 +1071,10 @@ static int test_undo(void)
 
                 if (!gp100_looper_can_undo(&e) || !gp100_looper_undo(&e) || !undo_run(&e, 1u + undo_random() % 60u) || e.undo_done != back) return 8;
                 for (size_t i = 0u; i < length; ++i) {
+                    int32_t read;
                     if (undo_heard(&e, i) != (back ? before : after)[i]) return 9;
+                    gp100_looper_read(&e, i, &read, 1u);            /* what a save takes */
+                    if (read != undo_heard(&e, i)) return 14;
                 }
                 ++compared;
             }
@@ -1111,6 +1114,61 @@ static int test_last_press_in_a_closing_take(void)
     return 0;
 }
 
+/* Save and load (app/loop_storage.c): what is read is what was put in, and it plays. */
+static int test_load_and_read(void)
+{
+    enum { kRoom = 8192, kLoop = 3000 };
+    static int32_t storage[kRoom], loop[kLoop], got[kLoop + 10];
+    static uint32_t memory[GP100_LOOPER_UNDO_WORDS];
+    int32_t audio[GP100_LOOPER_FACTORY_BLOCK_FRAMES * 2u];
+    gp100_looper_process_result_t result;
+    gp100_looper_engine_t e;
+    bool changed;
+
+    for (unsigned seamless = 0u; seamless < 2u; ++seamless) {
+        int32_t loudest = 0;
+        if (!gp100_looper_init(&e, storage, kRoom, GP100_LOOPER_PRE_EFFECTS, 99u, 99u) ||
+            !gp100_looper_set_undo_memory(&e, memory, GP100_LOOPER_UNDO_WORDS) || gp100_looper_readable(&e)) return 1;
+        gp100_looper_drum_clock(&e, 120u, 5u, 96u);       /* drums run: an empty looper keeps the last beat in the same memory */
+        undo_run(&e, 5u);
+        for (size_t i = 0u; i < kLoop; ++i) loop[i] = ((int32_t)(undo_random() % 2001u) - 1000) * 1000;
+        if (!gp100_looper_load_begin(&e, GP100_LOOPER_POST_EFFECTS) || gp100_looper_load_begin(&e, GP100_LOOPER_POST_EFFECTS)) return 2;
+        /* The audio goes on, and a footswitch or another Mode in the middle does nothing. */
+        if (!gp100_looper_load_write(&e, 0u, loop, 1000u) || !undo_run(&e, 30u) || gp100_looper_readable(&e) ||
+            !gp100_looper_handle_event(&e, GP100_LOOPER_RECORD_OR_OVERDUB, &changed) || changed || e.state != GP100_LOOPER_IDLE ||
+            gp100_looper_set_position(&e, GP100_LOOPER_PRE_EFFECTS) ||
+            !gp100_looper_load_write(&e, 1000u, loop + 1000, kLoop - 1000u) || gp100_looper_load_write(&e, kRoom - 1u, loop, 2u)) return 3;
+        gp100_looper_load_end(&e, kLoop, seamless != 0u);
+        const uint32_t revision = e.revision;
+        if (e.state != GP100_LOOPER_STOPPED || !gp100_looper_readable(&e)) return 4;
+        gp100_looper_read(&e, 0u, got, kLoop + 10u);
+        if (memcmp(got, loop, sizeof(loop)) != 0 || got[kLoop] != 0 || got[kLoop + 9] != 0) return 5;
+        if (!gp100_looper_handle_event(&e, GP100_LOOPER_PLAY, NULL)) return 6;
+        for (unsigned block = 0u; block < 100u; ++block) {
+            memset(audio, 0, sizeof(audio));
+            if (!gp100_looper_process_factory_block(&e, audio, &result)) return 7;
+            for (size_t i = 0u; i < sizeof(audio) / sizeof(audio[0]); ++i) loudest = audio[i] > loudest ? audio[i] : loudest;
+        }
+        if (loudest < 900000 || !gp100_looper_readable(&e) || e.revision != revision) return 8;
+        gp100_looper_read(&e, 0u, got, kLoop);
+        if (memcmp(got, loop, sizeof(loop)) != 0) return 9;
+        /* An overdub makes another loop of it, which can be read when it has ended. */
+        if (!gp100_looper_handle_event(&e, GP100_LOOPER_RECORD_OR_OVERDUB, NULL) || e.revision == revision || gp100_looper_readable(&e) ||
+            !undo_run(&e, 20u) || !gp100_looper_handle_event(&e, GP100_LOOPER_PLAY, NULL) ||
+            !gp100_looper_handle_event(&e, GP100_LOOPER_STOP, NULL) || !undo_run(&e, 20u) ||
+            e.state != GP100_LOOPER_STOPPED || !gp100_looper_readable(&e)) return 10;
+        const uint32_t dubbed = e.revision;
+        if (!gp100_looper_undo(&e) || e.revision == dubbed || gp100_looper_readable(&e) || !undo_run(&e, 2u) || !gp100_looper_readable(&e)) return 11;
+        gp100_looper_read(&e, 0u, got, kLoop);          /* stopped: the undo has not traded a single block yet */
+        if (memcmp(got, loop, sizeof(loop)) != 0) return 12;
+        if (gp100_looper_load_begin(&e, GP100_LOOPER_POST_EFFECTS) || !gp100_looper_handle_event(&e, GP100_LOOPER_CLEAR, NULL) || !undo_run(&e, 4u) ||
+            !gp100_looper_load_begin(&e, GP100_LOOPER_PRE_EFFECTS)) return 13;
+        gp100_looper_load_end(&e, 0u, false);
+        if (e.state != GP100_LOOPER_IDLE || e.recorded_samples != 0u || e.loading) return 14;
+    }
+    return 0;
+}
+
 int main(void)
 {
     int result;
@@ -1124,6 +1182,11 @@ int main(void)
     if (result != 0) {
         fprintf(stderr, "post record/play test failed: %d\n", result);
         return 10 + result;
+    }
+    result = test_load_and_read();
+    if (result != 0) {
+        fprintf(stderr, "load and read test failed: %d\n", result);
+        return 90 + result;
     }
     result = test_undo();
     if (result != 0) {

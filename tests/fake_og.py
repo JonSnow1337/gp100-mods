@@ -195,6 +195,83 @@ class FakeOg:
                 return b"\x01" + n + b"".join(bytes([b >> 4, b & 15]) for b in mem[at:at + 128])
         return b"\x00"
 
+    # -- saved loops (protocol 17): [id, type, name, info, data]
+    store, store_sectors, loop_data, _store_next, _store_id, store_changes, store_job = (), 864, None, None, 0, 0, 0
+
+    def _loop_store(self, address, cls, payload):
+        import zlib
+        from gp100mods.editor import loop_store as S
+        raw, data = payload, b""
+        if address == S.DATA:
+            raw, data = payload[:8], S.unpack7(payload[8:])
+        raw = bytes(a << 4 | b for a, b in zip(raw[::2], raw[1::2]))
+
+        def answer(status, told=b"", piece=b""):
+            return P.nibble(bytes([status]) + told) + S.pack7(piece)
+        if cls != (P.READ if address in (S.INFO, S.ENTRY, S.READ_DATA, S.GET, S.GET_DATA, S.GET_END) else P.WRITE):
+            return answer(1)
+        entries = list(self.store)
+        free = self.store_sectors - sum(1 - -len(e[4]) // 4096 for e in entries)
+        if address == S.INFO:
+            return answer(0, struct.pack("<BHH5BH", 1, self.store_sectors, max(0, free), len(entries), 64, 0, 0, self.store_job, self.store_changes))
+        if address == S.ENTRY:
+            if raw[0] >= len(entries):
+                return answer(4)
+            id_, kind, name, info, held = entries[raw[0]]
+            return answer(0, struct.pack("<BBIIIH", raw[0], kind, id_, len(held), zlib.crc32(held), -(-len(held) // 4096)) + name.encode().ljust(24, b"\0") + info)
+        if address in (S.READ_DATA, S.DELETE, S.LOAD):
+            entry = next((e for e in entries if e[0] == struct.unpack_from("<I", raw)[0]), None)
+            if entry is None:
+                return answer(4)
+            if address == S.DELETE:
+                entries.remove(entry)
+                self.store, self.store_changes = entries, self.store_changes + 1
+                return answer(0)
+            if address == S.LOAD:
+                self.loop_data, self.store_job = (entry[3], entry[4]), S.LOADED
+                self.loop.update(state=P.LOOP_STOPPED, length=struct.unpack_from("<I", entry[3], 8)[0], at=0)
+                return answer(0)
+            at = struct.unpack_from("<I", raw, 4)[0]
+            return answer(0, raw[4:8], entry[4][at:at + S.PIECE])
+        if address == S.BEGIN:
+            kind, length = struct.unpack_from("<BI", raw)
+            if free < 1 - -length // 4096:
+                return answer(7)
+            self._store_next = [kind, raw[5:29].split(b"\0")[0].decode(), raw[29:61], length, b""]
+            return answer(0)
+        if address == S.DATA:
+            if self._store_next is None or struct.unpack("<I", raw)[0] != len(self._store_next[4]):
+                return answer(8)
+            self._store_next[4] += data
+            return answer(0)
+        if address == S.COMMIT:
+            kind, name, info, length, held = self._store_next
+            self._store_next = None
+            if len(held) != length or struct.unpack("<I", raw)[0] != zlib.crc32(held):
+                return answer(4)
+            return answer(0, struct.pack("<I", self._keep(name, info, held, kind)))
+        if address == S.CANCEL:
+            self._store_next = None
+            return answer(0)
+        if self.loop_data is None:
+            return answer(8)
+        info, held = self.loop_data
+        if address == S.SAVE:
+            self._keep(f"Loop {len(entries) + 1}", info, held)
+            self.store_job = S.SAVED
+            return answer(0)
+        if address == S.GET:
+            return answer(0, struct.pack("<I", len(held)) + info)
+        if address == S.GET_DATA:
+            at = struct.unpack("<I", raw)[0]
+            return answer(0, raw, held[at:at + S.PIECE])
+        return answer(0, struct.pack("<I", zlib.crc32(held)))
+
+    def _keep(self, name, info, held, kind=1):
+        self._store_id += 1
+        self.store, self.store_changes = [*self.store, (self._store_id, kind, name, info, held)], self.store_changes + 1
+        return self._store_id
+
     def raw_exchange(self, address, cls, payload, reply=True):
         import zlib
         self._cab_setup()
@@ -202,6 +279,8 @@ class FakeOg:
         self.calls.append((address, cls, bytes(payload)))
         if any(b > 0x7F for b in payload):
             raise AssertionError("a SysEx payload byte above 0x7F")
+        if address >> 8 == (P.BASE + 0x200) >> 8 and self.protocol >= P.LOOPS_PROTOCOL:
+            return self._loop_store(address, cls, bytes(payload))
         if address == 0x12002106 and cls == 0x12:
             return self._memory_read(payload)
         if address == P.SETTINGS_SNAPSHOT and cls == P.READ:

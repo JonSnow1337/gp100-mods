@@ -3,6 +3,7 @@
  * Used by the app through ctypes (gp100mods/fxbuilder/audition.py). Built by `python -m gp100mods.fxbuilder.audition build`.
  * Runs at 44.1 kHz like the pedal. Not part of the firmware. */
 #include "audio/effects/builder/fx_builder.h"
+#include "looper/loop_codec.h"
 
 #include <math.h>
 #include <stdint.h>
@@ -136,4 +137,22 @@ FXA_API void fxa_process(fxa_t *a, const float *in, float *out, int frames)
         frames -= n;
     }
     if (frames > 0) gp100_fx_builder_process(&a->builder, a->controls, out, (size_t)frames, a->enabled != 0);
+}
+
+/* Saved loops (gp100mods/loops.py): the pedal's own codec. `packed` has gp100_loop_bytes(frames, channels) bytes, `samples` whole blocks
+ * (40 frames); what is behind the loop's end is silence. */
+FXA_API void fxa_loop_encode(const int16_t *samples, uint32_t frames, int channels, uint8_t *packed)
+{
+    gp100_loop_codec_t codec;
+    gp100_loop_codec_reset(&codec);
+    for (uint32_t at = 0; at < frames; at += GP100_LOOP_BLOCK_FRAMES, samples += GP100_LOOP_BLOCK_FRAMES * channels, packed += GP100_LOOP_BLOCK_BYTES * channels)
+        gp100_loop_encode_block(&codec, (unsigned)channels, samples, packed);
+}
+
+FXA_API void fxa_loop_decode(const uint8_t *packed, uint32_t frames, int channels, int16_t *samples)
+{
+    gp100_loop_codec_t codec;
+    gp100_loop_codec_reset(&codec);
+    for (uint32_t at = 0; at < frames; at += GP100_LOOP_BLOCK_FRAMES, samples += GP100_LOOP_BLOCK_FRAMES * channels, packed += GP100_LOOP_BLOCK_BYTES * channels)
+        gp100_loop_decode_block(&codec, (unsigned)channels, packed, samples);
 }

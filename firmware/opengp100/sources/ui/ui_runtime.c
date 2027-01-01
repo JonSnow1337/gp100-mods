@@ -151,6 +151,7 @@ static bool enter_mode(
         return true;
     }
     runtime->loop_drums_menu.open = false;   /* shared by two screens: never carry it over */
+    runtime->loops.open = false;
     if (!gp100_ui_runtime_set_mode(
             runtime, next_mode, preset, settings)) {
         return false;
@@ -346,6 +347,20 @@ bool gp100_ui_runtime_handle_event(
         break;
     }
     case GP100_UI_MODE_LOOPER: {
+        if (gp100_decode_ui_control_event(event, &control)) {
+            if (gp100_loops_screen_handle(&runtime->loops, looper, &control)) {
+                next_updates |= GP100_UI_UPDATE_REDRAW;
+                break;
+            }
+            if (!runtime->loop_drums_menu.open && control.kind == GP100_UI_CONTROL_BUTTON &&
+                control.control == GP100_BUTTON_SAVE) {
+                if (control.action == GP100_BUTTON_RELEASE) {
+                    gp100_loops_screen_open(&runtime->loops);
+                    next_updates |= GP100_UI_UPDATE_REDRAW;
+                }
+                break;
+            }
+        }
         gp100_looper_event_result_t result =
             gp100_looper_screen_handle_event(
                 looper, settings, &runtime->logical_preset,

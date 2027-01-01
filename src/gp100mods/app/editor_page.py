@@ -102,6 +102,7 @@ class EditorPage(QWidget):
     _setVolumeBefore = Signal(int, bool)
     _expression = Signal(int, object)
     _looper = Signal(int, object)
+    _loops = Signal(str, object)
     _movePresets = Signal(list, list)
     _factoryReset = Signal()
     _sync = Signal()
@@ -231,7 +232,7 @@ class EditorPage(QWidget):
                           (self._insert, self.worker.insert_block), (self._remove, self.worker.remove_blocks),
                           (self._addBlocks, self.worker.add_blocks), (self._loadPatch, self.worker.load_patch), (self._applyPatch, self.worker.apply_patch), (self._sync, self.worker.sync), (self._stop, self.worker.stop),
                           (self._setPedalVolume, self.worker.set_pedal_volume), (self._setVolumeBefore, self.worker.set_volume_before),
-                          (self._expression, self.worker.expression), (self._looper, self.worker.looper),
+                          (self._expression, self.worker.expression), (self._looper, self.worker.looper), (self._loops, self.worker.loops),
                           (self._movePresets, self.worker.move_presets), (self._factoryReset, self.worker.factory_reset),
                           (self._move, self.worker.move_block), (self._newPatch, self.worker.new_patch),
                           (self._setExpression, self.worker.set_expression), (self._setFields, self.worker.set_fields),

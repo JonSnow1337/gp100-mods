@@ -122,6 +122,7 @@ function(gp100_add_firmware name boot_dcd)
         app/starter_preset.c
         app/factory_presets.c
         app/user_data_transfer.c
+        app/loop_storage.c
         assets/ui/iq_boot_logo.c
         audio/engine/audio_binding.c
         board/input/control_input.c

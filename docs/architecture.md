@@ -70,7 +70,9 @@ Is that not enough, `EditorWorker.try_knobs` turns up the other volume knobs wit
 
 **The pedal's own menus on the computer** (live-edit protocol 15). `app/expression_dialog.py` asks for the position about twenty times a second and for the highest
 one since the last question, so a short press on the toe switch is not missed; it sends the three values at the end, and the pedal refuses what it could not
-use. `app/looper_dialog.py` presses the same buttons as the footswitches (`gp100_looper_screen_press`), so count-in and sync are the pedal's. A moved preset
+use. `app/looper_dialog.py` presses the same buttons as the footswitches (`gp100_looper_screen_press`), so count-in and sync are the pedal's. Saved loops (protocol 17):
+the pedal packs them (`looper/loop_codec.h`) into a storage that can hold other things later (`storage/user_store.h`), `app/loop_storage.c` does the work and has the commands;
+here `editor/loop_store.py` speaks them, `loops.py` makes WAV files, and the codec is the pedal's own C file in the audition library. They are not part of a backup. A moved preset
 changes only the order the pedal keeps (`preset_order.c`); `PresetMarks.moved` and `model.moved_position` move what the app remembers by slot. The
 pedal stores calibration and order in its main loop, and the client waits until it reads them back.
 

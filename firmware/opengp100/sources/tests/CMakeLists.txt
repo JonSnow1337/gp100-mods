@@ -255,6 +255,9 @@ gp100_add_test(event_queue input/test_event_queue.c)
 gp100_add_test(control_input input/test_control_input.c)
 
 gp100_add_test(looper_engine looper/test_looper_engine.c)
+gp100_add_test(loop_codec looper/test_loop_codec.c)
+gp100_add_test(loops_screen ui/screens/test_loops_screen.c)
+gp100_add_test(user_store storage/test_user_store.c)
 gp100_add_test(looper_state looper/test_looper_state.c)
 gp100_add_test(looper_scale looper/test_looper_scale.c)
 

@@ -7,11 +7,12 @@ from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import QDialog, QHBoxLayout, QVBoxLayout, QWidget
 
 from gp100mods.editor.protocol import (LOOP_CLEAR, LOOP_IDLE, LOOP_OVERDUB, LOOP_PLAY, LOOP_PRESS, LOOP_RATE, LOOP_RECORD, LOOP_STOP, LOOP_STOPPED, LOOP_UNDO,
-                                       SETTINGS)
+                                       LOOPS_PROTOCOL, SETTINGS)
 from gp100mods.i18n import tr
 
 from .learn_widgets import Segments, button
 from .look import ToggleRow
+from .loops_box import LoopsBox
 from .pedal_rows import SliderRow
 from .theme import C, keyboard_focus
 from .widgets import label
@@ -96,7 +97,15 @@ class LooperDialog(QDialog):
         lay.addWidget(self.options)
         self.note = label("", role="small")
         self.note.hide()
+        self.loops = None
+        if page.protocol >= LOOPS_PROTOCOL:
+            self.loops = LoopsBox(page, self._say)
+            lay.addSpacing(4)
+            lay.addWidget(self.loops)
+        else:
+            lay.addWidget(label(tr("To save loops, update the pedal's firmware."), role="small"))
         lay.addWidget(self.note)
+        lay.addStretch(1)
         self.timer = QTimer(self)
         self.timer.setInterval(POLL_MS)
         self.timer.timeout.connect(self._poll)
@@ -193,6 +202,8 @@ class LooperDialog(QDialog):
 
     def _show(self):
         s = self.state
+        if self.loops is not None:
+            self.loops.show_looper(s)
         self.options.setEnabled(s is not None and bool(self.values))
         for b in (self.record, self.stop, self.undo, self.clear):
             b.setEnabled(s is not None)
@@ -243,6 +254,8 @@ class LooperDialog(QDialog):
     def _closed(self, _result=0):
         self.timer.stop()
         self.sender.stop()
+        if self.loops is not None:
+            self.loops.close_box()
         self._flush()
         for signal, slot in self._signals:
             try:

@@ -491,7 +491,7 @@ bool gp100_firmware_runtime_handle_event(
                                          &warning_off);
             /* In the Looper's menu PARA moves the row, not the preset. */
             const bool para_changes_preset = runtime->ui.mode == GP100_UI_MODE_PLAY ||
-                (runtime->ui.mode == GP100_UI_MODE_LOOPER && !runtime->ui.loop_drums_menu.open);
+                (runtime->ui.mode == GP100_UI_MODE_LOOPER && !runtime->ui.loop_drums_menu.open && !runtime->ui.loops.open);
             if (para_changes_preset && runtime->preset_modified && para_turn &&
                 warning_off != 1) {
                 if (!warning_was_shown) {
