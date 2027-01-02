@@ -153,12 +153,9 @@ static void GP100_InitControlI2c(void)
         return;
     }
 
-    /* The LPI2C1 SCL/SDA mux is observed in V2, but factory startup does not
-     * initialize the peripheral or issue a transfer. Board photographs show
-     * ES7243/ES8156 converters, but their connection to this bus is unproven.
-     * Callable experimental drivers are in drivers/es7243.h and es8156.h.
-     * The 100 kHz rate is a safe base policy, not a recovered rate; this sends
-     * no transfer. */
+    /* The factory firmware muxes the LPI2C1 pads but never uses the bus; the
+     * converter is set up over GPIO (audio/codec/codec_startup.c). The rate is
+     * our own choice, and nothing is sent. */
     LPI2C_MasterGetDefaultConfig(&config);
     config.baudRate_Hz = GP100_CONTROL_I2C_BAUD_HZ;
     LPI2C_MasterInit(LPI2C1, &config, clockHz);
@@ -219,9 +216,8 @@ void GP100_InitPanelSpi(void)
      *   36:C8; 3A:55; 2A:0000..007F; 2B:0000..009F; 2C; 29.
      * SLPOUT 11 is followed by 120 ms; DISPON 29 is followed by 1000 ms in
      * V2. RGB565 pixel words are sent high byte first.
-     * drivers/gp100_display.h implements this exact sequence plus window,
-     * RGB565, and fill operations. This routine configures only the bus; base
-     * startup intentionally does not reset, illuminate, or command the panel. */
+     * display/gp100_display.c sends this sequence. This routine configures only
+     * the bus: it does not reset, light or command the panel. */
     config.baudRate = GP100_PANEL_SPI_BAUD_HZ;
     config.bitsPerFrame = 8u;
     config.cpol = kLPSPI_ClockPolarityActiveLow;
@@ -274,14 +270,9 @@ static void GP100_InitSai(void)
     SAI_TxSetFormat(SAI1, &format, clockHz, clockHz);
     SAI_RxSetFormat(SAI1, &format, clockHz, clockHz);
 
-    /* The photographed converter pair is probably an Everest ES7243 ADC on RX
-     * and ES8156 DAC on TX. That identification comes from package markings,
-     * not a completed net trace. Factory SAI1 is a clock slave, so an external
-     * source must supply BCLK/frame sync before this path can run. Their
-     * drivers are compiled into the base but
-     * no converter-control registers are written here; TX/RX and their DMA
-     * request bits intentionally remain disabled. The ES7243 driver documents
-     * its requirement that MCLK be running before codec configuration. */
+    /* Only the format is set here. SAI1 is a clock slave: the clock comes from
+     * outside once GP100_CodecStartup() (audio/codec/codec_startup.c) has run,
+     * and audio/transport/audio_transport.c then starts the DMA. */
     g_gp100_board_state.initialized |= kGP100_InitSai;
 }
 

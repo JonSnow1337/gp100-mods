@@ -79,16 +79,12 @@ function(gp100_add_firmware name boot_dcd)
         audio/transport/audio_transport.c
         board/board.c
         board/packed_code.c
-        board/board_components.c
         display/display_transport.c
         protocol/midi/midi_input.c
         board/pin_mux.c
         board/peripherals.c
         rhythm/rhythm_clock.c
-        audio/codec/codec_i2c.c
         audio/codec/codec_startup.c
-        audio/codec/es7243.c
-        audio/codec/es8156.c
         display/gp100_display.c
         board/boot_header.c
         ${boot_dcd}

@@ -1,9 +1,14 @@
 #include "codec_startup.h"
 
 #include "board/hardware_version.h"
-#include "codec_i2c.h"
 #include "fsl_gpio.h"
 #include "fsl_iomuxc.h"
+
+typedef struct
+{
+    uint8_t reg;
+    uint8_t value;
+} gp100_codec_register_t;
 
 #define GP100_CODEC_SCL_PIN 1u
 #define GP100_CODEC_SDA_PIN 2u
