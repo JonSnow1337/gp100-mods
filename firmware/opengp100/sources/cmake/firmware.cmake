@@ -113,6 +113,8 @@ function(gp100_add_firmware name boot_dcd)
     target_link_libraries(${firmware} PRIVATE gp100_core)
     target_sources(${firmware} PRIVATE
         app/application.c
+        app/boot_logo.c
+        app/diagnostics.c
         ui/boot_animation.c
         app/feature_flags.c
         app/starter_preset.c
@@ -142,7 +144,7 @@ function(gp100_add_firmware name boot_dcd)
     set_source_files_properties(board/memmove.c board/memset_memcpy.c board/packed_code.c
         PROPERTIES COMPILE_OPTIONS -fno-tree-loop-distribute-patterns)
     # The main loop and the drivers that only set the chip up at the start; what runs per block or per transfer keeps -O2.
-    set_source_files_properties(board/snprintf.c app/application.c
+    set_source_files_properties(board/snprintf.c app/application.c app/boot_logo.c app/diagnostics.c
         ${SDK}/devices/MIMXRT1052/drivers/fsl_clock.c
         ${SDK}/drivers/lpi2c/fsl_lpi2c.c
         ${SDK}/drivers/lpuart/fsl_lpuart.c

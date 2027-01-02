@@ -5,8 +5,8 @@
 #include "protocol/midi/sysex/change_notice.h"
 
 #include "board/input/analog_acquisition.h"
-#include "assets/ui/iq_boot_logo.h"
-#include "ui/boot_animation.h"
+#include "app/boot_logo.h"
+#include "app/diagnostics.h"
 #include "app/feature_flags.h"
 #include "audio/effects/effect_catalog.h"
 #include "app/starter_preset.h"
@@ -66,16 +66,7 @@ static void GP100_ApplicationSetUsbAudioAllowed(bool allowed);
 #define GP100_DISPLAY_RETRY_DELAY_MS 20u
 /* The longest a redraw waits for a preset change to be prepared (see GP100_ApplicationRender). */
 #define GP100_RENDER_DEFER_MAX_MS 100u
-#define GP100_BOOT_LOGO_FADE_STEPS 32u
-#define GP100_BOOT_LOGO_FRAME_MS 40u
-#define GP100_BOOT_LOGO_HOLD_MS 2000u
-#define GP100_BOOT_LOGO_BLACK_MS 80u
-#define GP100_BOOT_LOGO_BACKGROUND_BGR888 UINT32_C(0x00f5f1ec)
-#define GP100_IQ_LOGO_INK_BGR888 UINT32_C(0x006e5a3a)
 #define GP100_MAINTENANCE_REPLY_TIMEOUT_MS 1000u
-
-_Static_assert(GP100_IQ_LOGO_WIDTH <= GP100_DISPLAY_HEIGHT &&
-    GP100_IQ_LOGO_HEIGHT <= GP100_DISPLAY_WIDTH, "IQ logo fits landscape");
 
 /* The factory capacity occupies about 15.3 MiB. It is NOLOAD and need not be
  * cleared at startup because looper state exposes no samples until recorded. */
@@ -132,24 +123,29 @@ GP100_SDRAM_BSS_SECTION_ALIGN(
     static gp100_sysex_live_session_t s_sysexSession, 32);
 static uint32_t s_sysexUiUpdates;
 static bool s_sysexPedalVolumeChanged;
-static uint16_t s_sysexSaveUserIndex;
-static bool s_sysexSavePending;
-static bool s_sysexSaveCopy;                          /* save under another name, leave the edit state alone */
-static char s_sysexSaveCopyName[GP100_PRESET_NAME_SIZE + 1u];
+/* What a SysEx message wants written to the flash, which cannot be done inside its handler: GP100_ApplicationRunFlashJob does it right
+ * behind. A message asks for one thing at most; the data of a cabinet or an amp is in s_sysexSession. */
+typedef enum
+{
+    kGP100_FlashJobNone,
+    kGP100_FlashJobPreset,
+    kGP100_FlashJobPresetCopy,    /* under another name; the edit state stays as it is */
+    kGP100_FlashJobCabinet,
+    kGP100_FlashJobUserAmp,
+    kGP100_FlashJobUserAmpDescriptor
+} gp100_flash_job_kind_t;
+static struct
+{
+    gp100_flash_job_kind_t kind;
+    uint16_t index;               /* the preset's position, or the user slot */
+    bool reload;                  /* what plays uses it: load it again */
+    char name[GP100_PRESET_NAME_SIZE + 1u];
+} s_flashJob;
 static bool s_sysexGenrePending;
 static bool s_factoryResetPending;
 static bool s_stockRecoveryAvailable;
 static gp100_maintenance_request_t s_maintenanceRequest;
 static uint32_t s_maintenanceRequestedMs;
-static uint8_t s_sysexCabinetUserIndex;
-static bool s_sysexCabinetPending;
-static bool s_sysexCabinetReloadPending;
-static uint8_t s_sysexUserAmpIndex;
-static uint8_t s_sysexUserAmpDescriptorIndex;
-static bool s_sysexUserAmpPending;
-static bool s_sysexUserAmpDescriptorPending;
-static bool s_sysexUserAmpReloadPending;
-static bool s_sysexUserAmpDescriptorReloadPending;
 GP100_SDRAM_NOINIT_SECTION_ALIGN(static gp100_tuner_pitch_t s_tunerPitch, 32);
 GP100_SDRAM_NOINIT_SECTION_ALIGN(static gp100_strum_t s_strumPitch, 32);
 static bool s_tunerListening;
@@ -185,6 +181,10 @@ static bool s_settingsSpareUnchecked;      /* written since the next sector was 
 #define GP100_SETTINGS_QUIET_AFTER_MS 10000u
 #define GP100_SETTINGS_LATEST_MS 120000u
 #define GP100_SETTINGS_ERASE_SILENT_MS 3000u
+/* A genre write that failed is tried again after this long: each try stops the sound, and one into a full journal erases five sectors. */
+#define GP100_GENRE_RETRY_MS 1000u
+static bool s_genreWriteFailed;
+static uint32_t s_genreFailedAtMs;
 static bool s_persistenceConfigured;
 
 static bool GP100_ApplicationUpdateFlash(uint32_t address,
@@ -301,9 +301,9 @@ static void GP100_ApplicationReadPresetAhead(uint16_t position)
     s_status.preset_source = playing;
 }
 
-static void GP100_ApplicationReadAhead(const uint8_t *message, size_t length)
+/* request: the message as SysEx, NULL = it is none. */
+static void GP100_ApplicationReadAhead(const uint8_t *message, size_t length, const gp100_sysex_view_t *request)
 {
-    gp100_sysex_view_t request;
     uint8_t raw[1];
     size_t rawLength;
 
@@ -311,8 +311,8 @@ static void GP100_ApplicationReadAhead(const uint8_t *message, size_t length)
     {
         GP100_ApplicationReadPresetAhead(gp100_midi_program_to_preset(s_midiRuntime.message.bank_select, message[1]));
     }
-    else if (gp100_sysex_parse(message, length, &request) && request.address == GP100_OG_EDIT_RECALL &&
-             gp100_sysex_nibble_decode(request.payload, request.payload_length, raw, sizeof(raw), &rawLength) && rawLength == 1u)
+    else if (request != NULL && request->address == GP100_OG_EDIT_RECALL &&
+             gp100_sysex_nibble_decode(request->payload, request->payload_length, raw, sizeof(raw), &rawLength) && rawLength == 1u)
     {
         GP100_ApplicationReadPresetAhead(raw[0]);
     }
@@ -376,7 +376,8 @@ static uint16_t GP100_ReadScenes(uint16_t skip, uint8_t (*songs)[GP100_SONG_SCEN
     return gp100_preset_order_songs(&s_presetOrder, skip, songs, room);
 }
 
-static bool GP100_ApplicationSaveSysExPreset(uint16_t userIndex)
+/* copyName: store a copy under it and leave the edit state alone; NULL = the preset itself. */
+static bool GP100_ApplicationSaveSysExPreset(uint16_t userIndex, const char *copyName)
 {
     gp100_preset_record_t record;
     uint32_t address;
@@ -390,9 +391,9 @@ static bool GP100_ApplicationSaveSysExPreset(uint16_t userIndex)
     record = s_runtime.preset;
     (void)gp100_patch_knob_switch_set_state(&record, 0u);      /* a stored preset starts with the first values */
     gp100_firmware_runtime_restore_patch_tempo(&s_runtime, &record);
-    if (s_sysexSaveCopy)
+    if (copyName != NULL)
     {
-        if (!gp100_preset_set_name(&record, s_sysexSaveCopyName))
+        if (!gp100_preset_set_name(&record, copyName))
         {
             return false;
         }
@@ -513,6 +514,46 @@ static bool GP100_ApplicationSaveSysExUserAmpDescriptor(
     }
     ++s_status.user_amp_writes;
     return true;
+}
+
+/* True also when there is nothing to do. */
+static bool GP100_ApplicationRunFlashJob(void)
+{
+    const gp100_flash_job_kind_t kind = s_flashJob.kind;
+    bool saved = false;
+
+    s_flashJob.kind = kGP100_FlashJobNone;
+    switch (kind)
+    {
+        case kGP100_FlashJobNone:
+            return true;
+        case kGP100_FlashJobPreset:
+            saved = GP100_ApplicationSaveSysExPreset(s_flashJob.index, NULL);
+            break;
+        case kGP100_FlashJobPresetCopy:
+            saved = GP100_ApplicationSaveSysExPreset(s_flashJob.index, s_flashJob.name);
+            if (!saved)
+            {
+                /* The reply, which has not left yet, says OK. Nothing else tells the app: the edit state stays as it is. */
+                (void)gp100_og_edit_build_status(GP100_OG_EDIT_SAVE_AS, GP100_OG_EDIT_REJECTED,
+                    s_midiResponse, sizeof(s_midiResponse), &s_midiResponseSize);
+            }
+            break;
+        case kGP100_FlashJobCabinet:
+            saved = GP100_ApplicationSaveSysExCabinet((uint8_t)s_flashJob.index, s_flashJob.reload);
+            break;
+        case kGP100_FlashJobUserAmp:
+            saved = GP100_ApplicationSaveSysExUserAmp((uint8_t)s_flashJob.index, s_flashJob.reload);
+            break;
+        case kGP100_FlashJobUserAmpDescriptor:
+            saved = GP100_ApplicationSaveSysExUserAmpDescriptor((uint8_t)s_flashJob.index, s_flashJob.reload);
+            break;
+    }
+    if (saved)
+    {
+        ++s_status.sysex_writes;
+    }
+    return saved;
 }
 
 static bool GP100_LoadUserAmp(
@@ -667,6 +708,35 @@ static bool GP100_ApplicationReadDeviceRecord(const gp100_sysex_view_t *request)
         s_midiResponse, sizeof(s_midiResponse), &s_midiResponseSize);
 }
 
+static void GP100_ApplicationQueueFlashJob(
+    gp100_sysex_live_status_t status, const gp100_sysex_live_result_t *result)
+{
+    if (result->cabinet_record_ready)
+    {
+        s_flashJob.kind = kGP100_FlashJobCabinet;
+        s_flashJob.index = result->cabinet_user_index;
+        s_flashJob.reload = result->cabinet_reload_requested;
+    }
+    else if (status == GP100_SYSEX_LIVE_RESPONSE && result->user_amp_package_ready)
+    {
+        s_flashJob.kind = kGP100_FlashJobUserAmp;
+        s_flashJob.index = result->user_amp_index;
+        s_flashJob.reload = result->user_amp_reload_requested;
+    }
+    else if (status == GP100_SYSEX_LIVE_ACTION && result->user_amp_descriptor_ready)
+    {
+        s_flashJob.kind = kGP100_FlashJobUserAmpDescriptor;
+        s_flashJob.index = result->user_amp_index;
+        s_flashJob.reload = result->user_amp_reload_requested;
+    }
+    else if (result->save_user_preset_requested)
+    {
+        s_flashJob.kind = result->save_copy_requested ? kGP100_FlashJobPresetCopy : kGP100_FlashJobPreset;
+        s_flashJob.index = result->save_user_preset_index;
+        memcpy(s_flashJob.name, result->save_copy_name, sizeof(s_flashJob.name));
+    }
+}
+
 static bool GP100_ApplicationHandleSysEx(
     void *context,
     bool dataPath,
@@ -690,7 +760,7 @@ static bool GP100_ApplicationHandleSysEx(
 
     (void)context;
     s_sysexUiUpdates = GP100_UI_UPDATE_NONE;
-    s_sysexSavePending = false;
+    s_flashJob.kind = kGP100_FlashJobNone;
     if (gp100_sysex_parse(message, messageLength, &request))
     {
         if (request.address == GP100_SYSEX_SYSTEM_ENTER_RECOVERY ||
@@ -722,41 +792,15 @@ static bool GP100_ApplicationHandleSysEx(
     {
         s_status.preset_source = activePresetSource;
     }
-    if ((status == GP100_SYSEX_LIVE_RESPONSE ||
-         status == GP100_SYSEX_LIVE_ACTION) &&
-        result.cabinet_record_ready)
+    if (status == GP100_SYSEX_LIVE_RESPONSE || status == GP100_SYSEX_LIVE_ACTION)
     {
-        s_sysexCabinetUserIndex = result.cabinet_user_index;
-        s_sysexCabinetPending = true;
-        s_sysexCabinetReloadPending = result.cabinet_reload_requested;
-    }
-    if (status == GP100_SYSEX_LIVE_RESPONSE &&
-        result.user_amp_package_ready)
-    {
-        s_sysexUserAmpIndex = result.user_amp_index;
-        s_sysexUserAmpPending = true;
-        s_sysexUserAmpReloadPending = result.user_amp_reload_requested;
-    }
-    if (status == GP100_SYSEX_LIVE_ACTION &&
-        result.user_amp_descriptor_ready)
-    {
-        s_sysexUserAmpDescriptorIndex = result.user_amp_index;
-        s_sysexUserAmpDescriptorPending = true;
-        s_sysexUserAmpDescriptorReloadPending =
-            result.user_amp_reload_requested;
+        GP100_ApplicationQueueFlashJob(status, &result);
     }
     if (status == GP100_SYSEX_LIVE_RESPONSE)
     {
         s_midiResponseSize = responseSize;
         ++s_status.sysex_reads;
         s_sysexPedalVolumeChanged |= result.pedal_volume_changed;
-        if (result.save_user_preset_requested)
-        {
-            s_sysexSaveUserIndex = result.save_user_preset_index;
-            s_sysexSavePending = true;
-            s_sysexSaveCopy = result.save_copy_requested;
-            memcpy(s_sysexSaveCopyName, result.save_copy_name, sizeof(s_sysexSaveCopyName));
-        }
         if (result.preset_changed)
         {
             s_sysexUiUpdates |= result.preset_loaded
@@ -820,20 +864,13 @@ static bool GP100_ApplicationHandleSysEx(
     }
     if (status == GP100_SYSEX_LIVE_ACTION)
     {
-        if (result.save_user_preset_requested)
-        {
-            s_sysexSaveUserIndex = result.save_user_preset_index;
-            s_sysexSavePending = true;
-            s_sysexSaveCopy = false;
-            return true;
-        }
         if (result.factory_reset_requested)
         {
             s_factoryResetPending = true;
             ++s_status.factory_reset_requests;
             return true;
         }
-        if (result.cabinet_record_ready || result.user_amp_descriptor_ready)
+        if (s_flashJob.kind != kGP100_FlashJobNone)
         {
             return true;
         }
@@ -1008,7 +1045,7 @@ static void GP100_ApplicationServiceCabinetDelete(void)
     uint8_t slot;
 
     /* An upload that waits for its flash write uses the same record: that one first. */
-    if (s_sysexCabinetPending || !gp100_og_edit_take_cabinet_delete(&slot))
+    if (s_flashJob.kind == kGP100_FlashJobCabinet || !gp100_og_edit_take_cabinet_delete(&slot))
     {
         return;
     }
@@ -1210,15 +1247,10 @@ bool GP100_ApplicationInitialize(void)
     gp100_midi_stream_reset(&s_midiStream);
     s_midiResponseSize = 0u;
     s_sysexUiUpdates = GP100_UI_UPDATE_NONE;
-    s_sysexSavePending = false;
+    s_flashJob.kind = kGP100_FlashJobNone;
     s_sysexGenrePending = false;
+    s_genreWriteFailed = false;
     s_factoryResetPending = false;
-    s_sysexCabinetPending = false;
-    s_sysexCabinetReloadPending = false;
-    s_sysexUserAmpPending = false;
-    s_sysexUserAmpDescriptorPending = false;
-    s_sysexUserAmpReloadPending = false;
-    s_sysexUserAmpDescriptorReloadPending = false;
     s_hardwareTestPedalValue = 0u;
     s_hardwareTestTickMs = g_gp100_board_state.milliseconds;
     s_lastSettingsServiceMs = g_gp100_board_state.milliseconds;
@@ -1307,7 +1339,7 @@ static bool GP100_ApplicationContinueDisplay(void)
     return true;
 }
 
-/* Cycle counter and load numbers for the audio interrupt (the DIAGNOSTICS command below reports them to the PC app). */
+/* Cycle counter for the load of the captures, which DIAGNOSTICS reports to the PC app. */
 static uint32_t GP100_ApplicationReadCycles(void)
 {
     return DWT->CYCCNT;
@@ -1315,111 +1347,27 @@ static uint32_t GP100_ApplicationReadCycles(void)
 
 static volatile uint32_t s_serviceLoops;
 
-static void GP100_ApplicationPutU32(uint8_t *out, uint32_t value)
-{
-    out[0] = (uint8_t)value;
-    out[1] = (uint8_t)(value >> 8);
-    out[2] = (uint8_t)(value >> 16);
-    out[3] = (uint8_t)(value >> 24);
-}
-
 static void GP100_ApplicationSetUsbAudioAllowed(bool allowed)
 {
     GP100_USB_SetAudioRefused(!allowed);
 }
 
-/* OG edit DIAGNOSTICS (read-only, for test tools and the PC app). Layout version 1, little-endian:
- *  0 layout (1)    1 audio block budget (cycles)   5 last block   9 peak block   13 NAM peak (cycles)
- * 17 over-budget blocks   21 late TX blocks   25 milliseconds since start   29 main loop passes
- * 33 audio blocks processed   37 audio processing errors
- * 41 NAM guard tripped (0/1)   42 load (percent) when it tripped   43 NAM blocks loaded   44 NAM ran in the last block
- * 45 NAM input peak (f32)   49 NAM output peak (f32; 1.0 = chain full scale); all peaks restart with reset
- * 53 board peripheral_errors   57 board fault   61 board initialized flags   65 application audio running
- * 66 audio binding running   67 MPU regions   68 MPU region 8 RASR (cacheable OCRAM)
- * 72 host streams USB audio (the lower DSP limit is in force)   73 blocks switched off in what runs (over the limit)
- * 74 the USB sound card is switched off (the app asked the pedal to refuse audio streams)
- * 75 bit mask of the block ids 0..7 switched off in what runs (bit n = block id n); all 32 at 78 (u32)
- * 76 DSP limit standalone   77 DSP limit while USB audio streams (charge units; the app can change them)
- * 78 bit mask like 75 for all block ids (u32; a chain can hold more than 8 blocks)
- * 82 longest pass of the main loop (cycles): how long a press can wait. Restarts with the peaks
- * 86 the step at which the last failed start of the sound stopped (gp100_audio_step_t; 0 = it never failed)   87 tries after it
- * 88 the converter: address   89 registers written   90 its two lines (codec_startup.h) */
 static size_t GP100_ApplicationReadDiagnostics(uint8_t *out, size_t capacity, bool resetPeaks)
 {
-    gp100_audio_load_t load;
-    gp100_audio_binding_status_t audio;
+    const gp100_diagnostics_loop_t loop = {
+        .passes = s_serviceLoops,
+        .longest_pass = s_longestPass,
+        .audio_tries = s_audioRetry.tries,
+        .audio_failed_step = (uint8_t)s_audioFailedStep,
+        .audio_running = s_status.audio_running
+    };
+    const size_t size = GP100_DiagnosticsRead(out, capacity, resetPeaks, &loop);
 
-    if (capacity < 91u)
-    {
-        return 0u;
-    }
-    GP100_AudioTransportGetLoad(&load);
-    GP100_AudioBindingGetStatus(&audio);
-    out[0] = 1u;
-    GP100_ApplicationPutU32(&out[1], load.budget_cycles);
-    GP100_ApplicationPutU32(&out[5], load.last_cycles);
-    GP100_ApplicationPutU32(&out[9], load.peak_cycles);
-    GP100_ApplicationPutU32(&out[13], gp100_nam_peak_cycles());
-    GP100_ApplicationPutU32(&out[17], load.over_budget_blocks);
-    GP100_ApplicationPutU32(&out[21], load.late_tx_blocks);
-    GP100_ApplicationPutU32(&out[25], g_gp100_board_state.milliseconds);
-    GP100_ApplicationPutU32(&out[29], s_serviceLoops);
-    GP100_ApplicationPutU32(&out[33], audio.processed_blocks);
-    GP100_ApplicationPutU32(&out[37], audio.processing_errors);
-    out[41] = gp100_nam_guard_tripped() ? 1u : 0u;
-    out[42] = (uint8_t)(gp100_nam_guard_trip_percent() > 255u ? 255u : gp100_nam_guard_trip_percent());
-    out[43] = (uint8_t)(gp100_nam_loaded_count() > 255u ? 255u : gp100_nam_loaded_count());
-    out[44] = gp100_nam_running() ? 1u : 0u;
-    {
-        float levels[2];
-        uint32_t bits;
-        gp100_nam_peak_levels(&levels[0], &levels[1]);
-        memcpy(&bits, &levels[0], sizeof(bits));
-        GP100_ApplicationPutU32(&out[45], bits);
-        memcpy(&bits, &levels[1], sizeof(bits));
-        GP100_ApplicationPutU32(&out[49], bits);
-    }
-    GP100_ApplicationPutU32(&out[53], g_gp100_board_state.peripheral_errors);
-    GP100_ApplicationPutU32(&out[57], g_gp100_board_state.fault);
-    GP100_ApplicationPutU32(&out[61], g_gp100_board_state.initialized);
-    out[65] = s_status.audio_running ? 1u : 0u;
-    out[66] = audio.running ? 1u : 0u;
-    out[67] = (uint8_t)((MPU->TYPE & MPU_TYPE_DREGION_Msk) >> MPU_TYPE_DREGION_Pos);
-    {
-        uint32_t mask = DisableGlobalIRQ();
-        MPU->RNR = 8u;
-        const uint32_t rasr = MPU->RASR;
-        EnableGlobalIRQ(mask);
-        GP100_ApplicationPutU32(&out[68], rasr);
-    }
-    if (resetPeaks)
-    {
-        GP100_AudioTransportResetPeak();
-        gp100_nam_reset_peak();
-    }
-    out[72] = gp100_patch_usb_audio() ? 1u : 0u;
-    out[73] = audio.shed_blocks;
-    {
-        gp100_usb_device_status_t usb;
-        GP100_USB_DeviceGetStatus(&usb);
-        out[74] = usb.audio_refused ? 1u : 0u;
-    }
-    out[75] = (uint8_t)audio.shed_mask;
-    out[76] = (uint8_t)gp100_patch_cpu_budget_standalone();
-    out[77] = (uint8_t)gp100_patch_cpu_budget_usb_audio();
-    GP100_ApplicationPutU32(&out[78], audio.shed_mask);
-    GP100_ApplicationPutU32(&out[82], s_longestPass);
-    if (resetPeaks)
+    if (resetPeaks && size != 0u)
     {
         s_longestPass = 0u;
     }
-    const gp100_codec_report_t codec = GP100_CodecReport();
-    out[86] = (uint8_t)s_audioFailedStep;
-    out[87] = (uint8_t)(s_audioRetry.tries > 255u ? 255u : s_audioRetry.tries);
-    out[88] = codec.address;
-    out[89] = codec.written;
-    out[90] = codec.lines;
-    return 91u;
+    return size;
 }
 
 bool GP100_ApplicationRender(void)
@@ -1484,152 +1432,6 @@ bool GP100_ApplicationRender(void)
     return result >= GP100_DISPLAY_UNCHANGED;
 }
 
-static void GP100_WaitForBootLogoTime(uint32_t startedAt, uint32_t elapsedMs)
-{
-    while ((uint32_t)(g_gp100_board_state.milliseconds - startedAt) < elapsedMs)
-    {
-        __WFI();
-    }
-}
-
-static uint16_t GP100_BootLogoColor(uint32_t inkWeight, uint32_t brightness)
-{
-    const uint32_t fullWeight = GP100_BOOT_LOGO_FADE_STEPS * 15u;
-    uint32_t color = 0u;
-
-    for (uint32_t shift = 0u; shift < 24u; shift += 8u)
-    {
-        const uint32_t background = (GP100_BOOT_LOGO_BACKGROUND_BGR888 >> shift) & 0xffu;
-        const uint32_t ink = (GP100_IQ_LOGO_INK_BGR888 >> shift) & 0xffu;
-        const uint32_t component =
-            (background * (fullWeight - inkWeight) + ink * inkWeight +
-             fullWeight / 2u) / fullWeight;
-        const uint32_t scaled =
-            (component * brightness + GP100_BOOT_LOGO_FADE_STEPS / 2u) /
-            GP100_BOOT_LOGO_FADE_STEPS;
-        color |= scaled << shift;
-    }
-    return gp100_display_bgr888_to_rgb565(color);
-}
-
-static bool GP100_ApplicationFadeBootLogo(bool fadeOut)
-{
-    const int32_t x = (s_canvas.width - GP100_IQ_LOGO_WIDTH) / 2u;
-    const int32_t y = (s_canvas.height - GP100_IQ_LOGO_HEIGHT) / 2u;
-    uint16_t palette[16];
-    gp100_display_flush_result_t result;
-    uint32_t step = 0u;
-
-    const uint32_t startedAt = g_gp100_board_state.milliseconds;
-    for (;;)
-    {
-        GP100_WaitForBootLogoTime(startedAt, step * GP100_BOOT_LOGO_FRAME_MS);
-        /* Use elapsed time so a slow panel transfer skips stale fade steps. */
-        const uint32_t elapsed = g_gp100_board_state.milliseconds - startedAt;
-        step = elapsed / GP100_BOOT_LOGO_FRAME_MS;
-        if (step > GP100_BOOT_LOGO_FADE_STEPS)
-        {
-            step = GP100_BOOT_LOGO_FADE_STEPS;
-        }
-        const uint32_t inkStep = fadeOut ? GP100_BOOT_LOGO_FADE_STEPS : step;
-        const uint32_t brightness = fadeOut ? GP100_BOOT_LOGO_FADE_STEPS - step
-                                           : GP100_BOOT_LOGO_FADE_STEPS;
-        for (uint32_t index = 0u; index < 16u; ++index)
-        {
-            palette[index] = GP100_BootLogoColor(inkStep * index, brightness);
-        }
-        if (!gp100_display_fill_rect(
-                &s_canvas, 0, 0, s_canvas.width, s_canvas.height, palette[0]) ||
-            !gp100_display_blit_indexed(
-                &s_canvas, x, y, GP100_IQ_LOGO_WIDTH, GP100_IQ_LOGO_HEIGHT,
-                gp100_iq_logo_coverage, GP100_IQ_LOGO_WIDTH / 2u, 0u, 4u, palette, 16u, false))
-        {
-            return false;
-        }
-        /* Each newer fade frame can retry an interrupted panel upload. */
-        result = gp100_display_flush(&s_framebuffer, &s_displayHooks);
-        if (step == GP100_BOOT_LOGO_FADE_STEPS)
-        {
-            break;
-        }
-        ++step;
-    }
-    if (result == GP100_DISPLAY_FLUSH_TRANSFER_FAILED)
-    {
-        GP100_WaitForBootLogoTime(g_gp100_board_state.milliseconds,
-                                 GP100_DISPLAY_RETRY_DELAY_MS);
-        result = gp100_display_flush(&s_framebuffer, &s_displayHooks);
-    }
-    return result >= GP100_DISPLAY_UNCHANGED;
-}
-
-/* Boot animation stored by the gp100-mods app in a reserved flash area (see ui/boot_animation.h). Returns false when
- * no valid animation is installed, so the built-in logo is shown instead. */
-_Static_assert(GP100_DISPLAY_WIDTH * GP100_DISPLAY_HEIGHT == 128u * 160u, "boot animation scratch size");
-static uint8_t s_bootAnimScratch[GP100_DISPLAY_WIDTH * GP100_DISPLAY_HEIGHT]
-    __attribute__((section(".sdram_noinit"), aligned(4)));
-
-static bool GP100_ApplicationPlayBootAnimation(void)
-{
-    const uint8_t *const area =
-        (const uint8_t *)(uintptr_t)(0x60000000u + GP100_BOOT_ANIM_FLASH_OFFSET);
-    gp100_boot_anim_t anim;
-    uint16_t palette[256];
-    uint16_t lastFrame = 0xffffu;
-    uint32_t startedAt;
-
-    if (!gp100_boot_anim_parse(area, GP100_BOOT_ANIM_AREA_BYTES, (uint16_t)s_canvas.width,
-                               (uint16_t)s_canvas.height, &anim))
-    {
-        return false;
-    }
-    memset(palette, 0, sizeof(palette));
-    memcpy(palette, anim.palette, (size_t)anim.palette_count * sizeof(uint16_t));
-    startedAt = g_gp100_board_state.milliseconds;
-    for (;;)
-    {
-        const uint16_t frame = gp100_boot_anim_frame_at(
-            &anim, g_gp100_board_state.milliseconds - startedAt);
-        const uint8_t *pixels = NULL;
-
-        if (frame >= anim.frame_count)
-        {
-            break;
-        }
-        if (frame == lastFrame)
-        {
-            __WFI();
-            continue;
-        }
-        if (!gp100_boot_anim_frame_pixels(&anim, frame, s_bootAnimScratch, &pixels) ||
-            !gp100_display_blit_indexed(&s_canvas, 0, 0, anim.width, anim.height, pixels,
-                                        anim.width, 0u, 8u, palette, 256u, false))
-        {
-            return lastFrame != 0xffffu;
-        }
-        (void)gp100_display_flush(&s_framebuffer, &s_displayHooks);
-        lastFrame = frame;
-    }
-    return true;
-}
-
-static void GP100_ApplicationShowBootLogo(void)
-{
-    if (GP100_ApplicationPlayBootAnimation())
-    {
-        return;
-    }
-    if (!GP100_ApplicationFadeBootLogo(false))
-    {
-        return;
-    }
-    GP100_WaitForBootLogoTime(g_gp100_board_state.milliseconds, GP100_BOOT_LOGO_HOLD_MS);
-    if (GP100_ApplicationFadeBootLogo(true))
-    {
-        GP100_WaitForBootLogoTime(g_gp100_board_state.milliseconds, GP100_BOOT_LOGO_BLACK_MS);
-    }
-}
-
 bool GP100_ApplicationInitializeDisplay(void)
 {
     if (!s_status.initialized ||
@@ -1656,12 +1458,11 @@ bool GP100_ApplicationInitializeDisplay(void)
         GP100_DisplaySetEnabled(false);
         return false;
     }
-    GP100_ApplicationShowBootLogo();
+    GP100_BootLogoShow(&s_canvas, &s_framebuffer, &s_displayHooks);
     s_status.display_initialized = true;
     /* A transfer that failed is repeated by GP100_ApplicationService, here as at any later time. */
     if (!GP100_ApplicationRender() && !s_displayRetryPending)
     {
-        s_displayRetryPending = false;
         s_status.display_initialized = false;
         GP100_DisplaySetEnabled(false);
         return false;
@@ -2503,9 +2304,83 @@ static void GP100_ApplicationApplyMidiResult(
     }
 }
 
-static bool GP100_ApplicationServiceMidi(void)
+static void GP100_ApplicationHandleMidiMessage(size_t messageLength)
 {
     gp100_midi_runtime_result_t result;
+    gp100_sysex_view_t view;
+    const gp100_sysex_view_t *const request =
+        gp100_sysex_parse(s_midiMessage, messageLength, &view) ? &view : NULL;
+    uint32_t interruptMask;
+    bool handled;
+
+    ++s_status.midi_messages;
+    if (request != NULL && GP100_UserDataTransferAddress(request->address))
+    {
+        if (!GP100_UserDataTransferActive())
+        {
+            GP100_ApplicationStoreWaitingSettings();
+        }
+        bool ready = s_persistenceConfigured && !s_runtime.preset_modified && !GP100_LoopStorageBusy() &&
+            s_settingsWriter.dirty_countdown == 0u && !s_sysexGenrePending &&
+            !s_factoryResetPending && s_maintenanceRequest == kGP100_MaintenanceNone;
+        (void)GP100_UserDataTransferHandle(
+            request, ready, s_midiResponse, &s_midiResponseSize);
+        return;
+    }
+    if (GP100_UserDataTransferActive())
+    {
+        return;
+    }
+    if (request != NULL && GP100_LoopStorageAddress(request->address))
+    {
+        GP100_LoopStorageHandle(request, s_midiResponse, &s_midiResponseSize);
+        return;
+    }
+    if (request != NULL && request->address == GP100_OG_EDIT_FXSLOT_USAGE)
+    {
+        /* It reads and checks all stored presets, far longer than a block, and changes nothing: the audio goes on. */
+        (void)gp100_midi_runtime_handle_message(
+            &s_midiRuntime, s_midiMessage, messageLength, &result);
+        return;
+    }
+    if (request != NULL && (request->address == GP100_SYSEX_SYSTEM_ERASE_USER_DATA ||
+                            request->address == GP100_SYSEX_SYSTEM_ENTER_RECOVERY))
+    {
+        GP100_ApplicationStoreWaitingSettings();
+    }
+    GP100_ApplicationReadAhead(s_midiMessage, messageLength, request);
+    (void)gp100_firmware_runtime_settle(&s_runtime, &s_cleanPreset);
+    if (request != NULL && GP100_OG_EDIT_IS_KNOB(request->address))
+    {
+        /* Changes only what the main loop owns; the audio takes it in GP100_AudioBindingSync. */
+        handled = gp100_midi_runtime_handle_message(
+            &s_midiRuntime, s_midiMessage, messageLength, &result);
+    }
+    else
+    {
+        GP100_AudioTransportWaitForSlack();
+        interruptMask = DisableGlobalIRQ();
+        handled = gp100_midi_runtime_handle_message(
+            &s_midiRuntime, s_midiMessage, messageLength, &result);
+        EnableGlobalIRQ(interruptMask);
+    }
+    s_readAhead.valid = false;
+    GP100_ApplicationServiceCaptureJob();
+    GP100_ApplicationServiceCabinetDelete();
+    GP100_ApplicationServiceCalibrationAndOrder();
+    GP100_ApplicationServiceFxSlotJob();
+    if (handled && GP100_ApplicationRunFlashJob())
+    {
+        GP100_ApplicationApplyMidiResult(&result);
+    }
+    else
+    {
+        ++s_status.midi_errors;
+    }
+}
+
+static bool GP100_ApplicationServiceMidi(void)
+{
     gp100_midi_poll_result_t pollResult;
     size_t messageLength;
     uint8_t byte;
@@ -2528,123 +2403,7 @@ static bool GP100_ApplicationServiceMidi(void)
             &messageLength);
         if (pollResult == GP100_MIDI_POLL_MESSAGE)
         {
-            uint32_t interruptMask;
-            bool handled;
-            gp100_sysex_view_t request;
-
-            ++s_status.midi_messages;
-            if (gp100_sysex_parse(s_midiMessage, messageLength, &request) &&
-                GP100_UserDataTransferAddress(request.address))
-            {
-                if (!GP100_UserDataTransferActive())
-                {
-                    GP100_ApplicationStoreWaitingSettings();
-                }
-                bool ready = s_persistenceConfigured && !s_runtime.preset_modified && !GP100_LoopStorageBusy() &&
-                    s_settingsWriter.dirty_countdown == 0u && !s_sysexGenrePending &&
-                    !s_factoryResetPending && s_maintenanceRequest == kGP100_MaintenanceNone;
-                (void)GP100_UserDataTransferHandle(
-                    &request, ready, s_midiResponse, &s_midiResponseSize);
-                continue;
-            }
-            if (GP100_UserDataTransferActive())
-            {
-                continue;
-            }
-            if (gp100_sysex_parse(s_midiMessage, messageLength, &request) && GP100_LoopStorageAddress(request.address))
-            {
-                GP100_LoopStorageHandle(&request, s_midiResponse, &s_midiResponseSize);
-                continue;
-            }
-            if (gp100_sysex_parse(s_midiMessage, messageLength, &request) &&
-                request.address == GP100_OG_EDIT_FXSLOT_USAGE)
-            {
-                /* It reads and checks all stored presets, far longer than a block, and changes nothing: the audio goes on. */
-                (void)gp100_midi_runtime_handle_message(
-                    &s_midiRuntime, s_midiMessage, messageLength, &result);
-                continue;
-            }
-            if (gp100_sysex_parse(s_midiMessage, messageLength, &request) &&
-                (request.address == GP100_SYSEX_SYSTEM_ERASE_USER_DATA ||
-                 request.address == GP100_SYSEX_SYSTEM_ENTER_RECOVERY))
-            {
-                GP100_ApplicationStoreWaitingSettings();
-            }
-            GP100_ApplicationReadAhead(s_midiMessage, messageLength);
-            (void)gp100_firmware_runtime_settle(&s_runtime, &s_cleanPreset);
-            if (gp100_sysex_parse(s_midiMessage, messageLength, &request) && GP100_OG_EDIT_IS_KNOB(request.address))
-            {
-                /* Changes only what the main loop owns; the audio takes it in GP100_AudioBindingSync. */
-                handled = gp100_midi_runtime_handle_message(
-                    &s_midiRuntime, s_midiMessage, messageLength, &result);
-            }
-            else
-            {
-                GP100_AudioTransportWaitForSlack();
-                interruptMask = DisableGlobalIRQ();
-                handled = gp100_midi_runtime_handle_message(
-                    &s_midiRuntime, s_midiMessage, messageLength, &result);
-                EnableGlobalIRQ(interruptMask);
-            }
-            s_readAhead.valid = false;
-            GP100_ApplicationServiceCaptureJob();
-            GP100_ApplicationServiceCabinetDelete();
-            GP100_ApplicationServiceCalibrationAndOrder();
-            GP100_ApplicationServiceFxSlotJob();
-            if (handled && s_sysexSavePending)
-            {
-                handled = GP100_ApplicationSaveSysExPreset(
-                    s_sysexSaveUserIndex);
-                s_sysexSavePending = false;
-                if (handled)
-                {
-                    ++s_status.sysex_writes;
-                }
-            }
-            if (handled && s_sysexCabinetPending)
-            {
-                handled = GP100_ApplicationSaveSysExCabinet(
-                    s_sysexCabinetUserIndex,
-                    s_sysexCabinetReloadPending);
-                s_sysexCabinetPending = false;
-                s_sysexCabinetReloadPending = false;
-                if (handled)
-                {
-                    ++s_status.sysex_writes;
-                }
-            }
-            if (handled && s_sysexUserAmpPending)
-            {
-                handled = GP100_ApplicationSaveSysExUserAmp(
-                    s_sysexUserAmpIndex,
-                    s_sysexUserAmpReloadPending);
-                s_sysexUserAmpPending = false;
-                s_sysexUserAmpReloadPending = false;
-                if (handled)
-                {
-                    ++s_status.sysex_writes;
-                }
-            }
-            if (handled && s_sysexUserAmpDescriptorPending)
-            {
-                handled = GP100_ApplicationSaveSysExUserAmpDescriptor(
-                    s_sysexUserAmpDescriptorIndex,
-                    s_sysexUserAmpDescriptorReloadPending);
-                s_sysexUserAmpDescriptorPending = false;
-                s_sysexUserAmpDescriptorReloadPending = false;
-                if (handled)
-                {
-                    ++s_status.sysex_writes;
-                }
-            }
-            if (!handled)
-            {
-                ++s_status.midi_errors;
-            }
-            else
-            {
-                GP100_ApplicationApplyMidiResult(&result);
-            }
+            GP100_ApplicationHandleMidiMessage(messageLength);
         }
         else if (pollResult == GP100_MIDI_POLL_DISCARDED ||
                  pollResult == GP100_MIDI_POLL_OUTPUT_TOO_SMALL)
@@ -2830,18 +2589,24 @@ static bool GP100_ApplicationServiceGenreWriter(void)
     };
     gp100_genre_writer_result_t result;
 
-    if (!s_sysexGenrePending || !s_persistenceConfigured)
+    if (!s_sysexGenrePending || !s_persistenceConfigured ||
+        (s_genreWriteFailed &&
+         (uint32_t)(g_gp100_board_state.milliseconds - s_genreFailedAtMs) < GP100_GENRE_RETRY_MS))
     {
         return false;
     }
     result = gp100_genre_writer_append(
-        &s_genreWriter, &s_sysexSession.genre_catalog, &hooks);
+        &s_genreWriter, &s_sysexSession.genre_catalog,
+        GP100_FlashPointer(GP100_GENRE_FLASH_BASE, GP100_GENRE_FLASH_BYTES), &hooks);
     if (result == GP100_GENRE_WRITER_WRITTEN)
     {
         s_sysexGenrePending = false;
+        s_genreWriteFailed = false;
         ++s_status.genre_writes;
         return true;
     }
+    s_genreWriteFailed = true;
+    s_genreFailedAtMs = g_gp100_board_state.milliseconds;
     ++s_status.persistence_errors;
     return true;
 }
@@ -2877,6 +2642,60 @@ static void GP100_ApplicationServiceTestDrive(void)
         s_expressionValue, s_runtime.calibration_heel, s_runtime.calibration_toe, &position);
     gp100_test_drive_tick(position);
     (void)GP100_ApplicationRender();
+}
+
+/* A notice on the screen goes away when its time is over. */
+static bool GP100_ApplicationExpireNotice(bool *notice, uint32_t shownAtMs)
+{
+    if (!*notice || (uint32_t)(g_gp100_board_state.milliseconds - shownAtMs) < GP100_LOCK_NOTICE_MS)
+    {
+        return false;
+    }
+    *notice = false;
+    (void)GP100_ApplicationRender();
+    return true;
+}
+
+/* A quantized close can complete in the audio ISR after the button event;
+ * the time, the bars and the count-in move on their own: redraw every 100 ms
+ * while something on the Looper screen is moving. The Drum screen shows the
+ * count-in beat and the wait for the loop. */
+static void GP100_ApplicationServiceLooperScreen(void)
+{
+    if (!s_status.display_initialized)
+    {
+        return;
+    }
+    const gp100_looper_engine_t *looper = &s_runtime.looper;
+    const uint32_t now = g_gp100_board_state.milliseconds;
+    const uint16_t drumStatus = (uint16_t)(looper->count_in_beat | (looper->drum_waiting ? 0x100u : 0u) |
+                                           (looper->count_in_wait ? 0x200u : 0u) |
+                                           (looper->drum_pattern_ticks != 0u ? 0x400u : 0u));
+    const bool moving = looper->state == GP100_LOOPER_RECORDING ||
+                        looper->state == GP100_LOOPER_PLAYING ||
+                        looper->state == GP100_LOOPER_OVERDUBBING ||
+                        looper->drum_pattern_ticks != 0u || drumStatus != 0u;
+
+    /* A loop that stops on its own (end of a synced take): let the drums follow it,
+     * with one tick per state change. */
+    static uint8_t s_followTickState;
+    if ((uint8_t)(looper->state + 1) != s_runtime.ui.looper_drum_follow &&
+        (uint8_t)(looper->state + 1) != s_followTickState)
+    {
+        const gp100_event_t tick = {.code = GP100_UI_TICK_EVENT_CODE};
+        s_followTickState = (uint8_t)(looper->state + 1);
+        (void)GP100_ApplicationHandleEvent(&tick);
+    }
+    /* Also once when the drums stop or a count-in ends, so no stale beats stay on screen. */
+    if ((s_runtime.ui.mode == GP100_UI_MODE_LOOPER &&
+         (s_renderedLooperState != looper->state || drumStatus != s_renderedDrumStatus ||
+          (moving && now - s_looperRenderMs >= GP100_LOOPER_REFRESH_MS))) ||
+        (s_runtime.ui.mode == GP100_UI_MODE_DRUM && drumStatus != s_renderedDrumStatus))
+    {
+        s_looperRenderMs = now;
+        s_renderedDrumStatus = drumStatus;
+        (void)GP100_ApplicationRender();
+    }
 }
 
 static bool GP100_ApplicationServicePass(void)
@@ -2968,43 +2787,7 @@ static bool GP100_ApplicationServicePass(void)
             (void)GP100_ApplicationRender();
         }
     }
-    /* A quantized close can complete in the audio ISR after the button event;
-     * the time, the bars and the count-in move on their own: redraw every 100 ms
-     * while something on the Looper screen is moving. The Drum screen shows the
-     * count-in beat and the wait for the loop. */
-    if (s_status.display_initialized)
-    {
-        const gp100_looper_engine_t *looper = &s_runtime.looper;
-        const uint32_t now = g_gp100_board_state.milliseconds;
-        const uint16_t drumStatus = (uint16_t)(looper->count_in_beat | (looper->drum_waiting ? 0x100u : 0u) |
-                                               (looper->count_in_wait ? 0x200u : 0u) |
-                                               (looper->drum_pattern_ticks != 0u ? 0x400u : 0u));
-        const bool moving = looper->state == GP100_LOOPER_RECORDING ||
-                            looper->state == GP100_LOOPER_PLAYING ||
-                            looper->state == GP100_LOOPER_OVERDUBBING ||
-                            looper->drum_pattern_ticks != 0u || drumStatus != 0u;
-
-        /* A loop that stops on its own (end of a synced take): let the drums follow it,
-         * with one tick per state change. */
-        static uint8_t s_followTickState;
-        if ((uint8_t)(looper->state + 1) != s_runtime.ui.looper_drum_follow &&
-            (uint8_t)(looper->state + 1) != s_followTickState)
-        {
-            const gp100_event_t tick = {.code = GP100_UI_TICK_EVENT_CODE};
-            s_followTickState = (uint8_t)(looper->state + 1);
-            (void)GP100_ApplicationHandleEvent(&tick);
-        }
-        /* Also once when the drums stop or a count-in ends, so no stale beats stay on screen. */
-        if ((s_runtime.ui.mode == GP100_UI_MODE_LOOPER &&
-             (s_renderedLooperState != looper->state || drumStatus != s_renderedDrumStatus ||
-              (moving && now - s_looperRenderMs >= GP100_LOOPER_REFRESH_MS))) ||
-            (s_runtime.ui.mode == GP100_UI_MODE_DRUM && drumStatus != s_renderedDrumStatus))
-        {
-            s_looperRenderMs = now;
-            s_renderedDrumStatus = drumStatus;
-            (void)GP100_ApplicationRender();
-        }
-    }
+    GP100_ApplicationServiceLooperScreen();
     if (gp100_firmware_runtime_lock_tick(&s_runtime, g_gp100_board_state.milliseconds))
     {
         sawEvent = true;
@@ -3013,43 +2796,10 @@ static bool GP100_ApplicationServicePass(void)
             (void)GP100_ApplicationRender();
         }
     }
-    if (s_runtime.ui.save.notice &&
-        (uint32_t)(g_gp100_board_state.milliseconds - s_runtime.ui.save.notice_ms) >= GP100_LOCK_NOTICE_MS)
-    {
-        s_runtime.ui.save.notice = false;
-        sawEvent = true;
-        if (s_status.display_initialized) (void)GP100_ApplicationRender();
-    }
-    if (s_runtime.ui.usb_notice &&
-        (uint32_t)(g_gp100_board_state.milliseconds - s_runtime.ui.usb_notice_ms) >= GP100_LOCK_NOTICE_MS)
-    {
-        s_runtime.ui.usb_notice = false;
-        sawEvent = true;
-        if (s_status.display_initialized)
-        {
-            (void)GP100_ApplicationRender();
-        }
-    }
-    if (s_runtime.ui.output_notice &&
-        (uint32_t)(g_gp100_board_state.milliseconds - s_runtime.ui.output_notice_ms) >= GP100_LOCK_NOTICE_MS)
-    {
-        s_runtime.ui.output_notice = false;
-        sawEvent = true;
-        if (s_status.display_initialized)
-        {
-            (void)GP100_ApplicationRender();
-        }
-    }
-    if (s_runtime.ui.lock_notice &&
-        (uint32_t)(g_gp100_board_state.milliseconds - s_runtime.ui.lock_notice_ms) >= GP100_LOCK_NOTICE_MS)
-    {
-        s_runtime.ui.lock_notice = false;
-        sawEvent = true;
-        if (s_status.display_initialized)
-        {
-            (void)GP100_ApplicationRender();
-        }
-    }
+    sawEvent = GP100_ApplicationExpireNotice(&s_runtime.ui.save.notice, s_runtime.ui.save.notice_ms) || sawEvent;
+    sawEvent = GP100_ApplicationExpireNotice(&s_runtime.ui.usb_notice, s_runtime.ui.usb_notice_ms) || sawEvent;
+    sawEvent = GP100_ApplicationExpireNotice(&s_runtime.ui.output_notice, s_runtime.ui.output_notice_ms) || sawEvent;
+    sawEvent = GP100_ApplicationExpireNotice(&s_runtime.ui.lock_notice, s_runtime.ui.lock_notice_ms) || sawEvent;
     if (s_runtime.ui.tap_tempo_enabled || s_runtime.ui.tap_flash)
     {
         /* Flash the BPM block at the tempo: lit for the first half of every beat. */

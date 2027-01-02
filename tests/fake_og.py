@@ -32,6 +32,7 @@ class FakeOg:
                                                       (2, amp.id, True, {0: 50, 1: 50, 2: 50})])] + [bytes(model.RECORD_BYTES)] * 98
         self.record = bytearray(self.stored[0])
         self.position, self.modified, self.calls, self.protocol, self.cpu_limit = 0, False, [], 5, None
+        self.flash_works = True                  # False: SAVE_AS says OK and stores nothing, as firmware up to 0.6.2 could
         self.left_out = set()                    # (family, algorithm) of the effects this firmware was made without
         self.power = None                        # refuse chains that cost more than this (the real pedal: 76)
         self.usb_allowed, self.computer_plays = True, False
@@ -745,7 +746,8 @@ class FakeOg:
                 return bytes([1])
             copy = bytearray(self.record)
             copy[2:14] = name
-            self.stored[raw[0]] = bytes(copy)   # the working copy and its unsaved mark are left alone
+            if self.flash_works:
+                self.stored[raw[0]] = bytes(copy)   # the working copy and its unsaved mark are left alone
             return bytes([0])
         if address == P.SET_USB_AUDIO:
             if self.protocol < P.USB_AUDIO_PROTOCOL or len(raw) != 1 or raw[0] > 1:

@@ -136,6 +136,7 @@ bool gp100_genre_writer_init(
 gp100_genre_writer_result_t gp100_genre_writer_append(
     gp100_genre_writer_t *writer,
     const gp100_genre_catalog_t *catalog,
+    const uint8_t *flash_region,
     const gp100_genre_writer_hooks_t *hooks)
 {
     gp100_genre_record_t record;
@@ -143,13 +144,20 @@ gp100_genre_writer_result_t gp100_genre_writer_append(
     size_t write_slot;
     size_t sector;
 
-    if (writer == NULL || catalog == NULL || hooks == NULL ||
+    if (writer == NULL || catalog == NULL || flash_region == NULL || hooks == NULL ||
         hooks->erase_sector == NULL || hooks->write == NULL ||
         writer->next_slot > GP100_GENRE_SLOT_COUNT ||
         !gp100_genre_record_encode(catalog, &record)) {
         return GP100_GENRE_WRITER_INVALID;
     }
     write_slot = writer->next_slot;
+    /* A write that was cut off leaves a slot without a valid record, and only erased flash can take a new one. */
+    while (write_slot < GP100_GENRE_SLOT_COUNT &&
+           !gp100_flash_bytes_are_erased(
+               flash_region + write_slot * GP100_GENRE_RECORD_SIZE,
+               GP100_GENRE_RECORD_SIZE)) {
+        ++write_slot;
+    }
     if (write_slot == GP100_GENRE_SLOT_COUNT) {
         for (sector = 0u; sector < GP100_GENRE_SECTOR_COUNT; ++sector) {
             address = GP100_GENRE_FLASH_BASE +
@@ -163,7 +171,9 @@ gp100_genre_writer_result_t gp100_genre_writer_append(
     if (!gp100_genre_record_slot_address(
             write_slot, &address) ||
         !hooks->write(hooks->context, address,
-                      record.bytes, sizeof(record.bytes))) {
+                      record.bytes, sizeof(record.bytes)) ||
+        memcmp(flash_region + write_slot * GP100_GENRE_RECORD_SIZE,
+               record.bytes, sizeof(record.bytes)) != 0) {
         return GP100_GENRE_WRITER_IO_ERROR;
     }
     writer->next_slot = write_slot + 1u;

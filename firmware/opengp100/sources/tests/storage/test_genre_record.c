@@ -51,6 +51,16 @@ static bool write_record(void *context, uint32_t address,
     return true;
 }
 
+static bool lose_record(void *context, uint32_t address,
+                        const uint8_t *data, size_t size)
+{
+    (void)context;
+    (void)address;
+    (void)data;
+    (void)size;
+    return true;
+}
+
 static void make_catalog(gp100_genre_catalog_t *catalog, uint8_t seed)
 {
     size_t genre;
@@ -138,7 +148,7 @@ static int test_writer(void)
     flash.write_count = 0u;
     make_catalog(&catalog, 29u);
     if (!gp100_genre_writer_init(&writer, 4u) ||
-        gp100_genre_writer_append(&writer, &catalog, &hooks) !=
+        gp100_genre_writer_append(&writer, &catalog, flash.bytes, &hooks) !=
             GP100_GENRE_WRITER_WRITTEN ||
         writer.next_slot != 5u || flash.erase_count != 0u ||
         flash.write_count != 1u ||
@@ -153,7 +163,7 @@ static int test_writer(void)
     flash.erase_count = 0u;
     if (!gp100_genre_writer_init(
             &writer, GP100_GENRE_SLOT_COUNT) ||
-        gp100_genre_writer_append(&writer, &catalog, &hooks) !=
+        gp100_genre_writer_append(&writer, &catalog, flash.bytes, &hooks) !=
             GP100_GENRE_WRITER_WRITTEN ||
         writer.next_slot != 1u ||
         flash.erase_count != GP100_GENRE_SECTOR_COUNT ||
@@ -170,6 +180,59 @@ static int test_writer(void)
             flash.bytes, sizeof(flash.bytes), &loaded, &slot, &next_slot) ||
         slot != 0u || next_slot != 1u ||
         memcmp(&loaded, &catalog, sizeof(catalog)) != 0) {
+        return 4;
+    }
+    return 0;
+}
+
+/* A record cut off by a power loss is invalid, so the start finds the slot before it: the next write must not go over the rest. */
+static int test_writer_after_a_cut(void)
+{
+    test_flash_t flash;
+    gp100_genre_catalog_t first;
+    gp100_genre_catalog_t torn;
+    gp100_genre_catalog_t next;
+    gp100_genre_catalog_t loaded;
+    gp100_genre_record_t record;
+    gp100_genre_writer_t writer;
+    const gp100_genre_writer_hooks_t hooks = {
+        &flash, erase_sector, write_record
+    };
+    const gp100_genre_writer_hooks_t dead = {
+        &flash, erase_sector, lose_record
+    };
+    size_t slot;
+    size_t next_slot;
+
+    memset(&flash, 0xff, sizeof(flash));
+    flash.erase_count = 0u;
+    flash.write_count = 0u;
+    make_catalog(&first, 3u);
+    make_catalog(&torn, 90u);
+    make_catalog(&next, 41u);
+    if (!gp100_genre_writer_init(&writer, 0u) ||
+        gp100_genre_writer_append(&writer, &first, flash.bytes, &hooks) != GP100_GENRE_WRITER_WRITTEN ||
+        !gp100_genre_record_encode(&torn, &record)) {
+        return 1;
+    }
+    memcpy(flash.bytes + GP100_GENRE_RECORD_SIZE, record.bytes, GP100_GENRE_RECORD_SIZE / 2u);
+    if (!gp100_genre_record_find_latest(flash.bytes, sizeof(flash.bytes), &loaded, &slot, &next_slot) ||
+        slot != 0u || next_slot != 1u || !gp100_genre_writer_init(&writer, next_slot) ||
+        gp100_genre_writer_append(&writer, &next, flash.bytes, &hooks) != GP100_GENRE_WRITER_WRITTEN ||
+        !gp100_genre_record_find_latest(flash.bytes, sizeof(flash.bytes), &loaded, &slot, &next_slot) ||
+        slot != 2u || memcmp(&loaded, &next, sizeof(next)) != 0 || flash.erase_count != 0u) {
+        return 2;
+    }
+    /* A write that says it worked and did nothing. */
+    if (gp100_genre_writer_append(&writer, &first, flash.bytes, &dead) != GP100_GENRE_WRITER_IO_ERROR ||
+        writer.next_slot != 3u) {
+        return 3;
+    }
+    /* The rest in the last slot: the journal is full. */
+    flash.bytes[(GP100_GENRE_SLOT_COUNT - 1u) * GP100_GENRE_RECORD_SIZE] = 0u;
+    if (!gp100_genre_writer_init(&writer, GP100_GENRE_SLOT_COUNT - 1u) ||
+        gp100_genre_writer_append(&writer, &first, flash.bytes, &hooks) != GP100_GENRE_WRITER_WRITTEN ||
+        flash.erase_count != GP100_GENRE_SECTOR_COUNT || writer.next_slot != 1u) {
         return 4;
     }
     return 0;
@@ -214,6 +277,11 @@ int main(int argc, char **argv)
     result = test_writer();
     if (result != 0) {
         fprintf(stderr, "genre writer test failed: %d\n", result);
+        return 1;
+    }
+    result = test_writer_after_a_cut();
+    if (result != 0) {
+        fprintf(stderr, "genre writer after a cut failed: %d\n", result);
         return 1;
     }
     if (argc > 1) {

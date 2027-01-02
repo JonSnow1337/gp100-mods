@@ -65,10 +65,12 @@ bool gp100_genre_writer_init(
     gp100_genre_writer_t *writer,
     size_t next_slot);
 
-/* Append one record. A full journal is erased as one five-sector generation. */
+/* Append one record to the next erased slot and check it in `flash_region`, the mapped journal. A full journal is erased as
+ * one five-sector generation. */
 gp100_genre_writer_result_t gp100_genre_writer_append(
     gp100_genre_writer_t *writer,
     const gp100_genre_catalog_t *catalog,
+    const uint8_t *flash_region,
     const gp100_genre_writer_hooks_t *hooks);
 
 #ifdef __cplusplus

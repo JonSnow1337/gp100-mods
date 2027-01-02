@@ -639,11 +639,12 @@ class Client:
 
     def save_as(self, slot: int, name: str):
         """Store a copy of the current preset under `name` in another slot (protocol 5). The current preset keeps its name and
-        its unsaved changes."""
+        its unsaved changes. PedalError(NOT_STORED) = the slot did not get that name: firmware up to 0.6.2 says OK before it has written."""
         raw = name.encode("ascii", "replace")
         if not raw or len(raw) > NAME_BYTES - 1:
             raise ValueError("a preset name has 1 to 11 characters")
         self._call(SAVE_AS, WRITE, bytes([slot]) + raw.ljust(NAME_BYTES, b"\0"))
+        self._until(lambda: self.names(slot, 1) == [raw.decode("ascii")])
 
     def recall(self, position: int):
         """Load a stored preset; with the current position this discards unsaved edits."""

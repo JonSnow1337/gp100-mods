@@ -209,6 +209,18 @@ def test_save_as_reads_one_name(page):                                          
     assert names == [(5, "COPY")] and [raw for address, _, raw in page.fake.calls if address == P.READ_NAMES] == [bytes([5, 1])] * 2
 
 
+def test_save_as_that_was_not_stored_is_an_error(page, monkeypatch):                                 # noqa: F811
+    worker, names, saved, failed = EditorWorker(connector=page.fake.connector), [], [], []
+    worker.connect_pedal()
+    worker.slotNameLoaded.connect(lambda slot, name: names.append((slot, name)))
+    worker.savedAs.connect(lambda slot, name: saved.append(slot))
+    worker.failed.connect(failed.append)
+    monkeypatch.setattr(worker.client, "_until", lambda there, _until=worker.client._until: _until(there, 0.1))
+    page.fake.flash_works = False
+    worker.save_as(0, 5, "COPY", "")
+    assert not saved and not names and len(failed) == 1
+
+
 def test_ids_that_come_back_do_not_mix_effects_up():
     def patch(*ids):
         return model.Patch("X", 120, 50, [model.Block(i, 1, 1, True, [float(i)] * 15) for i in ids], [model.Expression(ids[0], 0, 0, 1)])

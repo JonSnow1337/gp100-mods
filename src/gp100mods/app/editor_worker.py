@@ -512,8 +512,7 @@ class EditorWorker(QObject):
                 self.failed.emit(tr("Slot {slot} changed. Nothing was written. Open Save as again.", slot=f"{slot + 1:02d}"))
                 return
             self.client.save_as(slot, name)
-            time.sleep(0.4)                    # the pedal writes its flash after answering
-            self.slotNameLoaded.emit(slot, self.client.names(slot, 1)[0])
+            self.slotNameLoaded.emit(slot, name)
             self.savedAs.emit(slot, name)
         self._run(go)
 
@@ -590,7 +589,6 @@ class EditorWorker(QObject):
                 if self.client.status()["position"] != slot:   # a footswitch meanwhile
                     raise protocol.PedalError(protocol.SWITCHED)
                 self.client.save_as(target, saved)
-                time.sleep(0.4)                                # the pedal writes its flash after answering
                 done.append(target)
                 self.presetCopied.emit(slot, target, saved)
         error = self._many(back, go)
@@ -1026,7 +1024,6 @@ class EditorWorker(QObject):
                 if model.parse_record(self.client.read_patch()).name.strip() != expected.strip() or self.client.status()["position"] != song[0]:
                     raise protocol.PedalError(protocol.SLOT_CHANGED)
                 self.client.save_as(slot, names[n])
-                self.client._until(lambda: self.client.names(slot, 1) == [names[n]])
                 song[n] = slot
                 made.append(slot)
                 self.presetCopied.emit(song[0], slot, names[n])
