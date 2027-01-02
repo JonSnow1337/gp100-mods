@@ -63,9 +63,20 @@ typedef struct
     uint32_t milliseconds;
     uint32_t peripheral_errors;
     uint32_t fault;
+    uint32_t alive_ms;          /* when the main loop last came round, or the flash finished an operation */
+    uint32_t crashes;           /* restarts after a crash since the pedal has power, see GP100_Crashed */
+    uint32_t crash_place;       /* of the last one: the address of the code, or GP100_CRASH_* */
+    uint32_t stack_free;        /* bytes of the stack never used since the start (main.c), 0 = not measured */
 } gp100_board_state_t;
 
 extern volatile gp100_board_state_t g_gp100_board_state;
+
+/* A fault, or a main loop that hangs (SysTick_Handler): restart, so that the pedal plays again after some seconds. After
+ * GP100_CRASH_LIMIT of them within the first minute of each start the pedal stops instead. */
+#define GP100_CRASH_LIMIT 3u
+#define GP100_CRASH_HUNG 1u         /* the main loop did not come round */
+#define GP100_CRASH_STACK 2u        /* the stack was too deep to tell where */
+void GP100_Crashed(uint32_t place) __attribute__((noreturn));
 
 void BOARD_ConfigMPU(void);
 /* The registers that erase and write the flash. Closed, any access to them stops the CPU, so a bug elsewhere cannot start an erase.
@@ -77,6 +88,8 @@ bool BOARD_TestSdram(void);
 /* Unpack the code of the SDRAM and the ITCM. Until it has returned true nothing of either may be called, memcpy and memset (ITCM)
  * included, also not from an interrupt. False: the flash is damaged. */
 bool BOARD_LoadCode(void);
+/* After it a write into the code in the ITCM (address 0 on, so NULL too) is a fault. */
+void BOARD_ProtectCode(void);
 /* Start Valeton's updater from flash, for when BOARD_LoadCode failed. */
 void BOARD_RecoverWithoutCode(void) __attribute__((noreturn));
 void BOARD_InitSdramSections(void);

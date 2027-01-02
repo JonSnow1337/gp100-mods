@@ -87,6 +87,7 @@ add_library(gp100_core STATIC
     audio/effects/drive/flex_overdrive.c
     storage/flash_commit.c
     storage/flash_update.c
+    storage/sector_journal.c
     ui/firmware_renderer.c
     ui/ui_palette.c
     app/firmware_runtime.c

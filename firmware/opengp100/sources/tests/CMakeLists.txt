@@ -298,6 +298,7 @@ gp100_add_test(rhythm_assets rhythm/test_rhythm_assets.c "${GP100_FACTORY_APPLIC
 
 gp100_add_test(expression_calibration_record storage/test_expression_calibration_record.c "${GP100_FACTORY_FLASH_DUMP}")
 gp100_add_test(flash_update storage/test_flash_update.c)
+gp100_add_test(sector_journal storage/test_sector_journal.c)
 gp100_add_test(persistence_power_loss storage/test_persistence_power_loss.c)
 gp100_add_test(factory_reset_plan storage/test_factory_reset_plan.c)
 gp100_add_test(factory_reset_recovery storage/test_factory_reset_recovery.c)

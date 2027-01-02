@@ -11,6 +11,8 @@
 
 volatile gp100_board_state_t g_gp100_board_state;
 
+#define GP100_ITCM_REGION 1u
+#define GP100_ITCM_ACCESS(access) ARM_MPU_RASR(0, (access), 0, 0, 1, 1, 0, ARM_MPU_REGION_SIZE_128KB)
 #define GP100_FLASH_CONTROLLER_REGION 9u     /* of the MPU: the highest counts, so it stands above region 4, the peripherals */
 
 #if defined(GP100_STOCK_SLOT_BUILD)
@@ -79,14 +81,52 @@ void GP100_StockRecoveryEnter(void)
     }
     SCB_DisableDCache();
     SCB_DisableICache();
+    SCB->SHCSR &= ~(SCB_SHCSR_MEMFAULTENA_Msk | SCB_SHCSR_BUSFAULTENA_Msk | SCB_SHCSR_USGFAULTENA_Msk);
     ARM_MPU_Disable();
     /* Open the flash controller for good: Valeton's updater may turn the MPU on again, and it has to write. Not with
      * BOARD_SetFlashControllerOpen: that is in the ITCM, which is empty when BOARD_LoadCode failed. */
     MPU->RNR = GP100_FLASH_CONTROLLER_REGION;
     MPU->RASR = 0u;
+    MPU->RNR = GP100_ITCM_REGION;           /* it copies itself there: undo BOARD_ProtectCode */
+    MPU->RASR = GP100_ITCM_ACCESS(ARM_MPU_AP_FULL);
     __DSB();
     GP100_StockRecoveryJump();
 #endif
+}
+
+/* These registers keep their value over a restart, not without power. Neither the boot ROM nor Valeton's code uses them. */
+#define CRASH_COUNT (SRC->GPR[4])
+#define CRASH_PLACE (SRC->GPR[5])
+#define CRASH_MAGIC UINT32_C(0x4f470000)
+#define CRASH_FRESH_MS 60000u
+
+static uint32_t CrashCount(void)
+{
+    const uint32_t stored = CRASH_COUNT;
+    return (stored & UINT32_C(0xffff0000)) == CRASH_MAGIC ? stored & 0xffffu : 0u;
+}
+
+void GP100_Crashed(uint32_t place)
+{
+    uint32_t count;
+
+    __disable_irq();
+    /* One crash in a long evening is not the start of a row. */
+    count = g_gp100_board_state.milliseconds >= CRASH_FRESH_MS ? 0u : CrashCount();
+    CRASH_PLACE = place;
+    CRASH_COUNT = CRASH_MAGIC | (count < 0xffffu ? count + 1u : count);
+    if (count >= GP100_CRASH_LIMIT)
+    {
+        g_gp100_board_state.fault = 1u;
+        for (;;)
+        {
+            __NOP();
+        }
+    }
+    GP100_ResetAfterUserRestore();
+    for (;;)
+    {
+    }
 }
 
 void GP100_ResetAfterUserRestore(void)
@@ -194,8 +234,8 @@ void BOARD_ConfigMPU(void)
     MPU->RBAR = ARM_MPU_RBAR(0, 0x00000000u);
     MPU->RASR = ARM_MPU_RASR(1, ARM_MPU_AP_NONE, 0, 0, 0, 0, 0, ARM_MPU_REGION_SIZE_4GB);
 
-    MPU->RBAR = ARM_MPU_RBAR(1, 0x00000000u);
-    MPU->RASR = ARM_MPU_RASR(0, ARM_MPU_AP_FULL, 0, 0, 1, 1, 0, ARM_MPU_REGION_SIZE_128KB);
+    MPU->RBAR = ARM_MPU_RBAR(GP100_ITCM_REGION, 0x00000000u);
+    MPU->RASR = GP100_ITCM_ACCESS(ARM_MPU_AP_FULL);
 
     MPU->RBAR = ARM_MPU_RBAR(2, 0x20000000u);
     MPU->RASR = ARM_MPU_RASR(0, ARM_MPU_AP_FULL, 0, 0, 1, 1, 0, ARM_MPU_REGION_SIZE_128KB);
@@ -226,8 +266,20 @@ void BOARD_ConfigMPU(void)
     MPU->RASR = ARM_MPU_RASR(1, ARM_MPU_AP_FULL, 1, 0, 1, 1, 0x03u, ARM_MPU_REGION_SIZE_256KB);
 
     ARM_MPU_Enable(MPU_CTRL_PRIVDEFENA_Msk);
+    /* With a handler of their own the faults also work when the stack is what went wrong. */
+    SCB->SHCSR |= SCB_SHCSR_MEMFAULTENA_Msk | SCB_SHCSR_BUSFAULTENA_Msk | SCB_SHCSR_USGFAULTENA_Msk;
+    g_gp100_board_state.crashes = CrashCount();
+    g_gp100_board_state.crash_place = g_gp100_board_state.crashes != 0u ? CRASH_PLACE : 0u;
     SCB_EnableDCache();
     SCB_EnableICache();
+}
+
+void BOARD_ProtectCode(void)
+{
+    MPU->RNR = GP100_ITCM_REGION;
+    MPU->RASR = GP100_ITCM_ACCESS(ARM_MPU_AP_RO);
+    __DSB();
+    __ISB();
 }
 
 /* In the ITCM, as board/flash_storage.c that calls it. */

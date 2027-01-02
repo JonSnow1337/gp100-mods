@@ -101,7 +101,7 @@ static bool program_page(void *context, uint32_t address, const uint8_t *data,
 }
 
 static const gp100_flash_update_hooks_t hooks = {
-    &flash, read_flash, erase_sector, program_page
+    &flash, read_flash, erase_sector, program_page, 0u
 };
 
 static void reset_controller(size_t cut_at, cut_phase_t phase)

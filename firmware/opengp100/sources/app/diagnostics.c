@@ -35,13 +35,15 @@ static void GP100_PutU32(uint8_t *out, uint32_t value)
  * 78 bit mask like 75 for all block ids (u32; a chain can hold more than 8 blocks)
  * 82 longest pass of the main loop (cycles): how long a press can wait. Restarts with the peaks
  * 86 the step at which the last failed start of the sound stopped (gp100_audio_step_t in application.c; 0 = it never failed)   87 tries after it
- * 88 the converter: address   89 registers written   90 its two lines (codec_startup.h) */
+ * 88 the converter: address   89 registers written   90 its two lines (codec_startup.h)
+ * 91 restarts after a crash since the pedal has power   92 where the last one was (u32: code address, or GP100_CRASH_* of board.h)
+ * 96 bytes of the stack never used since the start (u16, 0 = not measured) */
 size_t GP100_DiagnosticsRead(uint8_t *out, size_t capacity, bool resetPeaks, const gp100_diagnostics_loop_t *loop)
 {
     gp100_audio_load_t load;
     gp100_audio_binding_status_t audio;
 
-    if (capacity < 91u)
+    if (capacity < 98u)
     {
         return 0u;
     }
@@ -107,5 +109,9 @@ size_t GP100_DiagnosticsRead(uint8_t *out, size_t capacity, bool resetPeaks, con
     out[88] = codec.address;
     out[89] = codec.written;
     out[90] = codec.lines;
-    return 91u;
+    out[91] = (uint8_t)(g_gp100_board_state.crashes > 255u ? 255u : g_gp100_board_state.crashes);
+    GP100_PutU32(&out[92], g_gp100_board_state.crash_place);
+    out[96] = (uint8_t)g_gp100_board_state.stack_free;
+    out[97] = (uint8_t)(g_gp100_board_state.stack_free >> 8);
+    return 98u;
 }

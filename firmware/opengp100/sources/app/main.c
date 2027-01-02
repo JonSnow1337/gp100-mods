@@ -111,23 +111,82 @@ static bool GP100_ServiceUsbMidiResponse(void)
     return false;
 }
 
-void SysTick_Handler(void)
-{
-    ++g_gp100_board_state.milliseconds;
-}
+/* How deep the stack gets: what was never used still holds the pattern. */
+#define GP100_STACK_PATTERN UINT32_C(0x5aa55aa5)
+extern uint32_t __StackLimit[];
 
-void HardFault_Handler(void)
+static void GP100_PaintStack(void)
 {
-    g_gp100_board_state.fault = 1u;
-    __disable_irq();
-    for (;;)
+    const uint32_t *const end = (const uint32_t *)(uintptr_t)__get_MSP() - 32;
+
+    for (volatile uint32_t *word = __StackLimit; word < end; ++word)
     {
-        __NOP();
+        *word = GP100_STACK_PATTERN;
     }
 }
 
+static void GP100_MeasureStack(void)
+{
+    static uint32_t s_measuredMs;
+    const volatile uint32_t *word = __StackLimit;
+
+    if (g_gp100_board_state.milliseconds - s_measuredMs < 1000u)
+    {
+        return;
+    }
+    s_measuredMs = g_gp100_board_state.milliseconds;
+    while (*word == GP100_STACK_PATTERN)
+    {
+        ++word;
+    }
+    g_gp100_board_state.stack_free = (uint32_t)((uintptr_t)word - (uintptr_t)__StackLimit);
+}
+
+/* The longest the main loop may stay away. Writing a backup takes longer, but every flash operation counts too. */
+#define GP100_HUNG_MS 8000u
+static bool s_mainLoopRuns;
+
+/* Ahead of every other interrupt, so that it also sees one that hangs. Not a hardware watchdog: that would go on while Valeton's updater
+ * runs, and after its reset the pedal stays dark until it has no power (board/stock_slot_entry.S). This one ends with the SysTick, which
+ * GP100_StockRecoveryEnter stops. */
+void SysTick_Handler(void)
+{
+    const uint32_t now = ++g_gp100_board_state.milliseconds;
+
+    if (s_mainLoopRuns && now - g_gp100_board_state.alive_ms >= GP100_HUNG_MS)
+    {
+        GP100_Crashed(GP100_CRASH_HUNG);
+    }
+}
+
+/* The address where it happened, if the stack is good enough to read it; then a fresh stack, because the old one may be the reason. */
+__attribute__((naked)) void HardFault_Handler(void)
+{
+    __asm volatile(
+        "   cpsid i                 \n"
+        "   movs r0, %[stack]       \n"
+        "   mrs r1, msp             \n"
+        "   ldr r2, =__StackLimit   \n"
+        "   ldr r3, =__StackTop     \n"
+        "   cmp r1, r2              \n"
+        "   blo 1f                  \n"
+        "   subs r2, r3, #32        \n"
+        "   cmp r1, r2              \n"
+        "   bhi 1f                  \n"
+        "   ldr r0, [r1, #24]       \n"
+        "1: msr msp, r3             \n"
+        "   isb                     \n"
+        "   ldr r1, =GP100_Crashed  \n"
+        "   bx r1                   \n"
+        "   .ltorg                  \n" : : [stack] "i"(GP100_CRASH_STACK));
+}
+void MemManage_Handler(void) __attribute__((alias("HardFault_Handler")));
+void BusFault_Handler(void) __attribute__((alias("HardFault_Handler")));
+void UsageFault_Handler(void) __attribute__((alias("HardFault_Handler")));
+
 int main(void)
 {
+    GP100_PaintStack();
     g_gp100_board_state.magic = GP100_STATE_MAGIC;
     g_gp100_board_state.abi_version = 1u;
 
@@ -141,6 +200,7 @@ int main(void)
             g_gp100_board_state.fault = 6u;
             BOARD_RecoverWithoutCode();
         }
+        BOARD_ProtectCode();
         BOARD_InitSdramSections();
         GP100_InitPeripherals();
     }
@@ -155,8 +215,7 @@ int main(void)
     }
     else
     {
-        /* Keep the millisecond timeout clock ahead of the SAI DMA ISR. */
-        NVIC_SetPriority(SysTick_IRQn, 2u);
+        NVIC_SetPriority(SysTick_IRQn, 0u);
     }
 
     if (g_gp100_board_state.fault == 0u)
@@ -215,8 +274,12 @@ int main(void)
         }
     }
 
+    g_gp100_board_state.alive_ms = g_gp100_board_state.milliseconds;
+    s_mainLoopRuns = true;
     for (;;)
     {
+        g_gp100_board_state.alive_ms = g_gp100_board_state.milliseconds;
+        GP100_MeasureStack();
         g_gp100_board_state.gpio1_snapshot = GPIO1->DR;
         g_gp100_board_state.gpio3_snapshot = GPIO3->DR;
         bool serviced = GP100_ServiceFactoryReset();

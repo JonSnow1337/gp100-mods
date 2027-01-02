@@ -251,6 +251,13 @@ static int test_catalog_repairs(void)
         read_u16(&record.bytes[0x2beu]) != 4u) {
         return 4;
     }
+    /* Not a number is neither below nor above the range. */
+    write_float(&record.bytes[0x044u + 3u * 4u], NAN);
+    repairs = gp100_preset_normalize(&record, &catalog);
+    if ((repairs & GP100_PRESET_REPAIRED_PARAMETER) == 0u ||
+        fabsf(read_float(&record.bytes[0x044u + 3u * 4u]) - 4.0f) > 0.001f) {
+        return 5;
+    }
     return 0;
 }
 

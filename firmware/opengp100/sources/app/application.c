@@ -40,6 +40,7 @@
 #include "ui/firmware_renderer.h"
 #include "ui/ui_palette.h"
 #include "storage/genre_record.h"
+#include "storage/sector_journal.h"
 #include "ui/screens/edit_screen.h"
 #include "input/analog_control.h"
 #include "protocol/midi/midi_runtime.h"
@@ -1841,6 +1842,7 @@ void GP100_ApplicationSetFlashHooks(
     s_status.persistence_configured = true;
     if (!s_status.audio_running)
     {
+        (void)gp100_sector_journal_recover(&s_flashHooks, s_flashWorkspace);
         (void)gp100_settings_store_prepare(
             GP100_FlashPointer(GP100_SETTINGS_STORE_BASE, GP100_SETTINGS_STORE_BYTES), &s_flashHooks);
     }

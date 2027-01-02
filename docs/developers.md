@@ -32,6 +32,8 @@ More: [effect names](effect-names.md), [NAM](nam.md), [cab IRs](user-irs.md), [n
 
 To try firmware changes without a pedal, use the PC simulator: [opengp100-PCsim](https://github.com/JonSnow1337/opengp100-PCsim).
 
+For the code that writes the flash, takes messages from the computer and stores what the player saves there are [mathematical proofs](../firmware/opengp100/proofs/README.md). After a change there, run `firmware/opengp100/proofs/cbmc/run.py` (a few seconds).
+
 Needs your official V2.1 file, an Arm GNU toolchain (10.3), CMake and git. Paths must not contain spaces.
 
 ```sh

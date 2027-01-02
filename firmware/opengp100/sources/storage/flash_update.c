@@ -1,5 +1,7 @@
 #include "flash_update.h"
 
+#include "sector_journal.h"
+
 #include <string.h>
 
 bool gp100_flash_bytes_are_erased(const uint8_t *data, size_t size)
@@ -49,7 +51,16 @@ gp100_flash_update_result_t gp100_flash_update(
                     return result;
                 }
             } else {
+                const size_t behind = sector_offset + chunk;
+                const bool shared = hooks->journal != 0u &&
+                    (!gp100_flash_bytes_are_erased(workspace, sector_offset) ||
+                     !gp100_flash_bytes_are_erased(workspace + behind, GP100_FLASH_SECTOR_SIZE - behind));
+                uint32_t journal_page = 0u;
+
                 memcpy(workspace + sector_offset, data, chunk);
+                if (shared && !gp100_sector_journal_keep(hooks, sector_address, workspace, &journal_page)) {
+                    return GP100_FLASH_UPDATE_PROGRAM_FAILED;
+                }
                 if (!hooks->erase_sector(hooks->context, sector_address)) {
                     return GP100_FLASH_UPDATE_ERASE_FAILED;
                 }
@@ -63,6 +74,9 @@ gp100_flash_update_result_t gp100_flash_update(
                             page, GP100_FLASH_PAGE_SIZE)) {
                         return GP100_FLASH_UPDATE_PROGRAM_FAILED;
                     }
+                }
+                if (shared && !gp100_sector_journal_done(hooks, journal_page)) {
+                    return GP100_FLASH_UPDATE_PROGRAM_FAILED;
                 }
             }
         }

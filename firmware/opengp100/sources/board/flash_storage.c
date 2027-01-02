@@ -8,6 +8,7 @@
 #include "storage/capture_store.h"
 #include "storage/flash_layout.h"
 #include "storage/genre_record.h"
+#include "storage/sector_journal.h"
 #include "storage/preset_store.h"
 #include "storage/preset_order.h"
 #include "storage/settings_store.h"
@@ -71,6 +72,7 @@ static const gp100_flash_range_t s_writableRanges[] = {
     {GP100_FX_SLOT_BASE, GP100_FX_SLOT_END},
     {GP100_CAPTURE_STORE_BASE, GP100_CAPTURE_STORE_END},
     {GP100_USER_CABINET_START, GP100_USER_CABINET_END},
+    {GP100_SECTOR_JOURNAL_BASE, GP100_SECTOR_JOURNAL_BASE + GP100_SECTOR_JOURNAL_BYTES},
     {GP100_PRESET_STORE_BASE, GP100_PRESET_STORE_END},
     {GP100_PRESET_STORE2_BASE, GP100_PRESET_STORE2_END},
     {GP100_PRESET_ORDER_BASE, GP100_PRESET_ORDER_END},
@@ -103,6 +105,9 @@ _Static_assert(GP100_CAPTURE_STORE_BASE >= GP100_USER_AMP_END &&
                "The capture store must sit between the user amps and the user cabinets");
 _Static_assert(GP100_USER_CABINET_END == UINT32_C(0x006f5000),
                "Unexpected user-cabinet write boundary");
+_Static_assert(GP100_SECTOR_JOURNAL_BASE >= GP100_USER_CABINET_END &&
+               GP100_SECTOR_JOURNAL_BASE + GP100_SECTOR_JOURNAL_BYTES <= GP100_PRESET_STORE2_BASE,
+               "The spare sectors lie behind the user cabinets");
 _Static_assert(GP100_PRESET_STORE2_BASE >= GP100_USER_CABINET_END &&
                GP100_PRESET_STORE2_BASE % GP100_FLASH_SECTOR_SIZE == 0u &&
                GP100_PRESET_STORE2_END <= GP100_USER_PRESET_BASE,
@@ -231,6 +236,7 @@ static bool GP100_FlashStorageErasePhysical(uint32_t address)
         return false;
     }
     ++s_status.erase_count;
+    g_gp100_board_state.alive_ms = g_gp100_board_state.milliseconds;
     return true;
 }
 
@@ -274,6 +280,7 @@ static bool GP100_FlashStorageProgramPhysicalPage(
         return false;
     }
     ++s_status.program_count;
+    g_gp100_board_state.alive_ms = g_gp100_board_state.milliseconds;
     return true;
 }
 
@@ -375,6 +382,7 @@ bool GP100_FlashStorageInitialize(gp100_flash_update_hooks_t *hooks)
     hooks->read = GP100_FlashStorageRead;
     hooks->erase_sector = GP100_FlashStorageEraseSector;
     hooks->program_page = GP100_FlashStorageProgramPage;
+    hooks->journal = GP100_SECTOR_JOURNAL_BASE;
     s_status.initialized = true;
     return true;
 }

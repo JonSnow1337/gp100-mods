@@ -20,6 +20,7 @@ typedef struct gp100_flash_update_hooks {
     bool (*erase_sector)(void *context, uint32_t address);
     bool (*program_page)(void *context, uint32_t address,
                          const uint8_t *data, size_t size);
+    uint32_t journal;       /* flash offset of the two spare sectors of storage/sector_journal.h, 0 = none */
 } gp100_flash_update_hooks_t;
 
 typedef enum gp100_flash_update_result {
@@ -34,7 +35,8 @@ bool gp100_flash_bytes_are_erased(const uint8_t *data, size_t size);
 
 /*
  * Reproduce the factory sector-preserving writer: read a complete sector,
- * patch the requested range, erase, and program all sixteen pages. Requests
+ * patch the requested range, erase, and program all sixteen pages. If the sector
+ * holds something else too, a power cut does not harm that (hooks->journal). Requests
  * may span sector boundaries. workspace must hold one complete sector.
  */
 gp100_flash_update_result_t gp100_flash_update(

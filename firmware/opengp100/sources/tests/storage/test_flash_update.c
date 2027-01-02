@@ -81,7 +81,7 @@ static int test_cross_sector_update(void)
     uint8_t workspace[GP100_FLASH_SECTOR_SIZE];
     uint8_t patch[300];
     gp100_flash_update_hooks_t hooks = {
-        &flash, read_flash, erase_sector, program_page
+        &flash, read_flash, erase_sector, program_page, 0u
     };
     size_t index;
     uint32_t address = GP100_FLASH_SECTOR_SIZE - 100u;
@@ -112,7 +112,7 @@ static int test_failures(void)
     uint8_t workspace[GP100_FLASH_SECTOR_SIZE];
     uint8_t patch[8] = {0};
     gp100_flash_update_hooks_t hooks = {
-        &flash, read_flash, erase_sector, program_page
+        &flash, read_flash, erase_sector, program_page, 0u
     };
 
     initialize_flash(&flash);
@@ -150,7 +150,7 @@ static int test_erased_range_program(void)
     uint8_t workspace[GP100_FLASH_PAGE_SIZE];
     uint8_t patch[300];
     gp100_flash_update_hooks_t hooks = {
-        &flash, read_flash, erase_sector, program_page
+        &flash, read_flash, erase_sector, program_page, 0u
     };
     uint32_t address = GP100_FLASH_PAGE_SIZE - 20u;
     size_t index;
@@ -179,7 +179,7 @@ static int test_append_preserves_existing_page(void)
     const uint8_t first[] = {0x12u, 0x34u, 0x56u};
     const uint8_t second[] = {0xadu, 0xbcu, 0xdeu};
     const gp100_flash_update_hooks_t hooks = {
-        &flash, read_flash, erase_sector, program_page
+        &flash, read_flash, erase_sector, program_page, 0u
     };
 
     memset(flash.bytes, 0xff, sizeof(flash.bytes));

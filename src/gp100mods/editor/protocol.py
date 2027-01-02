@@ -304,6 +304,10 @@ class Client:
             steps = ("", "preset", "clock", "converter", "engine")
             out["audio_failed_at"], out["audio_retries"] = steps[r[86]] if r[86] < len(steps) else str(r[86]), r[87]
             out["converter"] = {"address": hex(r[88]), "registers": r[89], "lines": r[90]}
+        if len(r) >= 96 and r[91]:     # the pedal restarted by itself after a crash (1 = the main loop hung, 2 = stack)
+            out["crashes"], out["crash_place"] = r[91], hex(struct.unpack_from("<I", r, 92)[0])
+        if len(r) >= 98:
+            out["stack_free"] = struct.unpack_from("<H", r, 96)[0]
         if len(r) >= 76:
             mask = struct.unpack_from("<I", r, 78)[0] if len(r) >= 82 else r[75]       # protocol 10: 32 blocks
             out["usb_shed_ids"] = [i for i in range(32) if mask >> i & 1]      # ids of the blocks that are off over USB audio

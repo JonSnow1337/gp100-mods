@@ -40,6 +40,12 @@
    },
    {
     "en": "MIDI: a clock or reset signal from another device no longer swallows the messages after it"
+   },
+   {
+    "en": "If the firmware ever crashes, the pedal restarts by itself"
+   },
+   {
+    "en": "Losing power while a cabinet or User AMP is saved no longer damages the others"
    }
   ]
  },

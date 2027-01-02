@@ -195,7 +195,7 @@ static uint32_t normalize_algorithms(
                     family_index * PRESET_PARAMETER_FAMILY_STRIDE +
                     (size_t)rule.storage_slot * sizeof(uint32_t)];
                 value = read_float_le(value_bytes);
-                if (value < rule.minimum || value > rule.maximum ||
+                if (!(value >= rule.minimum && value <= rule.maximum) ||        /* so that NaN is out too */
                     (leftovers && parameter_index != 0u && value != rule.default_value)) {
                     write_float_le(value_bytes, rule.default_value);
                     stored_parameters[rule.storage_slot] = rule.default_value;
