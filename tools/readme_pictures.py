@@ -3,13 +3,42 @@
 From the repository root, with the app, tabs and dev parts installed:
     python tools/readme_pictures.py [directory]
 Nothing of the user's is touched or shown: the settings, songs and progress live in a temporary directory, and no pedal is looked for.
-The pictures of the pedal's screen (docs/img/screen-*.png) come from firmware/opengp100/sources/tools/dump_screens.c, four times enlarged.
+The pictures of the pedal's screen (docs/img/screen-*.png) come from firmware/opengp100/sources/tools/dump_screens.c, four times enlarged,
+and get a white frame, or nobody sees where they end on GitHub's dark page:
+    python tools/readme_pictures.py --frame docs/img/screen-*.png
 """
-import os
 import sys
-import tempfile
-import time
-from pathlib import Path
+
+
+def frame(path, border=8, room=12, radius=28):
+    from PIL import Image, ImageDraw
+    screen = Image.open(path).convert("RGB")
+    if screen.size != (640, 512):
+        return print(f"{path}: has its frame already")
+    around, smooth = border + room, 4
+    size = (640 + 2 * around, 512 + 2 * around)
+
+    def rounded(inset, r):
+        mask = Image.new("L", (size[0] * smooth, size[1] * smooth))
+        box = (inset * smooth, inset * smooth, (size[0] - inset) * smooth - 1, (size[1] - inset) * smooth - 1)
+        ImageDraw.Draw(mask).rounded_rectangle(box, r * smooth, fill=255)
+        return mask.resize(size, Image.LANCZOS)
+    inside = Image.new("RGB", size, screen.getpixel((0, 0)))
+    inside.paste(screen, (around, around))
+    picture = Image.composite(inside, Image.new("RGB", size, "white"), rounded(border, radius - border))
+    picture.putalpha(rounded(0, radius))
+    picture.save(path, optimize=True)
+
+
+if sys.argv[1:2] == ["--frame"]:
+    for name in sys.argv[2:]:
+        frame(name)
+    sys.exit()
+
+import os                                                              # noqa: E402
+import tempfile                                                        # noqa: E402
+import time                                                            # noqa: E402
+from pathlib import Path                                               # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 HOME = tempfile.TemporaryDirectory()
