@@ -68,6 +68,9 @@ typedef struct
 extern volatile gp100_board_state_t g_gp100_board_state;
 
 void BOARD_ConfigMPU(void);
+/* The registers that erase and write the flash. Closed, any access to them stops the CPU, so a bug elsewhere cannot start an erase.
+ * Reading the flash and running code from it is not affected. Only board/flash_storage.c opens them, for one operation at a time. */
+void BOARD_SetFlashControllerOpen(bool open);
 void BOARD_InitBootClocks(void);
 void BOARD_InitBootPins(void);
 bool BOARD_TestSdram(void);

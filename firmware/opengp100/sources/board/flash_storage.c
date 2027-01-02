@@ -213,12 +213,14 @@ static bool GP100_FlashStorageErasePhysical(uint32_t address)
     interruptMask = DisableGlobalIRQ();
     /* The ROM issues IP commands using NOR offsets. Keep interrupts masked
      * while FlexSPI is busy so no handler can fetch from the XIP window. */
+    BOARD_SetFlashControllerOpen(true);
     result = ROM_FLEXSPI_NorFlash_EraseSector(
         GP100_FLASH_INSTANCE, &s_flashConfig, address);
     if (result == kStatus_Success)
     {
         GP100_FlashStorageInvalidate(address, GP100_FLASH_SECTOR_SIZE);
     }
+    BOARD_SetFlashControllerOpen(false);
     EnableGlobalIRQ(interruptMask);
 
     s_status.last_address = address;
@@ -254,12 +256,14 @@ static bool GP100_FlashStorageProgramPhysicalPage(
     interruptMask = DisableGlobalIRQ();
     /* See the erase path: the ROM call returns only after the IP command and
      * flash busy interval have completed. */
+    BOARD_SetFlashControllerOpen(true);
     result = ROM_FLEXSPI_NorFlash_ProgramPage(
         GP100_FLASH_INSTANCE, &s_flashConfig, address, s_programPage);
     if (result == kStatus_Success)
     {
         GP100_FlashStorageInvalidate(address, GP100_FLASH_PAGE_SIZE);
     }
+    BOARD_SetFlashControllerOpen(false);
     EnableGlobalIRQ(interruptMask);
 
     s_status.last_address = address;
@@ -356,7 +360,9 @@ bool GP100_FlashStorageInitialize(gp100_flash_update_hooks_t *hooks)
     s_flashConfig.memConfig.busyBitPolarity = 0u;
 
     interruptMask = DisableGlobalIRQ();
+    BOARD_SetFlashControllerOpen(true);
     result = ROM_FLEXSPI_NorFlash_Init(GP100_FLASH_INSTANCE, &s_flashConfig);
+    BOARD_SetFlashControllerOpen(false);
     EnableGlobalIRQ(interruptMask);
     s_status.last_rom_status = (int32_t)result;
     if (result != kStatus_Success)

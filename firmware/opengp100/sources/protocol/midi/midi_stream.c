@@ -64,6 +64,12 @@ size_t gp100_midi_stream_count(
     return stream == NULL ? 0u : stream->used;
 }
 
+/* Clock, Active Sensing, System Reset: single bytes that may come anywhere, also inside another message. Nothing here uses them. */
+static bool is_realtime(uint8_t byte)
+{
+    return byte >= 0xf8u;
+}
+
 bool gp100_midi_stream_push(
     gp100_midi_stream_t *stream,
     const uint8_t *bytes,
@@ -76,10 +82,13 @@ bool gp100_midi_stream_push(
         return false;
     }
     for (offset = 0u; offset < byte_count; ++offset) {
+        if (is_realtime(bytes[offset])) {
+            continue;
+        }
         stream->bytes[stream->write_index] = bytes[offset];
         stream->write_index = advance_index(stream->write_index);
+        ++stream->used;
     }
-    stream->used += byte_count;
     return true;
 }
 
@@ -96,11 +105,6 @@ static size_t channel_message_length(uint8_t status)
     return 0u;
 }
 
-static bool is_realtime(uint8_t byte)
-{
-    return byte >= 0xf8u;
-}
-
 /*
  * Bytes to take for the SysEx at the front: the whole message, or, when another
  * status byte (a new F0 too) cuts it, only the broken part before that byte.
@@ -115,26 +119,12 @@ static size_t sysex_length(
     for (offset = 1u; offset < stream->used; ++offset) {
         uint8_t byte = peek_byte(stream, offset);
 
-        if (byte >= 0x80u && !is_realtime(byte)) {
+        if (byte >= 0x80u) {
             *broken = byte != 0xf7u;
             return *broken ? offset : offset + 1u;
         }
     }
     return 0u;
-}
-
-/* Real-time bytes may come inside a SysEx and are not part of it. */
-static size_t drop_realtime(uint8_t *message, size_t length)
-{
-    size_t from;
-    size_t to = 0u;
-
-    for (from = 0u; from < length; ++from) {
-        if (!is_realtime(message[from])) {
-            message[to++] = message[from];
-        }
-    }
-    return to;
 }
 
 gp100_midi_poll_result_t gp100_midi_stream_poll(
@@ -171,11 +161,6 @@ gp100_midi_poll_result_t gp100_midi_stream_poll(
             stream->used -= required;
             return GP100_MIDI_POLL_DISCARDED;
         }
-    } else if (required == 0u && status == 0xffu) {
-        if (stream->used < 3u) {
-            return GP100_MIDI_POLL_WAITING;
-        }
-        required = (size_t)peek_byte(stream, 2u) + 3u;
     } else if (required == 0u) {
         stream->read_index = advance_index(stream->read_index);
         --stream->used;
@@ -194,7 +179,6 @@ gp100_midi_poll_result_t gp100_midi_stream_poll(
             stream, message, required, true)) {
         return GP100_MIDI_POLL_IDLE;
     }
-    *message_length =
-        status == 0xf0u ? drop_realtime(message, required) : required;
+    *message_length = required;
     return GP100_MIDI_POLL_MESSAGE;
 }

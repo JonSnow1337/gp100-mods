@@ -11,6 +11,8 @@
 
 volatile gp100_board_state_t g_gp100_board_state;
 
+#define GP100_FLASH_CONTROLLER_REGION 9u     /* of the MPU: the highest counts, so it stands above region 4, the peripherals */
+
 #if defined(GP100_STOCK_SLOT_BUILD)
 static bool StockRecoveryKnown(uint32_t loaderCrc, uint32_t recoveryCrc)
 {
@@ -78,6 +80,11 @@ void GP100_StockRecoveryEnter(void)
     SCB_DisableDCache();
     SCB_DisableICache();
     ARM_MPU_Disable();
+    /* Open the flash controller for good: Valeton's updater may turn the MPU on again, and it has to write. Not with
+     * BOARD_SetFlashControllerOpen: that is in the ITCM, which is empty when BOARD_LoadCode failed. */
+    MPU->RNR = GP100_FLASH_CONTROLLER_REGION;
+    MPU->RASR = 0u;
+    __DSB();
     GP100_StockRecoveryJump();
 #endif
 }
@@ -221,6 +228,16 @@ void BOARD_ConfigMPU(void)
     ARM_MPU_Enable(MPU_CTRL_PRIVDEFENA_Msk);
     SCB_EnableDCache();
     SCB_EnableICache();
+}
+
+/* In the ITCM, as board/flash_storage.c that calls it. */
+AT_QUICKACCESS_SECTION_CODE(void BOARD_SetFlashControllerOpen(bool open))
+{
+    MPU->RNR = GP100_FLASH_CONTROLLER_REGION;
+    MPU->RBAR = FLEXSPI_BASE;
+    MPU->RASR = open ? 0u : ARM_MPU_RASR(1, ARM_MPU_AP_NONE, 0, 0, 0, 0, 0, ARM_MPU_REGION_SIZE_16KB);
+    __DSB();
+    __ISB();
 }
 
 void BOARD_InitBootClocks(void)

@@ -1,7 +1,6 @@
 ENTRY(Reset_Handler)
 
-HEAP_SIZE  = DEFINED(__heap_size__)  ? __heap_size__  : 0x1000;
-STACK_SIZE = DEFINED(__stack_size__) ? __stack_size__ : 0x6000;   /* the deepest calls took 18.6 KB: a preset change with
+STACK_SIZE = DEFINED(__stack_size__) ? __stack_size__ : 0x7000;   /* the deepest calls took 18.6 KB: a preset change with
                                                                   * GP100_PATCH_MAX_BLOCKS slots, plus the interrupts */
 IMAGE_BASE = DEFINED(__stock_slot_build) ? 0x60081000 : 0x60000000;
 
@@ -141,6 +140,16 @@ SECTIONS
     . = ALIGN(4);
     __etext = .;
 
+    /* First in the DTCM: below it is nothing the MPU allows (BOARD_ConfigMPU, region 0), so a stack that grows too large stops the
+     * CPU instead of writing over variables. */
+    .stack (NOLOAD) :
+    {
+        . = ALIGN(8);
+        __StackLimit = .;
+        . += STACK_SIZE;
+        __StackTop = .;
+    } > DTCM
+
     .data : AT(__etext)
     {
         . = ALIGN(4);
@@ -231,24 +240,9 @@ SECTIONS
         __sdram_noinit_end__ = .;
     } > SDRAM
 
-    .heap (NOLOAD) :
-    {
-        . = ALIGN(8);
-        __HeapBase = .;
-        . += HEAP_SIZE;
-        __HeapLimit = .;
-        end = .;
-    } > DTCM
+    /* No heap: nothing may use malloc. */
 
-    .stack (NOLOAD) :
-    {
-        . = ALIGN(8);
-        . += STACK_SIZE;
-        __StackLimit = . - STACK_SIZE;
-        __StackTop = .;
-    } > DTCM
-
-    ASSERT(__StackTop <= ORIGIN(DTCM) + LENGTH(DTCM), "DTCM overflow")
+    ASSERT(__StackLimit == ORIGIN(DTCM), "the stack must lie at the start of the DTCM")
     ASSERT(__noncachedata_end__ <= 0x20210000, "non-cacheable OCRAM must stay below 0x20210000 (BOARD_ConfigMPU)")
     ASSERT(__ocram_cached_end__ <= ORIGIN(OCRAM) + LENGTH(OCRAM), "OCRAM overflow")
     ASSERT(__sdram_noinit_end__ <= ORIGIN(SDRAM) + LENGTH(SDRAM), "SDRAM overflow")

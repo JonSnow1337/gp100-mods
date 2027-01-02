@@ -60,7 +60,7 @@ static int test_waiting_and_output_capacity(void)
     return 0;
 }
 
-static int test_sysex_and_length_frame(void)
+static int test_sysex_in_pieces(void)
 {
     gp100_midi_stream_t stream;
     const uint8_t sysex_a[] = {0xf0u, 0x21u, 0x25u};
@@ -68,7 +68,6 @@ static int test_sysex_and_length_frame(void)
     const uint8_t sysex[] = {
         0xf0u, 0x21u, 0x25u, 0x47u, 0x50u, 0xf7u
     };
-    const uint8_t frame[] = {0xffu, 0x44u, 3u, 1u, 2u, 3u};
     uint8_t message[16];
     size_t length;
 
@@ -78,9 +77,7 @@ static int test_sysex_and_length_frame(void)
             &stream, message, sizeof(message), &length) !=
             GP100_MIDI_POLL_WAITING ||
         !gp100_midi_stream_push(&stream, sysex_b, sizeof(sysex_b)) ||
-        expect_message(&stream, sysex, sizeof(sysex)) != 0 ||
-        !gp100_midi_stream_push(&stream, frame, sizeof(frame)) ||
-        expect_message(&stream, frame, sizeof(frame)) != 0) {
+        expect_message(&stream, sysex, sizeof(sysex)) != 0) {
         return 1;
     }
     return 0;
@@ -203,6 +200,31 @@ static int test_broken_sysex_does_not_eat_the_next(void)
     return 0;
 }
 
+/* System Reset (FF) was taken for an event of a MIDI file and ate what came after it. */
+static int test_realtime_bytes_change_nothing(void)
+{
+    gp100_midi_stream_t stream;
+    const uint8_t program[] = {0xc0u, 5u};
+    const uint8_t control[] = {0xb0u, 7u, 64u};
+    unsigned index;
+
+    gp100_midi_stream_reset(&stream);
+    for (index = 0xf8u; index <= 0xffu; ++index) {
+        const uint8_t byte = (uint8_t)index;
+        const uint8_t input[] = {
+            byte, 0xc0u, 5u, 0xb0u, byte, 7u, 64u, byte, byte, 0xc0u, byte, 5u};
+
+        if (!gp100_midi_stream_push(&stream, input, sizeof(input)) ||
+            expect_message(&stream, program, sizeof(program)) != 0 ||
+            expect_message(&stream, control, sizeof(control)) != 0 ||
+            expect_message(&stream, program, sizeof(program)) != 0 ||
+            gp100_midi_stream_count(&stream) != 0u) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int test_long_sysex_in_pieces(void)
 {
     static gp100_midi_stream_t stream;
@@ -248,9 +270,9 @@ int main(void)
         fprintf(stderr, "waiting/capacity test failed: %d\n", result);
         return 20 + result;
     }
-    result = test_sysex_and_length_frame();
+    result = test_sysex_in_pieces();
     if (result != 0) {
-        fprintf(stderr, "SysEx/length-frame test failed: %d\n", result);
+        fprintf(stderr, "SysEx test failed: %d\n", result);
         return 30 + result;
     }
     result = test_wrap_and_discard();
@@ -267,6 +289,11 @@ int main(void)
     if (result != 0) {
         fprintf(stderr, "peek/consume test failed: %d\n", result);
         return 60 + result;
+    }
+    result = test_realtime_bytes_change_nothing();
+    if (result != 0) {
+        fprintf(stderr, "real-time byte test failed: %d\n", result);
+        return 90 + result;
     }
     result = test_broken_sysex_does_not_eat_the_next();
     if (result != 0) {

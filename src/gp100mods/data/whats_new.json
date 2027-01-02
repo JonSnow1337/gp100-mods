@@ -37,6 +37,9 @@
    },
    {
     "en": "A changed input gain is no longer shown as a warning"
+   },
+   {
+    "en": "MIDI: a clock or reset signal from another device no longer swallows the messages after it"
    }
   ]
  },
