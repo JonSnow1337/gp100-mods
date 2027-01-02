@@ -209,7 +209,9 @@ class LastMinutesButton(QPushButton):
             self._write(tr("Save {time}…", time=clock(seconds)), clock(seconds))
         else:
             self._write(tr("Just play…") if last.listening else tr("Waiting for the pedal"), "…")
-        self.setToolTip(tr("Saves what you just played as a sound file (WAV)") if last.listening else last.studio.error)
+        self.setToolTip(tr("Saves what you just played as a sound file (WAV)") + "\n" +
+                        tr("The app is using the pedal's sound, so other programs may not get it. “Stop and forget” in this menu frees it.")
+                        if last.listening else last.studio.error)
 
     def _pressed(self):
         if not self.last.on:
