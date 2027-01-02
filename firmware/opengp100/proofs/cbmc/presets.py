@@ -3,7 +3,7 @@
 
     cbmc/presets.py [--app TREE] [--only TEXT] [--no-sabotage] [--open]
 
-NOT FINISHED: some proofs have no answer yet, and the planted bugs were never run. --open: only the proofs that have not passed since presets.c was changed.
+NOT FINISHED: wip/presets/TODO.md says what is open. --open: only the proofs that have not passed since presets.c was changed.
 
 1. proofs     every function that reads or changes a preset, for every content of the 782 bytes. Each must also reach its code
 2. sabotage   bugs put into a copy of the firmware code; each must be caught

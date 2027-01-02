@@ -32,6 +32,16 @@ A slot the bootloader rejects, or a wrong memory layout, fails silently:
 The stock-slot target avoids all three. `gp100mods.frmw` and `opengp100.finish` check what can be checked offline, and
 `python -m gp100mods bootloader-sim` replays the bootloader's slot selection on an update file against a flash dump.
 
+## Crashes, restarts and the memory protection
+
+* A fault, or a main loop that does not come round for 8 seconds, restarts the pedal (`GP100_Crashed` in `board/board.c`). After the fourth crash in a row it stops.
+  `python -m gp100mods edit diag` shows how often and where, and how much of the stack was never used.
+* **Restart only with `GP100_ResetAfterUserRestore`.** Any other reset, also that of a hardware watchdog, keeps our FlexRAM layout, and the pedal stays dark until it has no power.
+  A hardware watchdog would also go on while Valeton's updater writes.
+* The registers that write the flash are closed by the MPU, except during one operation in `board/flash_storage.c`. They must be open before the jump to Valeton's updater
+  (`GP100_StockRecoveryEnter`).
+* The code in the ITCM is read-only after the start. The stack lies at the start of the DTCM, with nothing below it, so a stack that is too deep is a fault. There is no heap: no `malloc`.
+
 ## Boot animation
 
 Our `ui/boot_animation.c` (in the firmware): if the reserved area at flash `0x1CC000` holds a valid animation (see

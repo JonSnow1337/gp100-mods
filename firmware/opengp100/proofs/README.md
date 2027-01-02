@@ -15,7 +15,7 @@ They check the sources in this repo (`--app TREE`: another one). A change of the
 | folder | what |
 | --- | --- |
 | `cbmc/` | [CBMC](https://github.com/diffblue/cbmc) on the real C code. `flash_gate.c`, `messages.c` and `storage.c` = the rules, the `.py` with that name (`run.py` for the first) = run them |
-| `wip/presets/` | tools for the proofs of presets with any content (`cbmc/presets.py`), which are **not finished** |
+| `wip/presets/` | tools for the proofs of presets with any content (`cbmc/presets.py`), which are **not finished**: [TODO](wip/presets/TODO.md) |
 | `.tools/` | CBMC 6.11.0, unpacked, not in git |
 | `.out/` | output, not in git; `real_gate_<proof>.json` has CBMC's full answer |
 
@@ -82,4 +82,5 @@ survives a cut (it goes without the journal: it can be lost, and the empty rest 
 - Installing firmware: Valeton's recovery program does that.
 - Broken hardware.
 
-If the firmware changes and a script says "the code to sabotage is not in ...", update `SABOTAGE`; do not remove the entry.
+**"The code to sabotage is not in ...":** the scripts plant bugs in a copy of the code to check that the proofs catch them. You changed a line that one of them looks for.
+Put the new line into that entry of `SABOTAGE`; don't delete the entry, or nobody notices when the proof stops working.
